@@ -82,6 +82,7 @@ import com.github.shirorikka.takanashi.ui.player.ChromeMode
 import com.github.shirorikka.takanashi.ui.player.OrientationRequest
 import com.github.shirorikka.takanashi.ui.player.PlayerChromePolicy
 import com.github.shirorikka.takanashi.ui.player.PlayerController
+import com.github.shirorikka.takanashi.ui.player.PlayerGestureDragTracker
 import com.github.shirorikka.takanashi.ui.player.PlayerGestureHud
 import com.github.shirorikka.takanashi.ui.player.PlayerGestureLogic
 import com.github.shirorikka.takanashi.ui.player.PlayerGestureMode
@@ -90,6 +91,7 @@ import com.github.shirorikka.takanashi.ui.player.PlayerPresentationLogic
 import com.github.shirorikka.takanashi.ui.player.shouldShowBuffering
 import com.github.shirorikka.takanashi.ui.player.shouldShowCastStopHint
 import com.github.shirorikka.takanashi.ui.player.shouldShowCentralPlayKey
+import com.github.shirorikka.takanashi.ui.player.shouldShowPersistentProgressBar
 import com.github.shirorikka.takanashi.ui.screens.player.AllLinesFailedOverlay
 import com.github.shirorikka.takanashi.ui.screens.player.CastPanel
 import com.github.shirorikka.takanashi.ui.screens.player.CastStatusBar
@@ -99,12 +101,14 @@ import com.github.shirorikka.takanashi.ui.screens.player.LOCK_KEY_START_INSET
 import com.github.shirorikka.takanashi.ui.screens.player.PlaybackEndedOverlay
 import com.github.shirorikka.takanashi.ui.screens.player.PlaybackErrorOverlay
 import com.github.shirorikka.takanashi.ui.screens.player.PlayerBottomBar
+import com.github.shirorikka.takanashi.ui.screens.player.PlayerCastTapLayer
 import com.github.shirorikka.takanashi.ui.screens.player.PlayerCenterBufferingIndicator
 import com.github.shirorikka.takanashi.ui.screens.player.PlayerCentralPlayKey
 import com.github.shirorikka.takanashi.ui.screens.player.PlayerChromeFade
-import com.github.shirorikka.takanashi.ui.screens.player.PlayerGestureHudPill
+import com.github.shirorikka.takanashi.ui.screens.player.PlayerGestureHudHost
 import com.github.shirorikka.takanashi.ui.screens.player.PlayerLockKey
 import com.github.shirorikka.takanashi.ui.screens.player.PlayerLockedTapLayer
+import com.github.shirorikka.takanashi.ui.screens.player.PlayerPersistentProgressBar
 import com.github.shirorikka.takanashi.ui.screens.player.PlayerTopBar
 import com.github.shirorikka.takanashi.ui.screens.player.SettingsPanel
 import kotlinx.coroutines.delay
@@ -204,10 +208,13 @@ fun PlayerScreen(
         controller.onCastActiveChanged(cast.castConnected)
     }
 
-    // 进度刷新：控制层显示当前播放位置与总时长
+    // 进度刷新：控制层显示当前播放位置与总时长；顺带采样已缓冲位置给三段进度条
+    var bufferedPositionMs by remember { mutableStateOf(0L) }
     LaunchedEffect(player) {
         while (isActive) {
             controller.refreshProgress()
+            val buffered = player.bufferedPosition
+            bufferedPositionMs = if (buffered > 0L) buffered else 0L
             delay(PROGRESS_REFRESH_MILLIS)
         }
     }
@@ -307,9 +314,8 @@ fun PlayerScreen(
         activity?.window?.attributes?.screenBrightness
             ?: WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
     }
-    fun effectiveBrightnessOf(brightness: Float): Float =
-        if (brightness.isNaN()) PlayerGestureLogic.initialBrightness(originalBrightness) else brightness
-    val effectiveBrightness = effectiveBrightnessOf(state.brightness)
+    // 生效亮度唯一真源：state.brightness（NaN = 未手动调过）→ initialBrightness(originalBrightness)
+    val effectiveBrightness = PlayerGestureLogic.effectiveBrightness(state.brightness, originalBrightness)
     // 亮度真源在 PlayerUiState.brightness（NaN = 未手动调过、跟随系统，不写窗口）
     LaunchedEffect(activity, state.brightness) {
         if (state.brightness.isNaN()) return@LaunchedEffect
@@ -358,6 +364,13 @@ fun PlayerScreen(
     }
     // 顶/底栏溢出：按屏宽断点把倍速/选集/投屏/设置依次迁入「更多」（规格 §1.4 / §10）
     val overflow = PlayerChromePolicy.resolveOverflow(configuration.screenWidthDp)
+
+    // 缓冲比例：分段进度条的「缓冲白 42%」段（与 500ms 进度刷新同频采样）
+    val bufferedFraction = if (state.durationMs > 0L) {
+        (bufferedPositionMs.toFloat() / state.durationMs.toFloat()).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
 
     // 顶栏投屏入口：关闭其他浮层后展开投屏 Sheet，并清掉停止投屏轻提示
     fun openCastPanel() {
@@ -706,16 +719,37 @@ fun PlayerScreen(
             modifier = Modifier.fillMaxSize(),
         )
 
-        // 画面手势层：位于视频之上、控制层之下（控制层按钮/滑杆先命中并消费触摸，
-        // 不会穿透到这里）。单击显隐控制层；水平拖动 seek 预览、松手 seek；
-        // 左半屏垂直调亮度、右半屏垂直调音量。锁定/出错/面板展开时整层不挂载。
+        // 2dp 常驻进度条（规格 §1.5 / §7）：控制层隐藏且未投屏/未锁定/无覆盖层时贴底绘制，
+        // 位于视频之上、scrim/控制层之下，不拦截触摸。
+        if (shouldShowPersistentProgressBar(
+                controlsVisible = state.controlsVisible,
+                castActive = state.castActive,
+                locked = state.locked,
+                overlayVisible = overlayVisible,
+            )
+        ) {
+            PlayerPersistentProgressBar(
+                positionMs = state.positionMs,
+                durationMs = state.durationMs,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth(),
+            )
+        }
+
+        // 画面手势层：位于视频之上、控制层之下（控制层按钮/进度条槽先命中并消费触摸，
+        // 不会穿透到这里）。单击显隐控制层；水平拖动预览 seek（松手一次 seekTo）；
+        // 左半屏垂直调亮度、右半屏垂直调音量；越过阈值后由 PlayerGestureDragTracker 锁存归类。
+        // 锁定/出错/投屏/面板展开时整层不挂载。
         if (gesturesEnabled) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .pointerInput(Unit) {
+                        val tracker = PlayerGestureDragTracker()
                         try {
                             awaitEachGesture {
+                                tracker.reset()
                                 val down = awaitFirstDown(requireUnconsumed = false)
                                 if (!PlayerGestureLogic.gesturesAllowed(controller.state.value)) {
                                     return@awaitEachGesture
@@ -732,6 +766,7 @@ fun PlayerScreen(
                                 var seekStartPositionMs = 0L
                                 var seekDurationMs = 0L
                                 var seekTargetMs = 0L
+                                var seekEnabled = false
                                 var brightnessStart = 0f
                                 var volumeStart = 0f
 
@@ -739,12 +774,12 @@ fun PlayerScreen(
                                     val event = awaitPointerEvent()
                                     val change = event.changes.firstOrNull { it.id == down.id } ?: break
                                     val stateNow = controller.state.value
-                                    // 按住期间被锁定/进入失败态：放弃手势，不 seek 也不当点击
+                                    // 按住期间被锁定/出错/投屏/面板展开：放弃手势，不 seek 也不当点击
                                     if (!PlayerGestureLogic.gesturesAllowed(stateNow)) break
 
                                     if (!change.pressed) {
                                         if (mode == null) {
-                                            // 未越过阈值松手 = 单击画面，切换控制层显隐
+                                            // 未越过阈值松手 = 单击画面，切换控制层显隐（不触发播放/暂停）
                                             if (!change.isConsumed) {
                                                 speedMenuOpen = false
                                                 moreMenuOpen = false
@@ -753,7 +788,10 @@ fun PlayerScreen(
                                                 controller.toggleControls()
                                             }
                                         } else {
-                                            if (mode == PlayerGestureMode.SEEK) controller.seekTo(seekTargetMs)
+                                            // 松手才真正 seek（拖动期间只更新气泡）
+                                            if (mode == PlayerGestureMode.SEEK && seekEnabled) {
+                                                controller.seekTo(seekTargetMs)
+                                            }
                                             change.consume()
                                             finishedNormally = true
                                         }
@@ -765,7 +803,7 @@ fun PlayerScreen(
                                     traveled += delta
 
                                     if (mode == null) {
-                                        val classified = PlayerGestureLogic.classifyDrag(
+                                        val classified = tracker.classify(
                                             dx = traveled.x,
                                             dy = traveled.y,
                                             startX = down.position.x,
@@ -780,9 +818,17 @@ fun PlayerScreen(
                                                     seekStartPositionMs = stateNow.positionMs
                                                     seekDurationMs = stateNow.durationMs
                                                     seekTargetMs = seekStartPositionMs
+                                                    // 未知时长横滑不 seek、不出气泡，但仍消费该次拖动
+                                                    seekEnabled = PlayerGestureLogic.shouldSeekOnHorizontalDrag(
+                                                        seekDurationMs,
+                                                    )
+                                                    if (!seekEnabled) gestureHud = null
                                                 }
                                                 PlayerGestureMode.BRIGHTNESS -> {
-                                                    brightnessStart = effectiveBrightnessOf(stateNow.brightness)
+                                                    brightnessStart = PlayerGestureLogic.effectiveBrightness(
+                                                        stateNow.brightness,
+                                                        originalBrightness,
+                                                    )
                                                 }
                                                 PlayerGestureMode.VOLUME -> {
                                                     volumeStart = stateNow.volume
@@ -795,13 +841,18 @@ fun PlayerScreen(
                                         null -> Unit
                                         PlayerGestureMode.SEEK -> {
                                             change.consume()
-                                            seekTargetMs = PlayerGestureLogic.seekTargetMs(
-                                                startPositionMs = seekStartPositionMs,
-                                                dragDxPx = traveled.x,
-                                                widthPx = widthPx,
-                                                durationMs = seekDurationMs,
-                                            )
-                                            gestureHud = PlayerGestureHud.Seek(seekTargetMs, seekDurationMs)
+                                            if (seekEnabled) {
+                                                seekTargetMs = PlayerGestureLogic.seekTargetMs(
+                                                    startPositionMs = seekStartPositionMs,
+                                                    dragDxPx = traveled.x,
+                                                    widthPx = widthPx,
+                                                    durationMs = seekDurationMs,
+                                                )
+                                                gestureHud = PlayerGestureHud.Seek(
+                                                    targetMs = seekTargetMs,
+                                                    deltaMs = seekTargetMs - seekStartPositionMs,
+                                                )
+                                            }
                                         }
                                         PlayerGestureMode.BRIGHTNESS -> {
                                             change.consume()
@@ -832,10 +883,18 @@ fun PlayerScreen(
 
                                 if (mode != null) {
                                     if (finishedNormally) {
-                                        val token = ++gestureHudToken
-                                        gestureScope.launch {
-                                            delay(GESTURE_HUD_LINGER_MILLIS)
-                                            if (token == gestureHudToken) gestureHud = null
+                                        if (gestureHud != null) {
+                                            val token = ++gestureHudToken
+                                            gestureScope.launch {
+                                                delay(GESTURE_HUD_LINGER_MILLIS)
+                                                if (token == gestureHudToken) {
+                                                    gestureHud = null
+                                                    // 停留结束：不强制显示控制层；可见时重置 4s 自动隐藏计时
+                                                    if (controller.state.value.controlsVisible) {
+                                                        interactionTick++
+                                                    }
+                                                }
+                                            }
                                         }
                                     } else {
                                         gestureHudToken++
@@ -844,10 +903,25 @@ fun PlayerScreen(
                                 }
                             }
                         } finally {
-                            // 组合销毁/手势层卸载（如中途锁定）时清掉残留提示
+                            // 组合销毁/手势层卸载（如中途锁定、投屏、面板展开）时清掉残留提示
                             gestureHud = null
                         }
                     },
+            )
+        }
+
+        // 投屏中（castActive）：拖动全禁（上方手势层已卸载），但保留单击唤出/隐藏 chrome；
+        // 无锁定/覆盖层/任意浮层时挂载 tap-only 层，只识别未消费单击，不产生拖动（规格 §6.3）。
+        if (state.castActive && !state.locked && !overlayVisible && !anyPanelOpen) {
+            PlayerCastTapLayer(
+                onTap = {
+                    speedMenuOpen = false
+                    moreMenuOpen = false
+                    settingsVisible = false
+                    interactionTick++
+                    controller.toggleControls()
+                },
+                modifier = Modifier.fillMaxSize(),
             )
         }
 
@@ -881,6 +955,7 @@ fun PlayerScreen(
                 PlayerBottomBar(
                     state = state,
                     seekingPositionMs = seekingPositionMs,
+                    bufferedFraction = bufferedFraction,
                     overflow = overflow,
                     speedMenuOpen = speedMenuOpen,
                     moreMenuOpen = moreMenuOpen,
@@ -888,17 +963,9 @@ fun PlayerScreen(
                         touch()
                         controller.togglePlayPause()
                     },
-                    onSeekChange = { fraction ->
-                        touch()
-                        val duration = state.durationMs
-                        seekingPositionMs = if (duration > 0L) {
-                            (duration * fraction).toLong().coerceIn(0L, duration)
-                        } else {
-                            0L
-                        }
-                    },
-                    onSeekFinished = {
-                        seekingPositionMs?.let { controller.seekTo(it) }
+                    onScrubPreview = { preview -> seekingPositionMs = preview },
+                    onSeekCommit = { targetMs ->
+                        controller.seekTo(targetMs)
                         seekingPositionMs = null
                         interactionTick++
                     },
@@ -1115,15 +1182,12 @@ fun PlayerScreen(
             )
         }
 
-        // 手势提示：画面中央胶囊，拖动时实时更新，松手后短暂保留再消失（锁定时不显示）
-        if (!state.locked) {
-            gestureHud?.let { hud ->
-                PlayerGestureHudPill(
-                    hud = hud,
-                    modifier = Modifier.align(Alignment.Center),
-                )
-            }
-        }
+        // 手势 HUD：seek 用 SeekBubble（目标时间 + ±差值），亮度/音量用居中胶囊；
+        // 拖动时实时更新，松手后停留 600ms 再淡出（锁定时不显示）
+        PlayerGestureHudHost(
+            hud = if (state.locked) null else gestureHud,
+            modifier = Modifier.align(Alignment.Center),
+        )
 
         // 播放失败/全部线路失败的覆盖层始终位于最上层，按钮可点击且文案与既有行为一致
         when {

@@ -75,6 +75,77 @@ class PlayerGestureLogicTest {
     }
 
     @Test
+    fun castActiveDisablesGestures() {
+        assertFalse(PlayerGestureLogic.gesturesAllowed(PlayerUiState(castActive = true)))
+        // 非投屏状态仍允许
+        assertTrue(PlayerGestureLogic.gesturesAllowed(PlayerUiState(castActive = false)))
+    }
+
+    @Test
+    fun horizontalDragSeekRequiresKnownDuration() {
+        assertFalse(PlayerGestureLogic.shouldSeekOnHorizontalDrag(0L))
+        assertTrue(PlayerGestureLogic.shouldSeekOnHorizontalDrag(1L))
+        assertFalse(PlayerGestureLogic.shouldSeekOnHorizontalDrag(-1L))
+    }
+
+    @Test
+    fun scrubFractionClampsAndHandlesInvalidWidth() {
+        assertEquals(0f, PlayerGestureLogic.resolveScrubFraction(pointerX = -20f, trackWidth = 100f), 0f)
+        assertEquals(1f, PlayerGestureLogic.resolveScrubFraction(pointerX = 160f, trackWidth = 100f), 0f)
+        assertEquals(0.25f, PlayerGestureLogic.resolveScrubFraction(pointerX = 25f, trackWidth = 100f), 0.0001f)
+        // 非正宽度 / NaN 安全返回 0
+        assertEquals(0f, PlayerGestureLogic.resolveScrubFraction(pointerX = 50f, trackWidth = 0f), 0f)
+        assertEquals(0f, PlayerGestureLogic.resolveScrubFraction(pointerX = 50f, trackWidth = -10f), 0f)
+        assertEquals(0f, PlayerGestureLogic.resolveScrubFraction(pointerX = Float.NaN, trackWidth = 100f), 0f)
+        assertEquals(0f, PlayerGestureLogic.resolveScrubFraction(pointerX = 50f, trackWidth = Float.NaN), 0f)
+    }
+
+    @Test
+    fun dragTrackerLatchesFirstClassificationAndResets() {
+        val tracker = PlayerGestureDragTracker()
+        // 未越过阈值：返回 null 且不锁存
+        assertNull(
+            tracker.classify(dx = 3f, dy = 4f, startX = 50f, width = 400f, touchSlop = 8f),
+        )
+        // 首次越过阈值：水平占优 → SEEK
+        assertEquals(
+            PlayerGestureMode.SEEK,
+            tracker.classify(dx = 20f, dy = 2f, startX = 50f, width = 400f, touchSlop = 8f),
+        )
+        // 后段转向为纯垂直（原本应归 BRIGHTNESS）：仍锁存 SEEK
+        assertEquals(
+            PlayerGestureMode.SEEK,
+            tracker.classify(dx = 20f, dy = 200f, startX = 50f, width = 400f, touchSlop = 8f),
+        )
+        // reset 后重新归类：纯垂直左半屏 → BRIGHTNESS
+        tracker.reset()
+        assertEquals(
+            PlayerGestureMode.BRIGHTNESS,
+            tracker.classify(dx = 0f, dy = 40f, startX = 50f, width = 400f, touchSlop = 8f),
+        )
+        // 再次转向水平也不改类
+        assertEquals(
+            PlayerGestureMode.BRIGHTNESS,
+            tracker.classify(dx = 200f, dy = 40f, startX = 50f, width = 400f, touchSlop = 8f),
+        )
+    }
+
+    @Test
+    fun effectiveBrightnessFollowsSystemWhenNaNAndSanitizesManualValue() {
+        assertEquals(1f, PlayerGestureLogic.effectiveBrightness(Float.NaN, -1f), 0.0001f)
+        assertEquals(0.4f, PlayerGestureLogic.effectiveBrightness(Float.NaN, 0.4f), 0.0001f)
+        assertEquals(0.3f, PlayerGestureLogic.effectiveBrightness(0.3f, -1f), 0.0001f)
+        // 手动值越界收敛到 [MIN_BRIGHTNESS, 1]，NaN 原值按跟随系统
+        assertEquals(1f, PlayerGestureLogic.effectiveBrightness(1.6f, 0.4f), 0.0001f)
+        assertEquals(
+            PlayerGestureLogic.MIN_BRIGHTNESS,
+            PlayerGestureLogic.effectiveBrightness(0.001f, 0.4f),
+            0.0001f,
+        )
+        assertEquals(1f, PlayerGestureLogic.effectiveBrightness(Float.NaN, Float.NaN), 0.0001f)
+    }
+
+    @Test
     fun zeroMovementBelowPositiveSlopIsNotADrag() {
         assertNull(PlayerGestureLogic.classifyDrag(dx = 0f, dy = 0f, startX = 10f, width = 400f, touchSlop = 8f))
     }

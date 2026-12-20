@@ -180,6 +180,7 @@ class PlayerControlLogicTest {
 
     @Test
     fun setVolumeWritesAndClampsVolume() {
+        assertEquals(1f, PlayerUiState().volume, 0f)
         assertEquals(0.4f, PlayerLogic.setVolume(PlayerUiState(), 0.4f).volume, 0f)
         assertEquals(1f, PlayerLogic.setVolume(PlayerUiState(), 1.5f).volume, 0f)
         assertEquals(0f, PlayerLogic.setVolume(PlayerUiState(), -0.2f).volume, 0f)

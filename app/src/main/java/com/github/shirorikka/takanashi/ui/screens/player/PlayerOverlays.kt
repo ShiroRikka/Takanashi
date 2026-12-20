@@ -1,5 +1,8 @@
 package com.github.shirorikka.takanashi.ui.screens.player
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -19,19 +22,31 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.github.shirorikka.takanashi.R
+import com.github.shirorikka.takanashi.ui.player.PlayerGestureHud
 import com.github.shirorikka.takanashi.ui.player.PlayerGestureLogic
+import com.github.shirorikka.takanashi.ui.player.PlayerLogic
+import com.github.shirorikka.takanashi.ui.theme.LocalReduceMotion
+import kotlin.math.abs
 
 /**
  * 播放结束覆盖层：本集播完且没有自动切到下一集（已到最后一集或关闭“自动下一集”）时展示。
@@ -199,6 +214,194 @@ internal fun PlayerLockedTapLayer(
             }
         },
     )
+}
+
+/**
+ * 投屏中专用全屏 tap 层（规格 §6.3）：投屏时三种拖动全禁（手势层卸载），
+ * 但保留单击唤出/隐藏 chrome。只识别未消费单击并消费，拖动不做任何处理。
+ */
+@Composable
+internal fun PlayerCastTapLayer(
+    onTap: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val currentOnTap by rememberUpdatedState(onTap)
+    Box(
+        modifier = modifier.pointerInput(Unit) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = true)
+                val slop = viewConfiguration.touchSlop
+                var moved = false
+                while (true) {
+                    val event = awaitPointerEvent()
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                    if (change.isConsumed) break
+                    if (!change.pressed) {
+                        if (!moved) {
+                            change.consume()
+                            currentOnTap()
+                        }
+                        break
+                    }
+                    if ((change.position - down.position).getDistance() > slop) moved = true
+                }
+            }
+        },
+    )
+}
+
+/** SeekBubble 气泡底色（规格 §1.2 / §1.10：黑 90%）。 */
+private val SEEK_BUBBLE_BACKGROUND = Color(0xE6000000)
+
+/** 手势 HUD 胶囊底色（规格 §1.2 / §1.10：黑 60%）。 */
+private val GESTURE_HUD_PILL_BACKGROUND = Color(0x99000000)
+
+/** HUD 淡入时长（规格 §1.11）。 */
+private const val HUD_FADE_IN_MILLIS = 200
+
+/** HUD 淡出时长（规格 §1.11）。 */
+private const val HUD_FADE_OUT_MILLIS = 300
+
+/**
+ * SeekBubble（规格 §1.10）：唯一时间气泡组件，进度条 scrub 与整屏手势 seek 共用。
+ * 底 `0xE6000000`、圆角 12dp、内边距 6×10dp；主行目标时间 14sp/700/tabular-nums 白；
+ * 次行 ±差值 11sp `primary`（差值为 0 隐藏；符号代码拼；不显示总时长）。
+ */
+@Composable
+internal fun SeekBubble(
+    targetMs: Long,
+    deltaMs: Long,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(SEEK_BUBBLE_BACKGROUND)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            text = PlayerLogic.formatTime(targetMs),
+            color = Color.White,
+            style = TextStyle(
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                fontFeatureSettings = "tnum",
+            ),
+            maxLines = 1,
+            softWrap = false,
+        )
+        if (deltaMs != 0L) {
+            val sign = if (deltaMs > 0L) "+" else "-"
+            Text(
+                text = sign + PlayerLogic.formatTime(abs(deltaMs)),
+                color = MaterialTheme.colorScheme.primary,
+                style = TextStyle(
+                    fontSize = 11.sp,
+                    fontFeatureSettings = "tnum",
+                ),
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+    }
+}
+
+/** 进度条 scrub 气泡：200ms 淡入；松手即从组合移除（减少动画 0ms）。 */
+@Composable
+internal fun PlayerScrubSeekBubble(
+    targetMs: Long,
+    deltaMs: Long,
+    modifier: Modifier = Modifier,
+) {
+    val reduceMotion = LocalReduceMotion.current
+    val fade = remember { Animatable(if (reduceMotion) 1f else 0f) }
+    LaunchedEffect(Unit) {
+        if (!reduceMotion) fade.animateTo(1f, tween(durationMillis = HUD_FADE_IN_MILLIS))
+    }
+    SeekBubble(
+        targetMs = targetMs,
+        deltaMs = deltaMs,
+        modifier = modifier.alpha(fade.value),
+    )
+}
+
+/** 亮度 / 音量居中胶囊（规格 §1.10）：圆角 50、12sp 白、水平 16dp / 垂直 8dp、无图标。 */
+@Composable
+private fun PlayerAdjustHudPill(
+    hud: PlayerGestureHud,
+    modifier: Modifier = Modifier,
+) {
+    val text = when (hud) {
+        is PlayerGestureHud.Brightness -> stringResource(R.string.player_gesture_brightness, hud.percent)
+        is PlayerGestureHud.Volume -> stringResource(R.string.player_gesture_volume, hud.percent)
+        is PlayerGestureHud.Seek -> PlayerLogic.formatTime(hud.targetMs)
+    }
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(50))
+            .background(GESTURE_HUD_PILL_BACKGROUND)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = text,
+            color = Color.White,
+            fontSize = 12.sp,
+            maxLines = 1,
+            softWrap = false,
+        )
+    }
+}
+
+/** 手势 HUD 内容：seek 用 [SeekBubble]，亮度/音量用居中胶囊。 */
+@Composable
+internal fun PlayerGestureHudContent(
+    hud: PlayerGestureHud,
+    modifier: Modifier = Modifier,
+) {
+    when (hud) {
+        is PlayerGestureHud.Seek -> SeekBubble(
+            targetMs = hud.targetMs,
+            deltaMs = hud.deltaMs,
+            modifier = modifier,
+        )
+        is PlayerGestureHud.Brightness, is PlayerGestureHud.Volume ->
+            PlayerAdjustHudPill(hud = hud, modifier = modifier)
+    }
+}
+
+/**
+ * 手势 HUD 宿主：hud 非空时淡入 200ms，置空后保留最后内容淡出 300ms；
+ * 减少动画时 0ms 直接切换。位置由调用方 modifier 指定（画面中央）。
+ */
+@Composable
+internal fun PlayerGestureHudHost(
+    hud: PlayerGestureHud?,
+    modifier: Modifier = Modifier,
+) {
+    val reduceMotion = LocalReduceMotion.current
+    var retained by remember { mutableStateOf(hud) }
+    SideEffect {
+        if (hud != null) retained = hud
+    }
+    val alpha by animateFloatAsState(
+        targetValue = if (hud != null) 1f else 0f,
+        animationSpec = tween(
+            durationMillis = if (reduceMotion) {
+                0
+            } else if (hud != null) {
+                HUD_FADE_IN_MILLIS
+            } else {
+                HUD_FADE_OUT_MILLIS
+            },
+        ),
+        label = "PlayerGestureHudFade",
+    )
+    val content = hud ?: retained
+    if (content != null && (hud != null || alpha > 0f)) {
+        PlayerGestureHudContent(hud = content, modifier = modifier.alpha(alpha))
+    }
 }
 
 @Composable

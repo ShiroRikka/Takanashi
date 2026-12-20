@@ -10,14 +10,44 @@ enum class PlayerGestureMode { SEEK, BRIGHTNESS, VOLUME }
 
 /** 手势进行中的 HUD 提示内容（纯数据，文案由 UI 组装）。 */
 sealed interface PlayerGestureHud {
-    /** 水平拖动 seek：目标时间预览与总时长。 */
-    data class Seek(val targetMs: Long, val durationMs: Long) : PlayerGestureHud
+    /** 水平拖动 seek：目标时间预览与相对起点的差值（毫秒）。 */
+    data class Seek(val targetMs: Long, val deltaMs: Long) : PlayerGestureHud
 
     /** 左半屏垂直拖动：当前亮度百分比（0..100）。 */
     data class Brightness(val percent: Int) : PlayerGestureHud
 
     /** 右半屏垂直拖动：当前音量百分比（0..100）。 */
     data class Volume(val percent: Int) : PlayerGestureHud
+}
+
+/**
+ * 拖动归类锁存器（规格 §6.1）：一次拖动越过触摸阈值后首次归类即锁存，
+ * 之后即使方向反转也不改类；[reset] 供下一次拖动重新归类。纯 JVM 类，可单测。
+ */
+class PlayerGestureDragTracker {
+    private var latched: PlayerGestureMode? = null
+
+    /**
+     * 归类本次位移：已锁存时直接返回锁存结果；否则按 [PlayerGestureLogic.classifyDrag]
+     * 判定，首次非 null 结果被锁存。
+     */
+    fun classify(
+        dx: Float,
+        dy: Float,
+        startX: Float,
+        width: Float,
+        touchSlop: Float,
+    ): PlayerGestureMode? {
+        latched?.let { return it }
+        val mode = PlayerGestureLogic.classifyDrag(dx, dy, startX, width, touchSlop)
+        if (mode != null) latched = mode
+        return mode
+    }
+
+    /** 清空锁存，下一次拖动重新按阈值归类。 */
+    fun reset() {
+        latched = null
+    }
 }
 
 /**
@@ -43,7 +73,29 @@ object PlayerGestureLogic {
      */
     fun gesturesAllowed(state: PlayerUiState): Boolean =
         !state.locked && !state.showError && !state.allLinesFailed && !state.panelVisible &&
-            !state.playbackEnded
+            !state.playbackEnded && !state.castActive
+
+    /**
+     * 水平拖动是否应触发 seek（规格 §6.5）：总时长已知（> 0）才 seek；
+     * 未知时长时拖动仍被消费（不误判单击），但不产生气泡也不调用 seekTo。
+     */
+    fun shouldSeekOnHorizontalDrag(durationMs: Long): Boolean = durationMs > 0L
+
+    /**
+     * 进度条 scrub 的横向比例：`pointerX / trackWidth` 夹在 0..1；
+     * 宽度非正或坐标/宽度为 NaN 时安全返回 0。
+     */
+    fun resolveScrubFraction(pointerX: Float, trackWidth: Float): Float {
+        if (trackWidth.isNaN() || trackWidth <= 0f || pointerX.isNaN()) return 0f
+        return (pointerX / trackWidth).coerceIn(0f, 1f)
+    }
+
+    /**
+     * 实际生效亮度（规格 §5.2 / §6.6）：状态里是 NaN 哨兵（未手动调过）时
+     * 跟随系统，取 [initialBrightness]；否则使用收敛后的亮度值。
+     */
+    fun effectiveBrightness(brightness: Float, originalBrightness: Float): Float =
+        if (brightness.isNaN()) initialBrightness(originalBrightness) else sanitizeBrightness(brightness)
 
     /**
      * 判定一次拖动并归类；位移未越过触摸阈值（[touchSlop]）或尺寸非法时返回 null

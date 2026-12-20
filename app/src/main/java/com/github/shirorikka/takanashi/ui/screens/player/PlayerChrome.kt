@@ -11,12 +11,16 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
@@ -25,36 +29,42 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.github.shirorikka.takanashi.R
 import com.github.shirorikka.takanashi.ui.player.ChromeMode
-import com.github.shirorikka.takanashi.ui.player.PlayerGestureHud
+import com.github.shirorikka.takanashi.ui.player.PlayerGestureLogic
 import com.github.shirorikka.takanashi.ui.player.PlayerIcon
 import com.github.shirorikka.takanashi.ui.player.PlayerIconDefaults
 import com.github.shirorikka.takanashi.ui.player.PlayerIconKind
@@ -64,6 +74,7 @@ import com.github.shirorikka.takanashi.ui.player.PlayerPhase
 import com.github.shirorikka.takanashi.ui.player.PlayerUiState
 import com.github.shirorikka.takanashi.ui.player.shouldShowBottomPlayKey
 import com.github.shirorikka.takanashi.ui.theme.LocalReduceMotion
+import kotlin.math.roundToInt
 
 /** 控制层淡入时长（规格 §3.8 / §1.11）。 */
 internal const val PLAYER_CHROME_FADE_IN_MILLIS = 200
@@ -216,19 +227,20 @@ internal fun PlayerTopBar(
 }
 
 /**
- * 底栏（规格 §1.4）：进度槽（暂为 M3 Slider，待 #92 替换为自绘进度条）+ 播放/暂停键 +
- * 等宽时间文本 + 倍速 chip + 选集/换源键 + 更多键（仅溢出时）+ 全屏键（永不迁出）。
+ * 底栏（规格 §1.4）：自绘进度条槽 + 播放/暂停键 + 等宽时间文本 + 倍速 chip +
+ * 选集/换源键 + 更多键（仅溢出时）+ 全屏键（永不迁出）。
  */
 @Composable
 internal fun PlayerBottomBar(
     state: PlayerUiState,
     seekingPositionMs: Long?,
+    bufferedFraction: Float,
     overflow: PlayerOverflow,
     speedMenuOpen: Boolean,
     moreMenuOpen: Boolean,
     onTogglePlayPause: () -> Unit,
-    onSeekChange: (Float) -> Unit,
-    onSeekFinished: () -> Unit,
+    onScrubPreview: (Long?) -> Unit,
+    onSeekCommit: (Long) -> Unit,
     onSpeedChipClick: () -> Unit,
     onSpeedMenuDismiss: () -> Unit,
     onSpeedSelected: (Float) -> Unit,
@@ -244,14 +256,8 @@ internal fun PlayerBottomBar(
 ) {
     val duration = state.durationMs
     val shownPosition = (seekingPositionMs ?: state.positionMs).coerceIn(0L, maxOf(duration, 0L))
-    val sliderFraction = if (duration > 0L) {
-        (shownPosition.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
-    } else {
-        0f
-    }
     val speedLabel = PlayerLogic.speedLabel(state.speed)
     val speedDescription = stringResource(R.string.player_speed, speedLabel)
-    val progressDescription = stringResource(R.string.player_progress_desc)
     val isFullscreen = state.phase == PlayerPhase.Fullscreen
 
     Column(
@@ -260,25 +266,16 @@ internal fun PlayerBottomBar(
             // 底部 5dp + 按钮行内 7dp 透明留白 = 视觉 12dp；顶部视觉 12dp
             .padding(start = 10.dp, end = 10.dp, top = 12.dp, bottom = 5.dp),
     ) {
-        // 进度条槽：14dp 命中带，槽内触摸由进度条自己接管（#92 改为自绘三段）
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(14.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 14.dp) {
-                Slider(
-                    value = sliderFraction,
-                    onValueChange = onSeekChange,
-                    onValueChangeFinished = onSeekFinished,
-                    enabled = duration > 0L,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .semantics { contentDescription = progressDescription },
-                )
-            }
-        }
+        // 进度条槽：14dp 命中带，槽内触摸由进度条自己接管（不穿透手势层/不触发 chrome 单击）
+        PlayerProgressBar(
+            positionMs = state.positionMs,
+            durationMs = duration,
+            seekingPositionMs = seekingPositionMs,
+            bufferedFraction = bufferedFraction,
+            onScrubPreview = onScrubPreview,
+            onSeekCommit = onSeekCommit,
+            modifier = Modifier.fillMaxWidth(),
+        )
         Spacer(modifier = Modifier.height(7.dp))
         // 按钮行：视觉 34dp + 上下各 7dp 透明留白 = 48dp 命中区，不侵入进度条槽
         Row(
@@ -489,37 +486,235 @@ private fun PlayerSpeedChip(
     }
 }
 
-/** 手势提示胶囊：seek 显示目标时间/总时长，亮度/音量显示百分比。 */
+/** 进度条槽高（14dp 命中带，规格 §1.2 / §1.4）。 */
+private val PROGRESS_SLOT_HEIGHT = 14.dp
+
+/** 进度条轨道高：空闲 3.5dp / scrub 时 5dp（规格 §1.2）。 */
+private val PROGRESS_TRACK_IDLE_HEIGHT = 3.5.dp
+private val PROGRESS_TRACK_SCRUB_HEIGHT = 5.dp
+
+/** 进度条拇指直径（恒定 14dp，规格 §1.2）。 */
+private val PROGRESS_THUMB_SIZE = 14.dp
+
+/** 进度条 scrub 气泡与槽顶的间距（只向上溢出）。 */
+private val SCRUB_BUBBLE_GAP = 4.dp
+
+/** 控制层隐藏时贴底 2dp 常驻进度条（规格 §1.5）。 */
+private val PERSISTENT_PROGRESS_BAR_HEIGHT = 2.dp
+
+/**
+ * 自绘三段进度条（规格 §1.2 / §1.4 / §6.4）：已播 `primary`、缓冲白 42%、未播白 24%；
+ * 空闲 3.5dp / scrub 时 5dp；每段最小宽 = 轨道高；14dp 拇指恒定在已播比例处。
+ *
+ * 14dp 槽自身接管全部触摸（槽内按下不穿透给手势层，也不触发 chrome 单击）：
+ * - 点按 → 立即 seek 到点按比例，不出气泡；
+ * - 拖动 → scrub：指针捕获继续到轨道外，比例夹在 0..1，预览经 [onScrubPreview] 写
+ *   `seekingPositionMs`（时间文本与进度条跟随预览），松手才经 [onSeekCommit] 调一次 seekTo；
+ * - `durationMs <= 0` 时不可交互，槽内触摸照常消费但不 seek。
+ * 拖动时 [SeekBubble] 贴拇指、夹在轨道内、只向上溢出，松手即消失。
+ */
 @Composable
-internal fun PlayerGestureHudPill(
-    hud: PlayerGestureHud,
+internal fun PlayerProgressBar(
+    positionMs: Long,
+    durationMs: Long,
+    seekingPositionMs: Long?,
+    bufferedFraction: Float,
+    onScrubPreview: (Long?) -> Unit,
+    onSeekCommit: (Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val text = when (hud) {
-        is PlayerGestureHud.Seek -> if (hud.durationMs > 0L) {
-            stringResource(
-                R.string.player_gesture_seek,
-                PlayerLogic.formatTime(hud.targetMs),
-                PlayerLogic.formatTime(hud.durationMs),
-            )
-        } else {
-            PlayerLogic.formatTime(hud.targetMs)
-        }
-        is PlayerGestureHud.Brightness -> stringResource(R.string.player_gesture_brightness, hud.percent)
-        is PlayerGestureHud.Volume -> stringResource(R.string.player_gesture_volume, hud.percent)
+    val progressDescription = stringResource(R.string.player_progress_desc)
+    val latestDuration by rememberUpdatedState(durationMs)
+    val latestPosition by rememberUpdatedState(positionMs)
+    val latestOnScrubPreview by rememberUpdatedState(onScrubPreview)
+    val latestOnSeekCommit by rememberUpdatedState(onSeekCommit)
+    val scrubbing = seekingPositionMs != null
+    val safeDuration = durationMs.coerceAtLeast(0L)
+    val shownPosition = (seekingPositionMs ?: positionMs).let {
+        if (safeDuration > 0L) it.coerceIn(0L, safeDuration) else it.coerceAtLeast(0L)
     }
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(24.dp),
-        color = OVERLAY_PANEL_COLOR,
-        contentColor = Color.White,
+    val fraction = if (safeDuration > 0L) {
+        (shownPosition.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+    val buffered = if (safeDuration > 0L) {
+        bufferedFraction.coerceIn(0f, 1f).coerceAtLeast(fraction)
+    } else {
+        0f
+    }
+    val primary = MaterialTheme.colorScheme.primary
+    val trackHeight = if (scrubbing) PROGRESS_TRACK_SCRUB_HEIGHT else PROGRESS_TRACK_IDLE_HEIGHT
+    var scrubStartPositionMs by remember { mutableStateOf(0L) }
+
+    BoxWithConstraints(
+        modifier = modifier
+            .height(PROGRESS_SLOT_HEIGHT)
+            .semantics {
+                contentDescription = progressDescription
+                progressBarRangeInfo = ProgressBarRangeInfo(current = fraction, range = 0f..1f)
+            }
+            .pointerInput(Unit) {
+                try {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        down.consume()
+                        val trackWidth = size.width.toFloat()
+                        val slop = viewConfiguration.touchSlop
+                        var total = Offset.Zero
+                        var isScrub = false
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            val delta = change.positionChange()
+                            if (!change.pressed) {
+                                val duration = latestDuration
+                                if (duration > 0L) {
+                                    val endFraction = PlayerGestureLogic.resolveScrubFraction(
+                                        change.position.x,
+                                        trackWidth,
+                                    )
+                                    val target = (duration * endFraction.toDouble()).toLong()
+                                        .coerceIn(0L, duration)
+                                    if (isScrub) latestOnScrubPreview(null)
+                                    latestOnSeekCommit(target)
+                                } else if (isScrub) {
+                                    latestOnScrubPreview(null)
+                                }
+                                change.consume()
+                                break
+                            }
+                            total += delta
+                            change.consume()
+                            if (!isScrub && total.getDistance() > slop) {
+                                isScrub = true
+                                scrubStartPositionMs = latestPosition.coerceAtLeast(0L)
+                            }
+                            if (isScrub) {
+                                val duration = latestDuration
+                                if (duration > 0L) {
+                                    val f = PlayerGestureLogic.resolveScrubFraction(
+                                        change.position.x,
+                                        trackWidth,
+                                    )
+                                    val target = (duration * f.toDouble()).toLong()
+                                        .coerceIn(0L, duration)
+                                    latestOnScrubPreview(target)
+                                }
+                            }
+                        }
+                    }
+                } finally {
+                    latestOnScrubPreview(null)
+                }
+            },
     ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.titleMedium,
-            color = Color.White,
-            modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
-        )
+        val trackWidthPx = constraints.maxWidth.toFloat()
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val h = trackHeight.toPx()
+            val w = size.width
+            val centerY = size.height / 2f
+            val radius = h / 2f
+            val top = centerY - radius
+            val corner = CornerRadius(radius, radius)
+            val playedEndX = (fraction * w).coerceIn(0f, w)
+            val bufferedEndX = (buffered * w).coerceIn(0f, w)
+            // 未播段：白 24%
+            drawRoundRect(
+                color = Color.White.copy(alpha = 0.24f),
+                topLeft = Offset(0f, top),
+                size = Size(w, h),
+                cornerRadius = corner,
+            )
+            // 缓冲段：白 42%，最小宽 = 轨道高
+            if (bufferedEndX > playedEndX) {
+                val bufferedWidth = (bufferedEndX - playedEndX)
+                    .coerceAtLeast(h)
+                    .coerceAtMost(w - playedEndX)
+                if (bufferedWidth > 0f) {
+                    drawRoundRect(
+                        color = Color.White.copy(alpha = 0.42f),
+                        topLeft = Offset(playedEndX, top),
+                        size = Size(bufferedWidth, h),
+                        cornerRadius = corner,
+                    )
+                }
+            }
+            // 已播段：primary，最小宽 = 轨道高
+            if (playedEndX > 0f) {
+                val playedWidth = playedEndX.coerceAtLeast(h).coerceAtMost(w)
+                drawRoundRect(
+                    color = primary,
+                    topLeft = Offset(0f, top),
+                    size = Size(playedWidth, h),
+                    cornerRadius = corner,
+                )
+            }
+            // 拇指：14dp 恒定
+            val thumbRadius = PROGRESS_THUMB_SIZE.toPx() / 2f
+            drawCircle(
+                color = Color.White,
+                radius = thumbRadius,
+                center = Offset(playedEndX, centerY),
+            )
+        }
+        if (scrubbing && safeDuration > 0L && seekingPositionMs != null) {
+            val preview = seekingPositionMs.coerceIn(0L, safeDuration)
+            val delta = preview - scrubStartPositionMs
+            val bubbleFraction = (preview.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
+            PlayerScrubSeekBubble(
+                targetMs = preview,
+                deltaMs = delta,
+                modifier = Modifier.layout { measurable, constraints ->
+                    val placeable = measurable.measure(
+                        constraints.copy(
+                            minWidth = 0,
+                            minHeight = 0,
+                            maxHeight = Constraints.Infinity,
+                        ),
+                    )
+                    val thumbX = bubbleFraction * trackWidthPx
+                    val maxX = (trackWidthPx - placeable.width).coerceAtLeast(0f)
+                    val x = (thumbX - placeable.width / 2f).coerceIn(0f, maxX).roundToInt()
+                    val gapPx = SCRUB_BUBBLE_GAP.roundToPx()
+                    layout(placeable.width, placeable.height) {
+                        // 只向上溢出，横向夹在轨道内
+                        placeable.place(x, -placeable.height - gapPx)
+                    }
+                },
+            )
+        }
+    }
+}
+
+/**
+ * 控制层隐藏时的 2dp 常驻进度条（规格 §1.5）：贴底全宽，轨道白 30%、进度 `primary`。
+ * 显隐由调用方按 [com.github.shirorikka.takanashi.ui.player.shouldShowPersistentProgressBar] 决定。
+ */
+@Composable
+internal fun PlayerPersistentProgressBar(
+    positionMs: Long,
+    durationMs: Long,
+    modifier: Modifier = Modifier,
+) {
+    val safeDuration = durationMs.coerceAtLeast(0L)
+    val fraction = if (safeDuration > 0L) {
+        (positionMs.coerceIn(0L, safeDuration).toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+    val primary = MaterialTheme.colorScheme.primary
+    Canvas(
+        modifier = modifier.height(PERSISTENT_PROGRESS_BAR_HEIGHT),
+    ) {
+        drawRect(color = Color.White.copy(alpha = 0.30f), size = size)
+        if (fraction > 0f) {
+            drawRect(
+                color = primary,
+                topLeft = Offset.Zero,
+                size = Size(size.width * fraction, size.height),
+            )
+        }
     }
 }
 
