@@ -53,19 +53,3 @@ Create a GitHub issue.
 ## When a skill says "fetch the relevant ticket"
 
 Read it as in **Read an issue** above.
-
-## Network quirks (this machine)
-
-One of GitHub's A records for `github.com` (`57.155.223.240`) is blackholed on the current
-connection, and git's resolver may pick it first, causing:
-
-```
-Failed to connect to github.com:443 after 21106 ms: Could not connect to server
-```
-
-- **`gh` is unaffected** — it reaches the API through a different resolution path and works
-  normally, including `gh repo create`, `gh issue create`, and `gh label list`.
-- **For `git push` / `git pull` / `git ls-remote`**, if the plain command times out, retry with
-  any explicit empty proxy override: `git -c http.proxy= push origin main`.
-
-This is a property of the network, not the repo. If the symptom goes away, delete this section.
