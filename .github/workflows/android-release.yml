@@ -71,27 +71,12 @@ jobs:
           VERSION_CODE: ${{ steps.version.outputs.version_code }}
           VERSION_NAME: ${{ steps.version.outputs.version_name }}
         run: |
-          set -euo pipefail
-          apk_source="app/build/outputs/apk/release/app-release.apk"
-          if [ ! -f "$apk_source" ]; then
-            echo "::error::Signed release APK not found at $apk_source; signing was not configured." >&2
-            exit 1
-          fi
-          mkdir -p release-assets
-          apk_name="Takanashi-latest.apk"
-          cp "$apk_source" "release-assets/$apk_name"
-          bash scripts/ci/write-build-metadata.sh \
-            --output release-assets/build-metadata.json \
-            --version-code "$VERSION_CODE" \
-            --version-name "$VERSION_NAME" \
+          bash scripts/ci/prepare-release-assets.sh \
+            --apk-source app/build/outputs/apk/release/app-release.apk \
+            --apk-name Takanashi-latest.apk \
             --tag latest-build \
-            --commit "$(git rev-parse HEAD)" \
-            --apk-name "$apk_name" \
-            --apk-path "release-assets/$apk_name" \
-            --workflow-run-id "${{ github.run_id }}" \
-            --workflow-run-number "${{ github.run_number }}" \
-            --workflow-run-url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
-          ls -lh release-assets
+            --version-code "$VERSION_CODE" \
+            --version-name "$VERSION_NAME"
 
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
