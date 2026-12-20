@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 应用更新下载的安装包存放于 cacheDir/app_update/，仅通过 FileProvider 暴露该目录 -->
+<paths>
+    <cache-path
+        name="app_update"
+        path="app_update/" />
+</paths>

@@ -181,4 +181,9 @@
     <string name="relay_service_text">手机须留在局域网且保持前台，灭屏/杀后台/离开会中断播放</string>
     <string name="relay_channel_name">中转投屏</string>
     <string name="relay_channel_desc">中转投屏期间保持播放流转发</string>
+    <string name="update_channel_name">应用更新</string>
+    <string name="update_channel_desc">后台下载新版本安装包时显示进度</string>
+    <string name="update_download_notification_title">正在下载更新</string>
+    <string name="update_download_notification_text">后台下载新版本安装包</string>
+    <string name="update_download_notification_text_version">正在下载 v%1$s</string>
 </resources>

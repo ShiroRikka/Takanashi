@@ -110,4 +110,101 @@ class AppUpdateStoreTest {
         store.saveSkippedVersion("")
         assertNull(store.loadSkippedVersion())
     }
+
+    @Test
+    fun missingDownloadStateFallsBackToIdle() = runTest {
+        val store = SharedPrefsAppUpdateStore(FakeSharedPreferences())
+        assertEquals(AppUpdateDownloadState.Idle, store.loadDownloadState())
+    }
+
+    @Test
+    fun completedDownloadStatePersistsAcrossRestart() = runTest {
+        val prefs = FakeSharedPreferences()
+        val store = SharedPrefsAppUpdateStore(prefs)
+        val completed = AppUpdateDownloadState.Completed(
+            versionName = "2.0.0",
+            filePath = "/data/cache/app_update/Takanashi-2.0.0.apk",
+            sha256 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            sizeBytes = 12_345_678L,
+        )
+
+        store.saveDownloadState(completed)
+
+        assertEquals(completed, store.loadDownloadState())
+        assertEquals(completed, SharedPrefsAppUpdateStore(prefs).loadDownloadState())
+        assertEquals(
+            "completed",
+            prefs.getString(SharedPrefsAppUpdateStore.KEY_DOWNLOAD_STATE, null),
+        )
+    }
+
+    @Test
+    fun downloadingFailedAndCancelledDownloadStatesRoundTrip() = runTest {
+        val prefs = FakeSharedPreferences()
+        val store = SharedPrefsAppUpdateStore(prefs)
+
+        val downloading = AppUpdateDownloadState.Downloading(
+            versionName = "2.0.0",
+            fileName = "Takanashi-2.0.0.apk",
+            bytesDownloaded = 100L,
+            totalBytes = 1000L,
+        )
+        store.saveDownloadState(downloading)
+        assertEquals(downloading, store.loadDownloadState())
+
+        val failed = AppUpdateDownloadState.Failed("2.0.0", "下载失败，请检查网络")
+        store.saveDownloadState(failed)
+        assertEquals(failed, store.loadDownloadState())
+
+        val cancelled = AppUpdateDownloadState.Cancelled("2.0.0")
+        store.saveDownloadState(cancelled)
+        assertEquals(cancelled, store.loadDownloadState())
+
+        store.saveDownloadState(AppUpdateDownloadState.Idle)
+        assertEquals(AppUpdateDownloadState.Idle, store.loadDownloadState())
+        assertFalse(prefs.contains(SharedPrefsAppUpdateStore.KEY_DOWNLOAD_STATE))
+    }
+
+    @Test
+    fun corruptedDownloadStateFallsBackToIdle() = runTest {
+        val unknownState = SharedPrefsAppUpdateStore(
+            FakeSharedPreferences(
+                mapOf(
+                    SharedPrefsAppUpdateStore.KEY_DOWNLOAD_STATE to "bogus",
+                    SharedPrefsAppUpdateStore.KEY_DOWNLOAD_VERSION to "2.0.0",
+                ),
+            ),
+        )
+        assertEquals(AppUpdateDownloadState.Idle, unknownState.loadDownloadState())
+
+        val completedWithoutPath = SharedPrefsAppUpdateStore(
+            FakeSharedPreferences(
+                mapOf(
+                    SharedPrefsAppUpdateStore.KEY_DOWNLOAD_STATE to "completed",
+                    SharedPrefsAppUpdateStore.KEY_DOWNLOAD_VERSION to "2.0.0",
+                ),
+            ),
+        )
+        assertEquals(AppUpdateDownloadState.Idle, completedWithoutPath.loadDownloadState())
+
+        val wrongTypes = SharedPrefsAppUpdateStore(
+            FakeSharedPreferences(
+                mapOf(
+                    SharedPrefsAppUpdateStore.KEY_DOWNLOAD_STATE to 42,
+                    SharedPrefsAppUpdateStore.KEY_DOWNLOAD_VERSION to true,
+                ),
+            ),
+        )
+        assertEquals(AppUpdateDownloadState.Idle, wrongTypes.loadDownloadState())
+    }
+
+    @Test
+    fun inMemoryStorePersistsDownloadState() = runTest {
+        val store = InMemoryAppUpdateStore()
+        assertEquals(AppUpdateDownloadState.Idle, store.loadDownloadState())
+
+        val completed = AppUpdateDownloadState.Completed("2.0.0", "/tmp/a.apk", "a".repeat(64), 10L)
+        store.saveDownloadState(completed)
+        assertEquals(completed, store.loadDownloadState())
+    }
 }

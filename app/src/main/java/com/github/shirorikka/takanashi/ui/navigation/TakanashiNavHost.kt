@@ -72,6 +72,7 @@ import com.github.shirorikka.takanashi.ui.settings.AppInfo
 import com.github.shirorikka.takanashi.ui.settings.SettingsController
 import com.github.shirorikka.takanashi.ui.update.AppUpdateController
 import com.github.shirorikka.takanashi.ui.update.AppUpdateDialog
+import com.github.shirorikka.takanashi.ui.update.UpdatePrimaryAction
 import com.github.shirorikka.takanashi.ui.update.updateDialogState
 
 @Composable
@@ -422,13 +423,17 @@ fun TakanashiNavHost(
         }
     }
 
-    // 更新弹窗浮在任意顶层页面之上；#110 接入真实下载后，下载按钮将改为启动下载并保留弹窗
-    updateDialogState(appUpdateState.prompt)?.let { dialogState ->
+    // 更新弹窗浮在任意顶层页面之上：主按钮随下载状态在下载/取消/安装/重试间切换
+    updateDialogState(appUpdateState.prompt, appUpdateState.download)?.let { dialogState ->
         AppUpdateDialog(
             state = dialogState,
-            onDownload = {
-                appUpdateController.onDownloadStarted()
-                appUpdateController.dismissPrompt()
+            onPrimaryAction = {
+                when (dialogState.primaryAction) {
+                    UpdatePrimaryAction.Download, UpdatePrimaryAction.Retry -> appUpdateController.startDownload()
+                    UpdatePrimaryAction.Cancel -> appUpdateController.cancelDownload()
+                    UpdatePrimaryAction.Install -> appUpdateController.installDownloaded()
+                    null -> Unit
+                }
             },
             onSkip = appUpdateController::skipPromptedVersion,
             onDismiss = appUpdateController::dismissPrompt,
