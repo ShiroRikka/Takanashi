@@ -1,7 +1,16 @@
 package com.github.shirorikka.takanashi.ui.player
 
+import com.github.shirorikka.takanashi.data.cast.CastDevice
+import com.github.shirorikka.takanashi.data.cast.DlnaCastApi
+import com.github.shirorikka.takanashi.data.cast.RelayProxy
 import com.github.shirorikka.takanashi.data.detail.Episode
 import com.github.shirorikka.takanashi.data.detail.PlayLine
+import com.github.shirorikka.takanashi.ui.cast.CastController
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -14,6 +23,7 @@ import org.junit.Test
  * - 重复的投屏状态通知幂等，不覆盖"投屏前是否在播"的记录；
  * - 投屏期间本地不因结束/失败而自动恢复播放。
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 class PlayerCastCoexistenceLogicTest {
 
     private val lineA = PlayLine(
@@ -157,5 +167,131 @@ class PlayerCastCoexistenceLogicTest {
 
         assertEquals(CastStopHint.None, restarted.castStopHint)
         assertTrue(restarted.castActive)
+    }
+
+    // ---- issue #94：投屏状态 chip 与轻提示胶囊 ----
+
+    private val tv = CastDevice(
+        id = "uuid:tv-1",
+        name = "客厅电视",
+        address = "192.168.1.10",
+        isTv = true,
+    )
+
+    /** 脚本化 DLNA：发现返回 [devices]，投屏总是接受，并记录收到的地址。 */
+    private class FakeDlnaCastApi(
+        private val devices: List<CastDevice> = emptyList(),
+    ) : DlnaCastApi {
+        val castCalls = mutableListOf<Triple<CastDevice, String, String?>>()
+        var stopCalls = 0
+
+        override suspend fun discover(timeoutMillis: Long): List<CastDevice> = devices
+
+        override suspend fun cast(device: CastDevice, url: String, title: String?): Boolean {
+            castCalls += Triple(device, url, title)
+            return true
+        }
+
+        override suspend fun stop(): Boolean {
+            stopCalls++
+            return true
+        }
+    }
+
+    private class FakeRelayProxy : RelayProxy {
+        override suspend fun proxyUrlFor(mediaUrl: String): String? = null
+        override fun stop() = Unit
+    }
+
+    private fun kotlinx.coroutines.test.TestScope.newCastController(api: DlnaCastApi): CastController =
+        CastController(
+            castApi = api,
+            relayProxy = FakeRelayProxy(),
+            scope = CoroutineScope(
+                backgroundScope.coroutineContext + UnconfinedTestDispatcher(testScheduler),
+            ),
+        )
+
+    @Test
+    fun castActiveAutoHidesEvenWhenLocalPlaybackIsPaused() {
+        val paused = AutoHideInputs(
+            controlsVisible = true,
+            isPlaying = false,
+            castActive = false,
+            locked = false,
+            scrubbing = false,
+            gestureHudVisible = false,
+            anyPanelOpen = false,
+            focused = false,
+            touchExploration = false,
+            windowFocused = true,
+            resumed = true,
+            overlayVisible = false,
+        )
+
+        // 普通暂停：不自动隐藏
+        assertFalse(shouldAutoHide(paused))
+        // 投屏中（本地播放器恒暂停，castActive 等价播放中）：到点隐藏
+        assertTrue(shouldAutoHide(paused.copy(castActive = true)))
+    }
+
+    @Test
+    fun castChipClickRecastsWhenNeedsRecastAndOpensSheetOtherwise() = runTest {
+        val api = FakeDlnaCastApi(devices = listOf(tv))
+        val cast = newCastController(api)
+        val player = PlayerController(cast)
+        player.start(listOf(lineA), lineIndex = 0, episodeIndex = 0)
+        cast.open()
+        cast.state.first { !it.discovering }
+        cast.castTo(tv)
+        val casted = cast.state.first { !it.casting }
+        assertFalse(casted.needsRecast)
+
+        // needsRecast = false → 整条点击打开投屏 Sheet
+        assertEquals(
+            CastChipAction.OpenSheet,
+            resolveCastChipAction(casted.needsRecast, casted.active),
+        )
+
+        // 换集后媒体 URL 变化：电视上仍是旧地址
+        player.selectEpisode(1)
+        val stale = cast.state.value
+        assertTrue(stale.needsRecast)
+
+        // needsRecast = true → 整条点击直接重投当前设备（不开 Sheet）
+        val action = resolveCastChipAction(stale.needsRecast, stale.active)
+        assertEquals(CastChipAction.Recast(tv), action)
+        cast.castTo((action as CastChipAction.Recast).device)
+        val recast = cast.state.first { !it.casting }
+        assertEquals("https://a/2.m3u8", api.castCalls.last().second)
+        assertFalse(recast.needsRecast)
+        assertFalse(recast.sheetVisible)
+    }
+
+    @Test
+    fun openingCastSheetClearsStopHintAndStoppingResetsCastActive() = runTest {
+        val api = FakeDlnaCastApi(devices = listOf(tv))
+        val cast = newCastController(api)
+        val player = PlayerController(cast)
+        player.start(listOf(lineA), lineIndex = 0, episodeIndex = 0)
+        cast.open()
+        cast.state.first { !it.discovering }
+        cast.castTo(tv)
+        cast.state.first { !it.casting }
+
+        player.onCastActiveChanged(cast.state.value.castConnected)
+        assertTrue(player.state.value.castActive)
+
+        // 停止投屏：castActive 复位并弹出可继续播放轻提示
+        cast.stop()
+        player.onCastActiveChanged(cast.state.value.castConnected)
+        assertFalse(cast.state.value.castConnected)
+        assertFalse(player.state.value.castActive)
+        assertEquals(CastStopHint.CanResume, player.state.value.castStopHint)
+
+        // 打开投屏 Sheet（CastController.open() 经桥接）清空轻提示
+        player.openCastSheet()
+        assertEquals(CastStopHint.None, player.state.value.castStopHint)
+        assertTrue(cast.state.value.sheetVisible)
     }
 }

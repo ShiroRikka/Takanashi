@@ -41,6 +41,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.github.shirorikka.takanashi.R
+import com.github.shirorikka.takanashi.ui.player.CastStopHint
 import com.github.shirorikka.takanashi.ui.player.PlayerGestureHud
 import com.github.shirorikka.takanashi.ui.player.PlayerLogic
 import com.github.shirorikka.takanashi.ui.theme.LocalReduceMotion
@@ -399,5 +400,69 @@ internal fun PlayerGestureHudHost(
     val content = hud ?: retained
     if (content != null && (hud != null || alpha > 0f)) {
         PlayerGestureHudContent(hud = content, modifier = modifier.alpha(alpha))
+    }
+}
+
+/** 轻提示胶囊底色（规格 §1.2 / §1.9：黑 60%）。 */
+private val CAST_STOP_HINT_BACKGROUND = Color(0x99000000)
+
+/** 轻提示胶囊淡入 / 淡出时长（规格 §1.9 / §1.11）。 */
+private const val CAST_STOP_HINT_FADE_IN_MILLIS = 200
+private const val CAST_STOP_HINT_FADE_OUT_MILLIS = 300
+
+/**
+ * 轻提示胶囊（规格 §1.9）：停止投屏后顶部居中短暂展示，回答「本地现在能不能播」。
+ * - 底 `0x99000000`、圆角 50、12sp 白、水平 16dp / 垂直 8dp；
+ * - **不可点、不可关闭**（不加 clickable / 无手势）；
+ * - 淡入 200ms / 淡出 300ms，`LocalReduceMotion` 为真时 0ms 直接切换；
+ * - 文案 `cast_stopped_resumed`（已恢复播放）/ `cast_stopped_can_resume`（可继续播放），
+ *   不区分主动停止与连接断开（有意简化）；
+ * - `hint` 置为 [CastStopHint.None] 后保留最后内容淡出；显隐/清空时机由调用方按
+ *   [com.github.shirorikka.takanashi.ui.player.PlayerChromePolicy.shouldShowCastStopHint] 与覆盖层/锁定规则控制。
+ */
+@Composable
+internal fun PlayerCastStopHintPill(
+    hint: CastStopHint,
+    modifier: Modifier = Modifier,
+) {
+    val reduceMotion = LocalReduceMotion.current
+    var retained by remember { mutableStateOf(hint) }
+    SideEffect {
+        if (hint != CastStopHint.None) retained = hint
+    }
+    val visible = hint != CastStopHint.None
+    val alpha by animateFloatAsState(
+        targetValue = if (visible) 1f else 0f,
+        animationSpec = tween(
+            durationMillis = if (reduceMotion) {
+                0
+            } else if (visible) {
+                CAST_STOP_HINT_FADE_IN_MILLIS
+            } else {
+                CAST_STOP_HINT_FADE_OUT_MILLIS
+            },
+        ),
+        label = "PlayerCastStopHintFade",
+    )
+    val content = if (visible) hint else retained
+    val textRes = when (content) {
+        CastStopHint.Resumed -> R.string.cast_stopped_resumed
+        CastStopHint.CanResume -> R.string.cast_stopped_can_resume
+        CastStopHint.None -> return
+    }
+    if (!visible && alpha <= 0f) return
+    Box(
+        modifier = modifier.alpha(alpha),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = stringResource(textRes),
+            color = Color.White,
+            fontSize = 12.sp,
+            textAlign = TextAlign.Center,
+            modifier = Modifier
+                .background(CAST_STOP_HINT_BACKGROUND, RoundedCornerShape(50))
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+        )
     }
 }

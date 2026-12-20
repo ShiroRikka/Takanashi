@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
@@ -60,9 +61,11 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.github.shirorikka.takanashi.R
+import com.github.shirorikka.takanashi.ui.cast.ActiveCast
 import com.github.shirorikka.takanashi.ui.player.ChromeMode
 import com.github.shirorikka.takanashi.ui.player.PlayerGestureLogic
 import com.github.shirorikka.takanashi.ui.player.PlayerIcon
@@ -848,6 +851,127 @@ internal fun PlayerLockKey(
                     if (locked) R.string.player_unlock else R.string.player_lock,
                 ),
             )
+        }
+    }
+}
+
+/** 投屏状态 chip：高 28dp、圆角 50、水平内边距 10dp、元素间距 6dp、底 0x99000000（规格 §1.8）。 */
+private val CAST_CHIP_HEIGHT = 28.dp
+private val CAST_CHIP_SHAPE = RoundedCornerShape(50)
+private val CAST_CHIP_BACKGROUND = Color(0x99000000)
+private val CAST_CHIP_SPACING = 6.dp
+private val CAST_CHIP_HORIZONTAL_PADDING = 10.dp
+
+/** 尾键视觉宽度（规格 §1.8：24dp 圆键，close 16dp）；同时用于 `maxWidth = 屏宽 − 32dp − 尾键宽`。 */
+internal val CAST_CHIP_TRAILING_KEY_WIDTH = 24.dp
+
+/** 尾键命中区边长（规格 §1.2 / §1.8：48dp）。 */
+private val CAST_CHIP_TRAILING_KEY_TOUCH = 48.dp
+
+/** 投屏状态 chip 停止键图标尺寸（规格 §2.2 #24）。 */
+private val CAST_CHIP_STOP_ICON_SIZE = 16.dp
+
+/**
+ * 投屏状态 chip（规格 §1.8 / §2.2 #24）：顶栏正下方左对齐的单行条。
+ * `[6dp 主色点] 正在投屏到 设备名 [直投/中转投屏/重新投屏] [×]`
+ * - 高 28dp、圆角 50、水平内边距 10dp、元素间距 6dp、底 `0x99000000`、无描边无 elevation；
+ * - 文案 `cast_status` 12sp/500 白单行省略（weight 吃掉剩余空间，尾键不被挤出）；
+ * - 方式徽标 10sp/700：`needsRecast` 时文案换 `cast_recast`、底 `primary`/`onPrimary`，
+ *   否则 `cast_mode_*` + `primaryContainer`/`onPrimaryContainer`；无 contentDescription；
+ * - 尾键 24dp 圆键 `close` 16dp 白、命中区 48dp、CD `cast_stop`（独立点击，不触发整条点击）；
+ * - 整条点击默认 `open()`（由调用方映射），`needsRecast` 时直接 `castTo(active.device)`。
+ *
+ * @param maxWidth 整条最大宽度（`屏宽 − 32dp − 尾键宽`）。
+ */
+@Composable
+internal fun PlayerCastStatusChip(
+    active: ActiveCast,
+    needsRecast: Boolean,
+    maxWidth: Dp,
+    onChipClick: () -> Unit,
+    onStopClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val primary = MaterialTheme.colorScheme.primary
+    val badgeBackground = if (needsRecast) primary else MaterialTheme.colorScheme.primaryContainer
+    val badgeContent = if (needsRecast) {
+        MaterialTheme.colorScheme.onPrimary
+    } else {
+        MaterialTheme.colorScheme.onPrimaryContainer
+    }
+    val badgeText = if (needsRecast) {
+        stringResource(R.string.cast_recast)
+    } else {
+        stringResource(active.mode.labelRes())
+    }
+    Row(
+        modifier = modifier
+            .height(CAST_CHIP_HEIGHT)
+            .widthIn(max = maxWidth)
+            .background(CAST_CHIP_BACKGROUND, CAST_CHIP_SHAPE)
+            .clickable(onClick = onChipClick)
+            .padding(horizontal = CAST_CHIP_HORIZONTAL_PADDING),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(CAST_CHIP_SPACING),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(6.dp)
+                .clip(CircleShape)
+                .background(primary),
+        )
+        Text(
+            text = stringResource(R.string.cast_status, active.device.name),
+            modifier = Modifier.weight(1f, fill = false),
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            color = Color.White,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        // 方式徽标：纯文字行内装饰，不设 contentDescription（读屏读文字本身）
+        Text(
+            text = badgeText,
+            modifier = Modifier
+                .clip(CAST_CHIP_SHAPE)
+                .background(badgeBackground)
+                .padding(horizontal = 6.dp, vertical = 2.dp),
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            color = badgeContent,
+            maxLines = 1,
+            softWrap = false,
+        )
+        // 尾键：视觉 24dp，命中区 48dp 居中溢出；不进文案 weight 区
+        Box(
+            modifier = Modifier.layout { measurable, constraints ->
+                val touchPx = CAST_CHIP_TRAILING_KEY_TOUCH.roundToPx()
+                val visualPx = CAST_CHIP_TRAILING_KEY_WIDTH.roundToPx()
+                val placeable = measurable.measure(Constraints.fixed(touchPx, touchPx))
+                layout(visualPx, visualPx) {
+                    placeable.place(-(touchPx - visualPx) / 2, -(touchPx - visualPx) / 2)
+                }
+            },
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(CAST_CHIP_TRAILING_KEY_TOUCH)
+                    .clickable(onClick = onStopClick),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier = Modifier.size(CAST_CHIP_TRAILING_KEY_WIDTH),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    PlayerIcon(
+                        kind = PlayerIconKind.Close,
+                        size = CAST_CHIP_STOP_ICON_SIZE,
+                        tint = Color.White,
+                        contentDescription = stringResource(R.string.cast_stop),
+                    )
+                }
+            }
         }
     }
 }

@@ -71,10 +71,8 @@ import androidx.compose.ui.window.PopupProperties
 import com.github.shirorikka.takanashi.R
 import com.github.shirorikka.takanashi.data.cast.CastDevice
 import com.github.shirorikka.takanashi.data.user.UserData
-import com.github.shirorikka.takanashi.ui.cast.ActiveCast
 import com.github.shirorikka.takanashi.ui.cast.CastMode
 import com.github.shirorikka.takanashi.ui.cast.CastUiState
-import com.github.shirorikka.takanashi.ui.player.CastStopHint
 import com.github.shirorikka.takanashi.ui.player.PlayerGestureLogic
 import com.github.shirorikka.takanashi.ui.player.PlayerIcon
 import com.github.shirorikka.takanashi.ui.player.PlayerIconKind
@@ -789,7 +787,8 @@ private fun CastMessageBanner(text: String, error: Boolean) {
     }
 }
 
-private fun CastMode.labelRes(): Int = when (this) {
+/** 投屏方式文案（投屏 Sheet 徽标与投屏状态 chip 徽标共用）。 */
+internal fun CastMode.labelRes(): Int = when (this) {
     CastMode.Direct -> R.string.cast_mode_direct
     CastMode.Relay -> R.string.cast_mode_relay
 }
@@ -798,12 +797,6 @@ private fun CastMode.labelRes(): Int = when (this) {
 private fun CastMode.noteRes(): Int = when (this) {
     CastMode.Direct -> R.string.cast_direct_note
     CastMode.Relay -> R.string.cast_relay_note
-}
-
-/** 已投出状态条的标题文案。 */
-private fun CastMode.statusRes(): Int = when (this) {
-    CastMode.Direct -> R.string.cast_status
-    CastMode.Relay -> R.string.cast_relay_status
 }
 
 /** 投屏设备行：`tv` 20dp 装饰图标（CD null）+ 名称 + IP；正在投出该设备时尾部转圈。 */
@@ -861,133 +854,6 @@ private fun CastDeviceRow(
                 )
             }
         }
-    }
-}
-
-/**
- * 已投出时的状态条：显示目标设备与直投/中转投屏方式徽标；线路切换后提示
- * 电视上还是旧线路，提供"重新投屏"（推新线路地址）与"停止投屏"。
- * 投屏期间本地已暂停，标题下方给出明确说明。
- */
-@Composable
-internal fun CastStatusBar(
-    active: ActiveCast,
-    needsRecast: Boolean,
-    onRecast: () -> Unit,
-    onStop: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        shape = MaterialTheme.shapes.large,
-        color = OVERLAY_PANEL_COLOR,
-        contentColor = Color.White,
-        tonalElevation = 0.dp,
-        shadowElevation = 0.dp,
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                // 投屏中指示点：品牌主色
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primary),
-                )
-                Text(
-                    text = stringResource(active.mode.statusRes(), active.device.name),
-                    style = MaterialTheme.typography.titleSmall,
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                // 直投 / 中转投屏方式徽标
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                ) {
-                    Text(
-                        text = stringResource(active.mode.labelRes()),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                    )
-                }
-            }
-            Text(
-                text = stringResource(R.string.cast_local_paused),
-                style = MaterialTheme.typography.bodySmall,
-                color = Color.LightGray,
-            )
-            if (active.mode == CastMode.Relay) {
-                Text(
-                    text = stringResource(R.string.cast_relay_active_note),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Color.LightGray,
-                )
-            }
-            if (needsRecast) {
-                Surface(
-                    shape = MaterialTheme.shapes.small,
-                    color = MaterialTheme.colorScheme.tertiaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
-                ) {
-                    Text(
-                        text = stringResource(R.string.cast_stale_hint),
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                    )
-                }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (needsRecast) {
-                    Button(onClick = onRecast) { Text(stringResource(R.string.cast_recast)) }
-                }
-                FilledTonalButton(onClick = onStop) { Text(stringResource(R.string.cast_stop)) }
-            }
-        }
-    }
-}
-
-/** 停止投屏后的提示胶囊：恢复播放 / 保持暂停并提示可继续播放。 */
-@Composable
-internal fun CastStopHintPill(
-    hint: CastStopHint,
-    modifier: Modifier = Modifier,
-) {
-    val textRes = when (hint) {
-        CastStopHint.Resumed -> R.string.cast_stopped_resumed
-        CastStopHint.CanResume -> R.string.cast_stopped_can_resume
-        CastStopHint.None -> return
-    }
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(24.dp),
-        color = OVERLAY_PANEL_COLOR,
-        contentColor = Color.White,
-        tonalElevation = 0.dp,
-        shadowElevation = 0.dp,
-    ) {
-        Text(
-            text = stringResource(textRes),
-            style = MaterialTheme.typography.bodyMedium,
-            color = Color.White,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
-        )
     }
 }
 

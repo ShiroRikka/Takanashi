@@ -28,10 +28,8 @@ import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -50,6 +48,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -75,6 +75,7 @@ import com.github.shirorikka.takanashi.ui.cast.CastMode
 import com.github.shirorikka.takanashi.ui.player.AutoHideInputs
 import com.github.shirorikka.takanashi.ui.player.BackAction
 import com.github.shirorikka.takanashi.ui.player.CastStopHint
+import com.github.shirorikka.takanashi.ui.player.CastChipAction
 import com.github.shirorikka.takanashi.ui.player.ChromeMode
 import com.github.shirorikka.takanashi.ui.player.OrientationRequest
 import com.github.shirorikka.takanashi.ui.player.PlayerChromePolicy
@@ -85,19 +86,22 @@ import com.github.shirorikka.takanashi.ui.player.PlayerGestureLogic
 import com.github.shirorikka.takanashi.ui.player.PlayerGestureMode
 import com.github.shirorikka.takanashi.ui.player.PlayerPhase
 import com.github.shirorikka.takanashi.ui.player.PlayerPresentationLogic
+import com.github.shirorikka.takanashi.ui.player.resolveCastChipAction
 import com.github.shirorikka.takanashi.ui.player.resolvePanelWidthDp
 import com.github.shirorikka.takanashi.ui.player.shouldShowBuffering
+import com.github.shirorikka.takanashi.ui.player.shouldShowCastChip
 import com.github.shirorikka.takanashi.ui.player.shouldShowCastStopHint
 import com.github.shirorikka.takanashi.ui.player.shouldShowCentralPlayKey
 import com.github.shirorikka.takanashi.ui.player.shouldShowPersistentProgressBar
 import com.github.shirorikka.takanashi.ui.screens.player.AllLinesFailedOverlay
-import com.github.shirorikka.takanashi.ui.screens.player.CastStatusBar
-import com.github.shirorikka.takanashi.ui.screens.player.CastStopHintPill
+import com.github.shirorikka.takanashi.ui.screens.player.CAST_CHIP_TRAILING_KEY_WIDTH
 import com.github.shirorikka.takanashi.ui.screens.player.LOCK_KEY_START_INSET
 import com.github.shirorikka.takanashi.ui.screens.player.PlaybackEndedOverlay
 import com.github.shirorikka.takanashi.ui.screens.player.PlaybackErrorOverlay
 import com.github.shirorikka.takanashi.ui.screens.player.PlayerBottomBar
 import com.github.shirorikka.takanashi.ui.screens.player.PlayerCastSheet
+import com.github.shirorikka.takanashi.ui.screens.player.PlayerCastStatusChip
+import com.github.shirorikka.takanashi.ui.screens.player.PlayerCastStopHintPill
 import com.github.shirorikka.takanashi.ui.screens.player.PlayerCastTapLayer
 import com.github.shirorikka.takanashi.ui.screens.player.PlayerCenterBufferingIndicator
 import com.github.shirorikka.takanashi.ui.screens.player.PlayerCentralPlayKey
@@ -112,6 +116,7 @@ import com.github.shirorikka.takanashi.ui.screens.player.PlayerTopBar
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 /**
  * 播放页：ExoPlayer 渲染表面 + 自绘 Compose 控制层。
@@ -377,8 +382,7 @@ fun PlayerScreen(
         settingsVisible = false
         speedMenuOpen = false
         moreMenuOpen = false
-        castController.open()
-        controller.dismissCastStopHint()
+        controller.openCastSheet()
     }
 
     // 顶栏设置入口：关闭投屏 Sheet / 倍速 / 更多 / 选集面板，切换设置面板
@@ -545,6 +549,10 @@ fun PlayerScreen(
     // 播放中或投屏中（castActive）才隐藏；暂停、scrub、手势 HUD、任意浮层、控件获焦、
     // 触摸探索、失焦/非 RESUMED、覆盖层均不隐藏；缓冲不延长计时。
     val overlayVisible = state.showError || state.allLinesFailed || state.playbackEnded
+    // 覆盖层出现立即清空停止投屏轻提示（规格 §1.9 / §5.7：覆盖层出现即清空）
+    LaunchedEffect(overlayVisible) {
+        if (overlayVisible) controller.dismissCastStopHint()
+    }
     // 中央播放键 / 缓冲指示 / 侧边锁键显隐（规格 §1.6 / §1.7 / §4 唯一真源）
     val showCentralPlayKey = shouldShowCentralPlayKey(
         isPlaying = state.isPlaying,
@@ -697,6 +705,15 @@ fun PlayerScreen(
     val horizontalBarInset = with(density) {
         if (chromeMode == ChromeMode.FullscreenLandscape) maxOf(cutoutLeft, cutoutRight).toDp() else 0.dp
     }
+    // 顶栏实际底边（含顶部 inset 与栏内边距）：由 onGloballyPositioned 测量，
+    // 投屏状态 chip（顶栏底 + 8dp）与轻提示胶囊（顶栏底 + 12dp）据此落在顶栏正下方。
+    var topBarBottomPx by remember { mutableIntStateOf(0) }
+    val topBarBottom = if (topBarBottomPx > 0) {
+        with(density) { topBarBottomPx.toDp() }
+    } else {
+        // 首帧尚未测量时的兜底：顶部 inset + 栏内容高（48dp 命中行 + 上下各 5dp 留白）
+        topBarInset + 58.dp
+    }
     // 浮层三件套的生效显隐与形态（规格 §5.1）：横屏全屏走右侧栏，竖屏走底部 Sheet；
     // 锁定/错误/全部线路失败时不展示（投屏 Sheet 仍只按锁定收起）。
     val isSidebarMode = chromeMode == ChromeMode.FullscreenLandscape
@@ -705,6 +722,23 @@ fun PlayerScreen(
     val episodePanelVisible = state.panelVisible &&
         !state.locked && !state.showError && !state.allLinesFailed
     val castSheetVisible = cast.visible && cast.sheetVisible && !state.locked
+    // 投屏状态 chip / 轻提示胶囊显隐（规格 §4 唯一真源）：chip 随控制层 4s 同显隐，
+    // 锁定 / 投屏 Sheet / 覆盖层隐藏；设置/选集/倍速/更多浮层与右侧栏（控制层保持可见）保留。
+    val showCastChip = shouldShowCastChip(
+        castConnected = cast.castConnected,
+        controlsVisible = state.controlsVisible,
+        locked = state.locked,
+        castSheetVisible = castSheetVisible,
+        overlayVisible = overlayVisible,
+    )
+    val showCastStopHint = shouldShowCastStopHint(
+        castStopHint = state.castStopHint,
+        locked = state.locked,
+        overlayVisible = overlayVisible,
+    )
+    // chip 最大宽度：屏宽 − 32dp − 尾键宽（规格 §1.8）
+    val castChipMaxWidth = (configuration.screenWidthDp.dp - 32.dp - CAST_CHIP_TRAILING_KEY_WIDTH)
+        .coerceAtLeast(0.dp)
     // 横屏全屏右侧栏展开时底栏右 inset 追加栏宽，按钮组左移不被遮挡
     val sidebarBottomBarInset = if (
         isSidebarMode && (settingsPanelVisible || episodePanelVisible || castSheetVisible)
@@ -969,8 +1003,42 @@ fun PlayerScreen(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .fillMaxWidth()
+                        .onGloballyPositioned { coordinates ->
+                            topBarBottomPx = coordinates.positionInParent().y.roundToInt() +
+                                coordinates.size.height
+                        }
                         .padding(top = topBarInset, start = horizontalBarInset, end = horizontalBarInset),
                 )
+
+                // 投屏状态 chip（规格 §1.8）：顶栏正下方左对齐（top = 顶栏底 + 8dp、start = 16dp），
+                // 四种 chrome 形态同一套落位；随控制层显隐；位于顶/底栏之下（§7 层叠顺序）。
+                PlayerChromeFade(
+                    visible = showCastChip,
+                    modifier = Modifier.align(Alignment.TopStart),
+                ) {
+                    cast.active?.let { active ->
+                        PlayerCastStatusChip(
+                            active = active,
+                            needsRecast = cast.needsRecast,
+                            maxWidth = castChipMaxWidth,
+                            onChipClick = {
+                                when (val action = resolveCastChipAction(cast.needsRecast, cast.active)) {
+                                    is CastChipAction.Recast -> {
+                                        touch()
+                                        castController.castTo(action.device)
+                                    }
+                                    CastChipAction.OpenSheet -> openCastPanel()
+                                }
+                            },
+                            onStopClick = { castController.stop() },
+                            modifier = Modifier.padding(
+                                top = topBarBottom + 8.dp,
+                                start = horizontalBarInset + 16.dp,
+                                end = horizontalBarInset + 16.dp,
+                            ),
+                        )
+                    }
+                }
 
                 PlayerBottomBar(
                     state = state,
@@ -1093,23 +1161,6 @@ fun PlayerScreen(
             }
         }
 
-        // 投屏中状态条：投屏 Sheet 未展开时显示在底栏上方（#94 之前沿用旧实现；
-        // 投屏 Sheet 展开时隐藏，层叠上位于浮层之下）
-        if (cast.visible && !cast.sheetVisible && !state.locked && !overlayVisible) {
-            cast.active?.let { active ->
-                CastStatusBar(
-                    active = active,
-                    needsRecast = cast.needsRecast,
-                    onRecast = castController::open,
-                    onStop = castController::stop,
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .navigationBarsPadding()
-                        .padding(bottom = 136.dp),
-                )
-            }
-        }
-
         // 浮层三件套（规格 §5 / §7）：设置 / 选集换源 / 投屏 Sheet 共用自建
         // PlayerPanelScaffold，位于顶/底栏与中央键之上、轻提示与覆盖层之下；
         // 三者常驻组合以使关闭动画可播完（不可见且动画结束后不渲染任何内容）。
@@ -1166,21 +1217,27 @@ fun PlayerScreen(
                 castController.selectMode(mode)
             },
             onSelectDevice = castController::castTo,
-            onRediscover = castController::open,
+            onRediscover = { controller.openCastSheet() },
             onRecast = { cast.active?.device?.let { device -> castController.castTo(device) } },
             onStop = castController::stop,
             onClose = castController::close,
         )
 
-        // 停止投屏后的轻提示胶囊：位于浮层之上、覆盖层之下（规格 §7）；
-        // 恢复播放 / 保持暂停可继续；短暂展示后自动消失（锁定时隐藏）
-        if (shouldShowCastStopHint(state.castStopHint, state.locked, overlayVisible)) {
-            CastStopHintPill(
-                hint = state.castStopHint,
+        // 停止投屏后的轻提示胶囊（规格 §1.9 / §7）：位于浮层之上、覆盖层之下；
+        // 顶部居中（top = 顶栏底 + 12dp、start/end = 16dp）、不可点不可关；
+        // 淡入 200ms / 淡出 300ms（减少动画 0ms）；锁定时不显示，覆盖层或投屏 Sheet
+        // 出现时立即移除（覆盖层出现同时清空 castStopHint），不残留淡出。
+        if (!state.locked && !overlayVisible && !castSheetVisible) {
+            PlayerCastStopHintPill(
+                hint = if (showCastStopHint) state.castStopHint else CastStopHint.None,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .statusBarsPadding()
-                    .padding(top = 72.dp, start = 16.dp, end = 16.dp),
+                    .fillMaxWidth()
+                    .padding(
+                        top = topBarBottom + 12.dp,
+                        start = horizontalBarInset + 16.dp,
+                        end = horizontalBarInset + 16.dp,
+                    ),
             )
         }
 
