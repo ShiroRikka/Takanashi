@@ -23,7 +23,6 @@ import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
@@ -33,8 +32,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -88,29 +85,30 @@ import com.github.shirorikka.takanashi.ui.player.PlayerGestureLogic
 import com.github.shirorikka.takanashi.ui.player.PlayerGestureMode
 import com.github.shirorikka.takanashi.ui.player.PlayerPhase
 import com.github.shirorikka.takanashi.ui.player.PlayerPresentationLogic
+import com.github.shirorikka.takanashi.ui.player.resolvePanelWidthDp
 import com.github.shirorikka.takanashi.ui.player.shouldShowBuffering
 import com.github.shirorikka.takanashi.ui.player.shouldShowCastStopHint
 import com.github.shirorikka.takanashi.ui.player.shouldShowCentralPlayKey
 import com.github.shirorikka.takanashi.ui.player.shouldShowPersistentProgressBar
 import com.github.shirorikka.takanashi.ui.screens.player.AllLinesFailedOverlay
-import com.github.shirorikka.takanashi.ui.screens.player.CastPanel
 import com.github.shirorikka.takanashi.ui.screens.player.CastStatusBar
 import com.github.shirorikka.takanashi.ui.screens.player.CastStopHintPill
-import com.github.shirorikka.takanashi.ui.screens.player.EpisodeLinePanel
 import com.github.shirorikka.takanashi.ui.screens.player.LOCK_KEY_START_INSET
 import com.github.shirorikka.takanashi.ui.screens.player.PlaybackEndedOverlay
 import com.github.shirorikka.takanashi.ui.screens.player.PlaybackErrorOverlay
 import com.github.shirorikka.takanashi.ui.screens.player.PlayerBottomBar
+import com.github.shirorikka.takanashi.ui.screens.player.PlayerCastSheet
 import com.github.shirorikka.takanashi.ui.screens.player.PlayerCastTapLayer
 import com.github.shirorikka.takanashi.ui.screens.player.PlayerCenterBufferingIndicator
 import com.github.shirorikka.takanashi.ui.screens.player.PlayerCentralPlayKey
 import com.github.shirorikka.takanashi.ui.screens.player.PlayerChromeFade
+import com.github.shirorikka.takanashi.ui.screens.player.PlayerEpisodePanel
 import com.github.shirorikka.takanashi.ui.screens.player.PlayerGestureHudHost
 import com.github.shirorikka.takanashi.ui.screens.player.PlayerLockKey
 import com.github.shirorikka.takanashi.ui.screens.player.PlayerLockedTapLayer
 import com.github.shirorikka.takanashi.ui.screens.player.PlayerPersistentProgressBar
+import com.github.shirorikka.takanashi.ui.screens.player.PlayerSettingsPanel
 import com.github.shirorikka.takanashi.ui.screens.player.PlayerTopBar
-import com.github.shirorikka.takanashi.ui.screens.player.SettingsPanel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -699,6 +697,28 @@ fun PlayerScreen(
     val horizontalBarInset = with(density) {
         if (chromeMode == ChromeMode.FullscreenLandscape) maxOf(cutoutLeft, cutoutRight).toDp() else 0.dp
     }
+    // 浮层三件套的生效显隐与形态（规格 §5.1）：横屏全屏走右侧栏，竖屏走底部 Sheet；
+    // 锁定/错误/全部线路失败时不展示（投屏 Sheet 仍只按锁定收起）。
+    val isSidebarMode = chromeMode == ChromeMode.FullscreenLandscape
+    val settingsPanelVisible = settingsVisible &&
+        !state.locked && !state.showError && !state.allLinesFailed
+    val episodePanelVisible = state.panelVisible &&
+        !state.locked && !state.showError && !state.allLinesFailed
+    val castSheetVisible = cast.visible && cast.sheetVisible && !state.locked
+    // 横屏全屏右侧栏展开时底栏右 inset 追加栏宽，按钮组左移不被遮挡
+    val sidebarBottomBarInset = if (
+        isSidebarMode && (settingsPanelVisible || episodePanelVisible || castSheetVisible)
+    ) {
+        resolvePanelWidthDp(configuration.screenWidthDp, isLandscape = true).dp
+    } else {
+        0.dp
+    }
+    // 任一面板展开期间控制层保持可见（规格 §5.1；自动隐藏亦因 anyPanelOpen 暂停）
+    LaunchedEffect(settingsPanelVisible, episodePanelVisible, castSheetVisible) {
+        if (settingsPanelVisible || episodePanelVisible || castSheetVisible) {
+            controller.showControls()
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -1010,7 +1030,7 @@ fun PlayerScreen(
                         .fillMaxWidth()
                         .padding(
                             start = horizontalBarInset,
-                            end = horizontalBarInset,
+                            end = horizontalBarInset + sidebarBottomBarInset,
                             bottom = bottomBarInset,
                         ),
                 )
@@ -1073,40 +1093,9 @@ fun PlayerScreen(
             }
         }
 
-        // 投屏面板展开时悬浮在画面中央（可滚动，避免小屏被裁切）
-        if (cast.visible && cast.sheetVisible && !state.locked) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(top = 88.dp, bottom = 144.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState()),
-                ) {
-                    CastPanel(
-                        cast = cast,
-                        onModeSelect = { mode ->
-                            if (mode == CastMode.Relay &&
-                                ContextCompat.checkSelfPermission(
-                                    context,
-                                    Manifest.permission.POST_NOTIFICATIONS,
-                                ) != PackageManager.PERMISSION_GRANTED
-                            ) {
-                                notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-                            }
-                            castController.selectMode(mode)
-                        },
-                        onSelect = castController::castTo,
-                        onRediscover = castController::open,
-                        onClose = castController::close,
-                        onStop = castController::stop,
-                    )
-                }
-            }
-        } else if (cast.visible && !state.locked && !overlayVisible) {
+        // 投屏中状态条：投屏 Sheet 未展开时显示在底栏上方（#94 之前沿用旧实现；
+        // 投屏 Sheet 展开时隐藏，层叠上位于浮层之下）
+        if (cast.visible && !cast.sheetVisible && !state.locked && !overlayVisible) {
             cast.active?.let { active ->
                 CastStatusBar(
                     active = active,
@@ -1121,7 +1110,70 @@ fun PlayerScreen(
             }
         }
 
-        // 停止投屏后的提示条：恢复播放 / 保持暂停可继续；短暂展示后自动消失（锁定时隐藏）
+        // 浮层三件套（规格 §5 / §7）：设置 / 选集换源 / 投屏 Sheet 共用自建
+        // PlayerPanelScaffold，位于顶/底栏与中央键之上、轻提示与覆盖层之下；
+        // 三者常驻组合以使关闭动画可播完（不可见且动画结束后不渲染任何内容）。
+        PlayerSettingsPanel(
+            visible = settingsPanelVisible,
+            sidebar = isSidebarMode,
+            volume = state.volume,
+            brightness = effectiveBrightness,
+            autoNextEpisode = state.autoNextEpisode,
+            onVolumeChange = {
+                touch()
+                controller.setVolume(it)
+            },
+            onBrightnessChange = {
+                touch()
+                controller.setBrightness(it)
+            },
+            onAutoNextChange = { enabled ->
+                touch()
+                controller.setAutoNextEpisode(enabled)
+            },
+            onClose = {
+                touch()
+                settingsVisible = false
+            },
+        )
+        PlayerEpisodePanel(
+            visible = episodePanelVisible,
+            sidebar = isSidebarMode,
+            state = state,
+            onSelectLine = { index -> controller.selectLine(index) },
+            onSelectEpisode = { index ->
+                controller.selectEpisode(index)
+                interactionTick++
+            },
+            onClose = {
+                interactionTick++
+                controller.closePanel()
+            },
+        )
+        PlayerCastSheet(
+            visible = castSheetVisible,
+            sidebar = isSidebarMode,
+            cast = cast,
+            onModeSelect = { mode ->
+                if (mode == CastMode.Relay &&
+                    ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.POST_NOTIFICATIONS,
+                    ) != PackageManager.PERMISSION_GRANTED
+                ) {
+                    notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+                castController.selectMode(mode)
+            },
+            onSelectDevice = castController::castTo,
+            onRediscover = castController::open,
+            onRecast = { cast.active?.device?.let { device -> castController.castTo(device) } },
+            onStop = castController::stop,
+            onClose = castController::close,
+        )
+
+        // 停止投屏后的轻提示胶囊：位于浮层之上、覆盖层之下（规格 §7）；
+        // 恢复播放 / 保持暂停可继续；短暂展示后自动消失（锁定时隐藏）
         if (shouldShowCastStopHint(state.castStopHint, state.locked, overlayVisible)) {
             CastStopHintPill(
                 hint = state.castStopHint,
@@ -1129,56 +1181,6 @@ fun PlayerScreen(
                     .align(Alignment.TopCenter)
                     .statusBarsPadding()
                     .padding(top = 72.dp, start = 16.dp, end = 16.dp),
-            )
-        }
-
-        // 设置面板：音量/亮度滑杆（真源在 PlayerUiState）+ 自动下一集开关 + 倍速记忆
-        if (settingsVisible && !state.locked && !state.showError && !state.allLinesFailed) {
-            SettingsPanel(
-                volume = state.volume,
-                onVolumeChange = {
-                    touch()
-                    controller.setVolume(it)
-                },
-                brightness = effectiveBrightness,
-                onBrightnessChange = {
-                    touch()
-                    controller.setBrightness(it)
-                },
-                autoNextEpisode = state.autoNextEpisode,
-                onAutoNextChange = { enabled ->
-                    touch()
-                    controller.setAutoNextEpisode(enabled)
-                },
-                speed = state.speed,
-                onSpeedChange = { speed ->
-                    touch()
-                    controller.setSpeed(speed)
-                },
-                onClose = {
-                    touch()
-                    settingsVisible = false
-                },
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .padding(24.dp),
-            )
-        }
-
-        // 选集/换源底部面板：覆盖在控制层之上（自身带全屏遮罩拦截手势与点击），
-        // 面板展开时控制层保持可见、自动隐藏计时暂停；锁定/失败态不展示
-        if (state.panelVisible && !state.locked && !state.showError && !state.allLinesFailed) {
-            EpisodeLinePanel(
-                state = state,
-                onSelectLine = { index -> controller.selectLine(index) },
-                onSelectEpisode = { index ->
-                    controller.selectEpisode(index)
-                    interactionTick++
-                },
-                onClose = {
-                    interactionTick++
-                    controller.closePanel()
-                },
             )
         }
 

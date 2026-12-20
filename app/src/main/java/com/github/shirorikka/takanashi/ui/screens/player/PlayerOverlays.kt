@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -43,7 +42,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.github.shirorikka.takanashi.R
 import com.github.shirorikka.takanashi.ui.player.PlayerGestureHud
-import com.github.shirorikka.takanashi.ui.player.PlayerGestureLogic
 import com.github.shirorikka.takanashi.ui.player.PlayerLogic
 import com.github.shirorikka.takanashi.ui.theme.LocalReduceMotion
 import kotlin.math.abs
@@ -401,36 +399,5 @@ internal fun PlayerGestureHudHost(
     val content = hud ?: retained
     if (content != null && (hud != null || alpha > 0f)) {
         PlayerGestureHudContent(hud = content, modifier = modifier.alpha(alpha))
-    }
-}
-
-@Composable
-internal fun AdjusterPanel(
-    volume: Float,
-    onVolumeChange: (Float) -> Unit,
-    brightness: Float,
-    onBrightnessChange: (Float) -> Unit,
-) {
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Text(
-            text = stringResource(R.string.player_volume),
-            style = MaterialTheme.typography.labelMedium,
-            color = Color.White,
-        )
-        Slider(value = volume, onValueChange = onVolumeChange, valueRange = 0f..1f)
-
-        Text(
-            text = stringResource(R.string.player_brightness),
-            style = MaterialTheme.typography.labelMedium,
-            color = Color.White,
-        )
-        Slider(
-            value = brightness.coerceIn(PlayerGestureLogic.MIN_BRIGHTNESS, PlayerGestureLogic.MAX_BRIGHTNESS),
-            onValueChange = onBrightnessChange,
-            valueRange = PlayerGestureLogic.MIN_BRIGHTNESS..PlayerGestureLogic.MAX_BRIGHTNESS,
-        )
     }
 }
