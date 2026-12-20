@@ -9,6 +9,7 @@ import com.github.shirorikka.takanashi.ui.cast.CastController
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -175,7 +176,6 @@ class PlayerCastCoexistenceLogicTest {
         id = "uuid:tv-1",
         name = "客厅电视",
         address = "192.168.1.10",
-        isTv = true,
     )
 
     /** 脚本化 DLNA：发现返回 [devices]，投屏总是接受，并记录收到的地址。 */
@@ -185,7 +185,7 @@ class PlayerCastCoexistenceLogicTest {
         val castCalls = mutableListOf<Triple<CastDevice, String, String?>>()
         var stopCalls = 0
 
-        override suspend fun discover(timeoutMillis: Long): List<CastDevice> = devices
+        override fun discover(timeoutMillis: Long) = flowOf(devices)
 
         override suspend fun cast(device: CastDevice, url: String, title: String?): Boolean {
             castCalls += Triple(device, url, title)

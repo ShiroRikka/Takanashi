@@ -12,6 +12,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlin.coroutines.coroutineContext
@@ -51,16 +52,21 @@ class CastController(
         if (!_state.value.canCast) return
         discoverJob?.cancel()
         discoverJob = scope.launch {
-            val devices = try {
-                castApi.discover(discoveryTimeoutMillis)
+            var latest: List<CastDevice> = emptyList()
+            try {
+                castApi.discover(discoveryTimeoutMillis).collect { devices ->
+                    latest = devices
+                    _state.update { CastLogic.discoveryUpdated(it, devices) }
+                }
             } catch (cause: CancellationException) {
                 throw cause
             } catch (cause: Exception) {
                 // DLNA 搜索失败无法与"局域网里没有设备"区分（库以空结果表示），
                 // 按未发现设备提示用户检查网络即可，不让异常冒到 UI
-                emptyList()
+                latest = emptyList()
             }
-            _state.update { CastLogic.discovered(it, devices) }
+            coroutineContext.ensureActive()
+            _state.update { CastLogic.discovered(it, latest) }
         }
     }
 

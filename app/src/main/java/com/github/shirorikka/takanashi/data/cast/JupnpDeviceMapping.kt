@@ -21,9 +21,7 @@ internal object JupnpDeviceMapping {
         val udn = device.identity.udn.toString()
         val name = device.details?.friendlyName?.takeIf { it.isNotBlank() } ?: udn
         val address = device.identity.descriptorURL?.host.orEmpty()
-        // isTv 是旧接口的猜测字段，设备准入已由 AVTransport 判定，暂统一返回 true；
-        // 删除该字段由后续票负责。
-        return CastDevice(id = udn, name = name, address = address, isTv = true)
+        return CastDevice(id = udn, name = name, address = address)
     }
 }
 
@@ -50,13 +48,13 @@ internal class DiscoveryCollector {
         }
     }
 
-    /** 稳定排序快照：电视优先，其次按设备名与 UDN，避免每次发现顺序抖动。 */
+    /** 稳定排序快照：按设备名与 UDN，避免每次发现顺序抖动。 */
     fun snapshot(): List<CastDevice> = synchronized(lock) {
         devices.values.sortedWith(DEVICE_ORDER)
     }
 
     private companion object {
         val DEVICE_ORDER: Comparator<CastDevice> =
-            compareByDescending<CastDevice> { it.isTv }.thenBy { it.name }.thenBy { it.id }
+            compareBy<CastDevice> { it.name }.thenBy { it.id }
     }
 }

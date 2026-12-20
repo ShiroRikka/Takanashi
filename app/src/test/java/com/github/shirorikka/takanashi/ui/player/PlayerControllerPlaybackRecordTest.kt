@@ -15,6 +15,7 @@ import com.github.shirorikka.takanashi.data.user.UserDataStore
 import com.github.shirorikka.takanashi.ui.cast.CastController
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -127,7 +128,7 @@ class PlayerControllerPlaybackRecordTest {
     ): PlayerController = PlayerController(
         castController = CastController(
             castApi = object : DlnaCastApi {
-                override suspend fun discover(timeoutMillis: Long): List<CastDevice> = emptyList()
+                override fun discover(timeoutMillis: Long) = flowOf(emptyList<CastDevice>())
                 override suspend fun cast(device: CastDevice, url: String, title: String?): Boolean = false
                 override suspend fun stop(): Boolean = true
             },

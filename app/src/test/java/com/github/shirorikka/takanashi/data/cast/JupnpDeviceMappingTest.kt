@@ -34,7 +34,7 @@ class JupnpDeviceMappingTest {
         val mapped = JupnpDeviceMapping.toCastDevice(device)
 
         assertEquals(
-            CastDevice(id = "uuid:tv-1", name = "客厅电视", address = "192.168.1.10", isTv = true),
+            CastDevice(id = "uuid:tv-1", name = "客厅电视", address = "192.168.1.10"),
             mapped,
         )
     }
@@ -59,7 +59,6 @@ class JupnpDeviceMappingTest {
         assertEquals("uuid:tv-1", mapped?.id)
         assertEquals("客厅电视", mapped?.name)
         assertEquals("192.168.1.10", mapped?.address)
-        assertTrue(mapped?.isTv == true)
     }
 
     @Test
