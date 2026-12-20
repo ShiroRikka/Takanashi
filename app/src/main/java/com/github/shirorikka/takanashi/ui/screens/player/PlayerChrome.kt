@@ -28,6 +28,7 @@ import com.github.shirorikka.takanashi.R
 import com.github.shirorikka.takanashi.data.user.UserData
 import com.github.shirorikka.takanashi.ui.player.PlayerGestureHud
 import com.github.shirorikka.takanashi.ui.player.PlayerLogic
+import com.github.shirorikka.takanashi.ui.player.PlayerPhase
 import com.github.shirorikka.takanashi.ui.player.PlayerUiState
 
 @Composable
@@ -79,7 +80,6 @@ internal fun PlayerBottomBar(
     state: PlayerUiState,
     seekingPositionMs: Long?,
     speedMenuOpen: Boolean,
-    isLandscape: Boolean,
     onTogglePlayPause: () -> Unit,
     onSeekChange: (Float) -> Unit,
     onSeekFinished: () -> Unit,
@@ -87,7 +87,6 @@ internal fun PlayerBottomBar(
     onSpeedMenuDismiss: () -> Unit,
     onSpeedSelected: (Float) -> Unit,
     onOpenPanel: () -> Unit,
-    onToggleOrientation: () -> Unit,
     onToggleFullscreen: () -> Unit,
     onLock: () -> Unit,
     modifier: Modifier = Modifier,
@@ -168,20 +167,12 @@ internal fun PlayerBottomBar(
                 Text(text = stringResource(R.string.player_episode_panel), color = Color.White)
             }
             Spacer(modifier = Modifier.weight(1f))
+            // 全屏键唯一入口：按相位显示进入 / 退出全屏（配置横屏 ⇔ Fullscreen）
             TextButton(onClick = onToggleFullscreen) {
                 Text(
                     text = stringResource(
-                        if (state.isFullscreen) R.string.player_fullscreen_exit
+                        if (state.phase != PlayerPhase.Inline) R.string.player_fullscreen_exit
                         else R.string.player_fullscreen_enter,
-                    ),
-                    color = Color.White,
-                )
-            }
-            TextButton(onClick = onToggleOrientation) {
-                Text(
-                    text = stringResource(
-                        if (isLandscape) R.string.player_rotate_portrait
-                        else R.string.player_rotate_landscape,
                     ),
                     color = Color.White,
                 )
