@@ -176,6 +176,7 @@ object PlayerLogic {
                 allLinesFailed = true,
                 isPlaying = false,
                 buffering = false,
+                locked = false,
                 panelVisible = false,
             )
         val failed = state.failedLines + failedLine
@@ -192,6 +193,8 @@ object PlayerLogic {
             allLinesFailed = noOtherLineLeft,
             isPlaying = false,
             buffering = false,
+            // 错误覆盖层 / 全部线路失败出现时自动解锁（否则用户被锁在黑屏里无法恢复）
+            locked = false,
             panelVisible = false,
         )
     }
@@ -212,6 +215,7 @@ object PlayerLogic {
             failedLines = failed,
             showError = false,
             allLinesFailed = true,
+            locked = false,
             panelVisible = false,
         ).resetPlaybackProgress()
         return state.copy(
@@ -392,6 +396,8 @@ object PlayerLogic {
                 playbackEnded = true,
                 endHandled = true,
                 controlsVisible = true,
+                // 结束覆盖层出现时自动解锁（否则用户被锁在黑屏里无法重播/返回）
+                locked = false,
                 panelVisible = false,
             ),
         )

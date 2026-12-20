@@ -1,8 +1,15 @@
 package com.github.shirorikka.takanashi.ui.screens.player
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,11 +19,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
@@ -30,7 +38,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -41,8 +53,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.github.shirorikka.takanashi.R
+import com.github.shirorikka.takanashi.ui.player.ChromeMode
 import com.github.shirorikka.takanashi.ui.player.PlayerGestureHud
 import com.github.shirorikka.takanashi.ui.player.PlayerIcon
+import com.github.shirorikka.takanashi.ui.player.PlayerIconDefaults
 import com.github.shirorikka.takanashi.ui.player.PlayerIconKind
 import com.github.shirorikka.takanashi.ui.player.PlayerLogic
 import com.github.shirorikka.takanashi.ui.player.PlayerOverflow
@@ -68,6 +82,26 @@ private val ROUND_KEY_ICON_SIZE = 20.dp
 
 /** 所有圆键/文字键的最小命中共区（规格 §1.2）。 */
 private val ROUND_KEY_TOUCH_SIZE = 48.dp
+
+/** 中央播放键直径：内嵌竖屏 56dp / 全屏（含竖屏兜底）72dp（规格 §1.2 / §1.6）。 */
+private val CENTRAL_PLAY_KEY_INLINE_SIZE = 56.dp
+private val CENTRAL_PLAY_KEY_FULLSCREEN_SIZE = 72.dp
+
+/** 中央键上的缓冲角标：20dp 环形、2dp 描边、偏移 (+6, −6)（规格 §1.2 / §1.6）。 */
+private val BUFFERING_BADGE_SIZE = 20.dp
+private val BUFFERING_BADGE_OFFSET = 6.dp
+
+/** 中央键不可见时的画面中央缓冲圈尺寸（规格 §1.6）。 */
+private val CENTER_BUFFERING_SIZE = 32.dp
+
+/** 侧边锁键：34dp 圆角方 r8、15dp 图标、底 0x45000000（规格 §1.2 / §1.7）。 */
+private val LOCK_KEY_VISUAL_SIZE = 34.dp
+private val LOCK_KEY_ICON_SIZE = 15.dp
+private val LOCK_KEY_CORNER_RADIUS = 8.dp
+private val LOCK_KEY_BACKGROUND = Color(0x45000000)
+
+/** 侧边锁键距离屏幕左缘的基准间距（另加左右 cutout 安全区，规格 §1.2 / §1.7）。 */
+internal val LOCK_KEY_START_INSET = 4.dp
 
 /**
  * 控制层显隐淡入淡出容器：淡入 200ms / 淡出 300ms；
@@ -489,19 +523,137 @@ internal fun PlayerGestureHudPill(
     }
 }
 
-/** 锁定状态下的最小控制层：只保留解锁与必要返回。 */
+/**
+ * 中央播放键（规格 §1.6 / §2.2 #10）：
+ * - 直径内嵌 56dp / 全屏（含竖屏兜底）72dp；
+ * - 黑 38% 圆底 + 1dp 白 18% 描边，字形恒为 `play_arrow`（0.48 × 直径），不做形变；
+ * - contentDescription = `player_play`，点击切换播放/暂停；
+ * - 缓冲中且已渲染首帧时，右上角 (+6, −6) 挂 20dp 环形角标（白 25% 轨 + 白 100% 弧）。
+ * 显隐（暂停且未投屏/未锁定/无 HUD/无覆盖层）由调用方经 [shouldShowCentralPlayKey] 判定并包淡入淡出。
+ */
 @Composable
-internal fun LockedControls(
-    onBack: () -> Unit,
-    onUnlock: () -> Unit,
+internal fun PlayerCentralPlayKey(
+    chromeMode: ChromeMode,
+    showBufferingBadge: Boolean,
+    onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Row(
-        modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    val keySize = if (chromeMode == ChromeMode.InlinePortrait) {
+        CENTRAL_PLAY_KEY_INLINE_SIZE
+    } else {
+        CENTRAL_PLAY_KEY_FULLSCREEN_SIZE
+    }
+    Box(modifier = modifier.size(keySize)) {
+        Box(
+            modifier = Modifier
+                .size(keySize)
+                .clip(CircleShape)
+                .background(Color.Black.copy(alpha = 0.38f))
+                .border(
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
+                    shape = CircleShape,
+                )
+                .clickable(onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) {
+            PlayerIcon(
+                kind = PlayerIconKind.PlayArrow,
+                size = keySize * PlayerIconDefaults.CENTRAL_PLAY_GLYPH_RATIO,
+                tint = Color.White,
+                contentDescription = stringResource(R.string.player_play),
+            )
+        }
+        if (showBufferingBadge) {
+            PlayerBufferingRingBadge(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .offset(x = BUFFERING_BADGE_OFFSET, y = -BUFFERING_BADGE_OFFSET),
+            )
+        }
+    }
+}
+
+/** 中央键右上角 20dp 不填充环形缓冲角标：2dp 描边，白 25% 轨 + 白 100% 旋转弧。 */
+@Composable
+private fun PlayerBufferingRingBadge(modifier: Modifier = Modifier) {
+    val transition = rememberInfiniteTransition(label = "PlayerBufferingRingBadge")
+    val angle by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1_000, easing = LinearEasing),
+        ),
+        label = "PlayerBufferingRingAngle",
+    )
+    Canvas(modifier = modifier.size(BUFFERING_BADGE_SIZE)) {
+        val strokePx = 2.dp.toPx()
+        val inset = strokePx / 2f
+        val arcSize = Size(size.width - strokePx, size.height - strokePx)
+        drawArc(
+            color = Color.White.copy(alpha = 0.25f),
+            startAngle = 0f,
+            sweepAngle = 360f,
+            useCenter = false,
+            topLeft = Offset(inset, inset),
+            size = arcSize,
+            style = Stroke(width = strokePx),
+        )
+        drawArc(
+            color = Color.White,
+            startAngle = angle,
+            sweepAngle = 270f,
+            useCenter = false,
+            topLeft = Offset(inset, inset),
+            size = arcSize,
+            style = Stroke(width = strokePx, cap = StrokeCap.Round),
+        )
+    }
+}
+
+/** 中央键不可见时的画面正中缓冲圈：32dp 白色 CircularProgressIndicator（规格 §1.6）。 */
+@Composable
+internal fun PlayerCenterBufferingIndicator(modifier: Modifier = Modifier) {
+    CircularProgressIndicator(
+        modifier = modifier.size(CENTER_BUFFERING_SIZE),
+        color = Color.White,
+        strokeWidth = 3.dp,
+    )
+}
+
+/**
+ * 侧边锁键（规格 §1.7 / §2.2 #9）：34dp 圆角方 r8、底 0x45000000、15dp 图标；
+ * 未锁 `lock_open`（CD `player_lock`）/ 已锁 `lock`（CD `player_unlock`）。
+ * 外层 48dp 命中共区；显隐与位置由调用方（仅 Fullscreen、随 chrome/唤出 2s）控制。
+ */
+@Composable
+internal fun PlayerLockKey(
+    locked: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier
+            .size(ROUND_KEY_TOUCH_SIZE)
+            .clip(CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
     ) {
-        Button(onClick = onBack) { Text(stringResource(R.string.player_back)) }
-        Button(onClick = onUnlock) { Text(stringResource(R.string.player_unlock)) }
+        Box(
+            modifier = Modifier
+                .size(LOCK_KEY_VISUAL_SIZE)
+                .clip(RoundedCornerShape(LOCK_KEY_CORNER_RADIUS))
+                .background(LOCK_KEY_BACKGROUND),
+            contentAlignment = Alignment.Center,
+        ) {
+            PlayerIcon(
+                kind = if (locked) PlayerIconKind.Lock else PlayerIconKind.LockOpen,
+                size = LOCK_KEY_ICON_SIZE,
+                tint = Color.White,
+                contentDescription = stringResource(
+                    if (locked) R.string.player_unlock else R.string.player_lock,
+                ),
+            )
+        }
     }
 }
 
