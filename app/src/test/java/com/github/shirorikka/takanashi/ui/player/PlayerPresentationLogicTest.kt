@@ -6,7 +6,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 播放页全屏 / 方向状态机纯逻辑（[PlayerPresentationLogic]，规格 §3）：
+ * 播放页全屏 / 方向状态机纯逻辑（`kt`，规格 §3）：
  * - reducer 5 相位 × 5 事件转移表逐格断言（含方向请求与幂等）；
  * - 回正角度边界、系统栏显隐、chrome 形态；
  * - 六级返回链与锁定不穿透。
@@ -19,7 +19,7 @@ class PlayerPresentationLogicTest {
         expectedPhase: PlayerPhase,
         expectedRequest: OrientationRequest,
     ) {
-        val decision = PlayerPresentationLogic.reduce(phase, event)
+        val decision = reduce(phase, event)
         assertEquals(
             "$phase + $event",
             PresentationDecision(expectedPhase, expectedRequest),
@@ -86,48 +86,48 @@ class PlayerPresentationLogicTest {
 
     @Test
     fun uprightPortraitBoundaries() {
-        assertTrue(PlayerPresentationLogic.isUprightPortrait(0))
-        assertTrue(PlayerPresentationLogic.isUprightPortrait(25))
-        assertFalse(PlayerPresentationLogic.isUprightPortrait(26))
-        assertFalse(PlayerPresentationLogic.isUprightPortrait(180))
-        assertFalse(PlayerPresentationLogic.isUprightPortrait(334))
-        assertTrue(PlayerPresentationLogic.isUprightPortrait(335))
-        assertTrue(PlayerPresentationLogic.isUprightPortrait(359))
-        assertTrue(PlayerPresentationLogic.isUprightPortrait(360))
-        assertFalse(PlayerPresentationLogic.isUprightPortrait(-1)) // ORIENTATION_UNKNOWN
+        assertTrue(isUprightPortrait(0))
+        assertTrue(isUprightPortrait(25))
+        assertFalse(isUprightPortrait(26))
+        assertFalse(isUprightPortrait(180))
+        assertFalse(isUprightPortrait(334))
+        assertTrue(isUprightPortrait(335))
+        assertTrue(isUprightPortrait(359))
+        assertTrue(isUprightPortrait(360))
+        assertFalse(isUprightPortrait(-1)) // ORIENTATION_UNKNOWN
         // 自定义容差同样按 ±snap 判定
-        assertTrue(PlayerPresentationLogic.isUprightPortrait(30, snapDegrees = 30))
-        assertFalse(PlayerPresentationLogic.isUprightPortrait(31, snapDegrees = 30))
-        assertTrue(PlayerPresentationLogic.isUprightPortrait(330, snapDegrees = 30))
-        assertFalse(PlayerPresentationLogic.isUprightPortrait(329, snapDegrees = 30))
+        assertTrue(isUprightPortrait(30, snapDegrees = 30))
+        assertFalse(isUprightPortrait(31, snapDegrees = 30))
+        assertTrue(isUprightPortrait(330, snapDegrees = 30))
+        assertFalse(isUprightPortrait(329, snapDegrees = 30))
     }
 
     @Test
     fun barsHiddenOnlyInInline() {
-        assertFalse(PlayerPresentationLogic.barsHidden(PlayerPhase.Inline))
-        assertTrue(PlayerPresentationLogic.barsHidden(PlayerPhase.AwaitingLandscape))
-        assertTrue(PlayerPresentationLogic.barsHidden(PlayerPhase.Fullscreen))
-        assertTrue(PlayerPresentationLogic.barsHidden(PlayerPhase.AwaitingPortrait))
-        assertTrue(PlayerPresentationLogic.barsHidden(PlayerPhase.Collapsing))
+        assertFalse(barsHidden(PlayerPhase.Inline))
+        assertTrue(barsHidden(PlayerPhase.AwaitingLandscape))
+        assertTrue(barsHidden(PlayerPhase.Fullscreen))
+        assertTrue(barsHidden(PlayerPhase.AwaitingPortrait))
+        assertTrue(barsHidden(PlayerPhase.Collapsing))
     }
 
     @Test
     fun chromeModeMapsPhaseAndOrientation() {
-        assertEquals(ChromeMode.InlinePortrait, PlayerPresentationLogic.chromeMode(PlayerPhase.Inline, isLandscape = false))
-        assertEquals(ChromeMode.InlinePortrait, PlayerPresentationLogic.chromeMode(PlayerPhase.Inline, isLandscape = true))
-        assertEquals(ChromeMode.FullscreenPortrait, PlayerPresentationLogic.chromeMode(PlayerPhase.Fullscreen, isLandscape = false))
-        assertEquals(ChromeMode.FullscreenLandscape, PlayerPresentationLogic.chromeMode(PlayerPhase.Fullscreen, isLandscape = true))
+        assertEquals(ChromeMode.InlinePortrait, chromeMode(PlayerPhase.Inline, isLandscape = false))
+        assertEquals(ChromeMode.InlinePortrait, chromeMode(PlayerPhase.Inline, isLandscape = true))
+        assertEquals(ChromeMode.FullscreenPortrait, chromeMode(PlayerPhase.Fullscreen, isLandscape = false))
+        assertEquals(ChromeMode.FullscreenLandscape, chromeMode(PlayerPhase.Fullscreen, isLandscape = true))
         // 过渡相位不进入竖屏全屏兜底，按横屏全屏渲染
-        assertEquals(ChromeMode.FullscreenLandscape, PlayerPresentationLogic.chromeMode(PlayerPhase.AwaitingLandscape, isLandscape = false))
-        assertEquals(ChromeMode.FullscreenLandscape, PlayerPresentationLogic.chromeMode(PlayerPhase.AwaitingPortrait, isLandscape = false))
-        assertEquals(ChromeMode.FullscreenLandscape, PlayerPresentationLogic.chromeMode(PlayerPhase.Collapsing, isLandscape = false))
+        assertEquals(ChromeMode.FullscreenLandscape, chromeMode(PlayerPhase.AwaitingLandscape, isLandscape = false))
+        assertEquals(ChromeMode.FullscreenLandscape, chromeMode(PlayerPhase.AwaitingPortrait, isLandscape = false))
+        assertEquals(ChromeMode.FullscreenLandscape, chromeMode(PlayerPhase.Collapsing, isLandscape = false))
     }
 
     @Test
     fun backActionClosesCastSheetFirst() {
         assertEquals(
             BackAction.CloseCastSheet,
-            PlayerPresentationLogic.resolveBackAction(
+            resolveBackAction(
                 locked = true,
                 castSheetVisible = true,
                 floatingPanelVisible = true,
@@ -141,7 +141,7 @@ class PlayerPresentationLogicTest {
     fun backActionClosesFloatingPanelBeforeEpisodePanelAndLock() {
         assertEquals(
             BackAction.CloseFloatingPanel,
-            PlayerPresentationLogic.resolveBackAction(
+            resolveBackAction(
                 locked = true,
                 castSheetVisible = false,
                 floatingPanelVisible = true,
@@ -155,7 +155,7 @@ class PlayerPresentationLogicTest {
     fun backActionClosesEpisodePanelBeforeLock() {
         assertEquals(
             BackAction.CloseEpisodePanel,
-            PlayerPresentationLogic.resolveBackAction(
+            resolveBackAction(
                 locked = true,
                 castSheetVisible = false,
                 floatingPanelVisible = false,
@@ -169,7 +169,7 @@ class PlayerPresentationLogicTest {
     fun backActionShowsUnlockHintWhenLockedAndDoesNotFallThroughToExitFullscreen() {
         assertEquals(
             BackAction.ShowUnlockHint,
-            PlayerPresentationLogic.resolveBackAction(
+            resolveBackAction(
                 locked = true,
                 castSheetVisible = false,
                 floatingPanelVisible = false,
@@ -183,7 +183,7 @@ class PlayerPresentationLogicTest {
     fun backActionExitsFullscreenWhenNotInline() {
         assertEquals(
             BackAction.ExitFullscreen,
-            PlayerPresentationLogic.resolveBackAction(
+            resolveBackAction(
                 locked = false,
                 castSheetVisible = false,
                 floatingPanelVisible = false,
@@ -193,7 +193,7 @@ class PlayerPresentationLogicTest {
         )
         assertEquals(
             BackAction.ExitFullscreen,
-            PlayerPresentationLogic.resolveBackAction(
+            resolveBackAction(
                 locked = false,
                 castSheetVisible = false,
                 floatingPanelVisible = false,
@@ -207,35 +207,12 @@ class PlayerPresentationLogicTest {
     fun backActionLeavesScreenOnlyInInlineWithNothingOpen() {
         assertEquals(
             BackAction.LeaveScreen,
-            PlayerPresentationLogic.resolveBackAction(
-                locked = false,
-                castSheetVisible = false,
-                floatingPanelVisible = false,
-                episodePanelVisible = false,
-                phase = PlayerPhase.Inline,
-            ),
-        )
-    }
-
-    @Test
-    fun topLevelSpecFunctionsUseSameRules() {
-        assertEquals(
-            PresentationDecision(PlayerPhase.AwaitingLandscape, OrientationRequest.Landscape),
-            reduce(PlayerPhase.Inline, PlayerPresentationEvent.Toggle),
-        )
-        assertFalse(barsHidden(PlayerPhase.Inline))
-        assertTrue(barsHidden(PlayerPhase.Fullscreen))
-        assertEquals(ChromeMode.InlinePortrait, chromeMode(PlayerPhase.Inline, isLandscape = false))
-        assertTrue(isUprightPortrait(0))
-        assertFalse(isUprightPortrait(26))
-        assertEquals(
-            BackAction.ExitFullscreen,
             resolveBackAction(
                 locked = false,
                 castSheetVisible = false,
                 floatingPanelVisible = false,
                 episodePanelVisible = false,
-                phase = PlayerPhase.Fullscreen,
+                phase = PlayerPhase.Inline,
             ),
         )
     }
@@ -258,22 +235,20 @@ class PlayerPresentationLogicTest {
     @Test
     fun autoHideHidesWhilePlayingOrCasting() {
         // 播放中到点隐藏
-        assertTrue(PlayerPresentationLogic.shouldAutoHide(autoHideInputs()))
+        assertTrue(shouldAutoHide(autoHideInputs()))
         // 投屏中（castActive，即使本地已暂停）等价播放中：到点隐藏
         assertTrue(
-            PlayerPresentationLogic.shouldAutoHide(
+            shouldAutoHide(
                 autoHideInputs().copy(isPlaying = false, castActive = true),
             ),
         )
-        // 顶层入口与 object 成员同规则
-        assertTrue(shouldAutoHide(autoHideInputs()))
     }
 
     @Test
     fun autoHideDoesNotHideWhilePausedWithoutCast() {
-        assertFalse(PlayerPresentationLogic.shouldAutoHide(autoHideInputs().copy(isPlaying = false)))
+        assertFalse(shouldAutoHide(autoHideInputs().copy(isPlaying = false)))
         assertFalse(
-            PlayerPresentationLogic.shouldAutoHide(
+            shouldAutoHide(
                 autoHideInputs().copy(isPlaying = false, castActive = false),
             ),
         )
@@ -282,52 +257,52 @@ class PlayerPresentationLogicTest {
     @Test
     fun autoHideDoesNotHideWhileScrubbingOrGestureHudVisible() {
         // 拖动进度 / scrub 进行中
-        assertFalse(PlayerPresentationLogic.shouldAutoHide(autoHideInputs().copy(scrubbing = true)))
+        assertFalse(shouldAutoHide(autoHideInputs().copy(scrubbing = true)))
         // 手势 HUD 可见（含松手 600ms 停留）
-        assertFalse(PlayerPresentationLogic.shouldAutoHide(autoHideInputs().copy(gestureHudVisible = true)))
+        assertFalse(shouldAutoHide(autoHideInputs().copy(gestureHudVisible = true)))
     }
 
     @Test
     fun autoHideDoesNotHideWhileAnyPanelOpen() {
         // 设置 / 倍速 / 更多 / 选集换源 / 投屏 Sheet 任一浮层
-        assertFalse(PlayerPresentationLogic.shouldAutoHide(autoHideInputs().copy(anyPanelOpen = true)))
+        assertFalse(shouldAutoHide(autoHideInputs().copy(anyPanelOpen = true)))
     }
 
     @Test
     fun autoHideDoesNotHideWhileControlsFocusedOrTouchExploration() {
         // 控件获焦（焦点组内）
-        assertFalse(PlayerPresentationLogic.shouldAutoHide(autoHideInputs().copy(focused = true)))
+        assertFalse(shouldAutoHide(autoHideInputs().copy(focused = true)))
         // 读屏 / 触摸探索开启
-        assertFalse(PlayerPresentationLogic.shouldAutoHide(autoHideInputs().copy(touchExploration = true)))
+        assertFalse(shouldAutoHide(autoHideInputs().copy(touchExploration = true)))
     }
 
     @Test
     fun autoHideDoesNotHideWhenWindowUnfocusedOrNotResumed() {
-        assertFalse(PlayerPresentationLogic.shouldAutoHide(autoHideInputs().copy(windowFocused = false)))
-        assertFalse(PlayerPresentationLogic.shouldAutoHide(autoHideInputs().copy(resumed = false)))
+        assertFalse(shouldAutoHide(autoHideInputs().copy(windowFocused = false)))
+        assertFalse(shouldAutoHide(autoHideInputs().copy(resumed = false)))
     }
 
     @Test
     fun autoHideNeverHidesWhileOverlayVisible() {
-        assertFalse(PlayerPresentationLogic.shouldAutoHide(autoHideInputs().copy(overlayVisible = true)))
+        assertFalse(shouldAutoHide(autoHideInputs().copy(overlayVisible = true)))
     }
 
     @Test
     fun autoHideDoesNotHideWhenLockedOrControlsAlreadyHidden() {
         // 锁定态走锁键 2s 规则，不参与自动隐藏
-        assertFalse(PlayerPresentationLogic.shouldAutoHide(autoHideInputs().copy(locked = true)))
+        assertFalse(shouldAutoHide(autoHideInputs().copy(locked = true)))
         // 控制层已隐藏时不再触发隐藏
-        assertFalse(PlayerPresentationLogic.shouldAutoHide(autoHideInputs().copy(controlsVisible = false)))
+        assertFalse(shouldAutoHide(autoHideInputs().copy(controlsVisible = false)))
     }
 
     @Test
     fun autoHideTreatsBufferingAsNormalPlaybackAndDoesNotExtendTimeout() {
         // AutoHideInputs 不含 buffering：缓冲与正常播放走同一判定（不额外延长）
         val playing = autoHideInputs()
-        assertTrue(PlayerPresentationLogic.shouldAutoHide(playing))
+        assertTrue(shouldAutoHide(playing))
         // 暂停缓冲仍不隐藏（暂停不隐藏优先）
         assertFalse(
-            PlayerPresentationLogic.shouldAutoHide(
+            shouldAutoHide(
                 playing.copy(isPlaying = false, castActive = false),
             ),
         )

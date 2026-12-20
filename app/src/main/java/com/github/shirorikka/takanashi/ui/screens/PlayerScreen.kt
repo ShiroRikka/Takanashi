@@ -78,40 +78,46 @@ import com.github.shirorikka.takanashi.ui.player.CastStopHint
 import com.github.shirorikka.takanashi.ui.player.CastChipAction
 import com.github.shirorikka.takanashi.ui.player.ChromeMode
 import com.github.shirorikka.takanashi.ui.player.OrientationRequest
-import com.github.shirorikka.takanashi.ui.player.PlayerChromePolicy
 import com.github.shirorikka.takanashi.ui.player.PlayerController
 import com.github.shirorikka.takanashi.ui.player.PlayerGestureDragTracker
 import com.github.shirorikka.takanashi.ui.player.PlayerGestureHud
 import com.github.shirorikka.takanashi.ui.player.PlayerGestureLogic
 import com.github.shirorikka.takanashi.ui.player.PlayerGestureMode
 import com.github.shirorikka.takanashi.ui.player.PlayerPhase
-import com.github.shirorikka.takanashi.ui.player.PlayerPresentationLogic
+import com.github.shirorikka.takanashi.ui.player.UPRIGHT_SNAP_DEGREES
+import com.github.shirorikka.takanashi.ui.player.barsHidden
+import com.github.shirorikka.takanashi.ui.player.chromeMode
+import com.github.shirorikka.takanashi.ui.player.isUprightPortrait
+import com.github.shirorikka.takanashi.ui.player.resolveBackAction
 import com.github.shirorikka.takanashi.ui.player.resolveCastChipAction
+import com.github.shirorikka.takanashi.ui.player.resolveOverflow
 import com.github.shirorikka.takanashi.ui.player.resolvePanelWidthDp
+import com.github.shirorikka.takanashi.ui.player.shouldAutoHide
 import com.github.shirorikka.takanashi.ui.player.shouldShowBuffering
 import com.github.shirorikka.takanashi.ui.player.shouldShowCastChip
 import com.github.shirorikka.takanashi.ui.player.shouldShowCastStopHint
 import com.github.shirorikka.takanashi.ui.player.shouldShowCentralPlayKey
 import com.github.shirorikka.takanashi.ui.player.shouldShowPersistentProgressBar
-import com.github.shirorikka.takanashi.ui.screens.player.AllLinesFailedOverlay
 import com.github.shirorikka.takanashi.ui.screens.player.CAST_CHIP_TRAILING_KEY_WIDTH
 import com.github.shirorikka.takanashi.ui.screens.player.LOCK_KEY_START_INSET
-import com.github.shirorikka.takanashi.ui.screens.player.PlaybackEndedOverlay
-import com.github.shirorikka.takanashi.ui.screens.player.PlaybackErrorOverlay
 import com.github.shirorikka.takanashi.ui.screens.player.PlayerBottomBar
 import com.github.shirorikka.takanashi.ui.screens.player.PlayerCastSheet
 import com.github.shirorikka.takanashi.ui.screens.player.PlayerCastStatusChip
-import com.github.shirorikka.takanashi.ui.screens.player.PlayerCastStopHintPill
+import com.github.shirorikka.takanashi.ui.screens.player.PlayerCastStopHintCapsule
 import com.github.shirorikka.takanashi.ui.screens.player.PlayerCastTapLayer
 import com.github.shirorikka.takanashi.ui.screens.player.PlayerCenterBufferingIndicator
 import com.github.shirorikka.takanashi.ui.screens.player.PlayerCentralPlayKey
 import com.github.shirorikka.takanashi.ui.screens.player.PlayerChromeFade
+import com.github.shirorikka.takanashi.ui.screens.player.PlayerChromeFadeKind
+import com.github.shirorikka.takanashi.ui.screens.player.PlayerChromeScrims
 import com.github.shirorikka.takanashi.ui.screens.player.PlayerEpisodePanel
 import com.github.shirorikka.takanashi.ui.screens.player.PlayerGestureHudHost
 import com.github.shirorikka.takanashi.ui.screens.player.PlayerLockKey
 import com.github.shirorikka.takanashi.ui.screens.player.PlayerLockedTapLayer
+import com.github.shirorikka.takanashi.ui.screens.player.PlayerOverlayHost
 import com.github.shirorikka.takanashi.ui.screens.player.PlayerPersistentProgressBar
 import com.github.shirorikka.takanashi.ui.screens.player.PlayerSettingsPanel
+import com.github.shirorikka.takanashi.ui.screens.player.PlayerSidebarBackdrop
 import com.github.shirorikka.takanashi.ui.screens.player.PlayerTopBar
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -122,12 +128,12 @@ import kotlin.math.roundToInt
  * 播放页：ExoPlayer 渲染表面 + 自绘 Compose 控制层。
  *
  * - 全屏与横屏合并为单一相位（[PlayerPhase]，配置横屏 ⇔ 全屏）：全屏键只发
- *   `Toggle`，方向请求由 [PlayerPresentationLogic] 决策、页面层落成
+ *   `Toggle`，方向请求由播放页展示纯逻辑（`PlayerPresentationLogic.kt`）决策、页面层落成
  *   `Activity.requestedOrientation`；竖屏进页跟随系统不默认沉浸；
  * - 退出全屏后手动保持竖屏（`manualPortraitHold`），直到传感器读到物理回正
  *   0°±25° 才恢复跟随系统；全屏横握时物理回正 25° 自动退出（500ms 防抖）；
  *   多窗口/分屏只切系统栏、不请求方向，按竖屏全屏兜底呈现；
- * - 系统返回与手势返回共用 [PlayerPresentationLogic.resolveBackAction] 六级返回链；
+ * - 系统返回与手势返回共用 [resolveBackAction] 六级返回链；
  * - 系统栏按相位显隐（Inline 显式显示两栏，其余隐藏且可滑动临时唤出），
  *   刘海按形态取 cutout 安全区；浮层展开不恢复系统栏；
  * - 画面手势：水平拖动 seek、左半屏垂直调亮度、右半屏垂直调音量，拖动时显示 HUD；
@@ -259,14 +265,14 @@ fun PlayerScreen(
 
     // 系统栏：Inline 显式显示两栏；其余相位（含竖屏全屏兜底）隐藏两栏并允许滑动临时唤出。
     // 浮层/Sheet 展开不改变相位，因此不会恢复系统栏；离开播放页始终恢复。
-    val barsHidden = PlayerPresentationLogic.barsHidden(state.phase)
-    DisposableEffect(activity, barsHidden) {
+    val systemBarsHidden = barsHidden(state.phase)
+    DisposableEffect(activity, systemBarsHidden) {
         val window = activity?.window
         val insetsController = window?.let { w ->
             WindowCompat.getInsetsController(w, w.decorView).also { insets ->
                 insets.systemBarsBehavior =
                     WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                if (barsHidden) {
+                if (systemBarsHidden) {
                     insets.hide(WindowInsetsCompat.Type.systemBars())
                 } else {
                     insets.show(WindowInsetsCompat.Type.systemBars())
@@ -366,7 +372,7 @@ fun PlayerScreen(
         controller.onUserInteraction()
     }
     // 顶/底栏溢出：按屏宽断点把倍速/选集/投屏/设置依次迁入「更多」（规格 §1.4 / §10）
-    val overflow = PlayerChromePolicy.resolveOverflow(configuration.screenWidthDp)
+    val overflow = resolveOverflow(configuration.screenWidthDp)
 
     // 缓冲比例：分段进度条的「缓冲白 42%」段（与 500ms 进度刷新同频采样）
     val bufferedFraction = if (state.durationMs > 0L) {
@@ -415,7 +421,7 @@ fun PlayerScreen(
     // 统一返回链（系统返回与手势返回共用）：投屏 Sheet → 设置/倍速/更多浮层 →
     // 选集换源面板 → 锁定提示（不穿透）→ 退出全屏 → 离开页面
     fun handleBackAction() {
-        val action = PlayerPresentationLogic.resolveBackAction(
+        val action = resolveBackAction(
             locked = state.locked,
             castSheetVisible = cast.visible && cast.sheetVisible,
             floatingPanelVisible = settingsVisible || speedMenuOpen || moreMenuOpen,
@@ -598,7 +604,7 @@ fun PlayerScreen(
     val latestWindowFocused by rememberUpdatedState(windowFocused)
     val latestResumed by rememberUpdatedState(lifecycleResumed)
     LaunchedEffect(autoHideInputs, interactionTick, autoHideTimeoutMillis) {
-        if (!PlayerPresentationLogic.shouldAutoHide(autoHideInputs)) return@LaunchedEffect
+        if (!shouldAutoHide(autoHideInputs)) return@LaunchedEffect
         delay(autoHideTimeoutMillis)
         if (latestControlsFocused ||
             latestTouchExploration ||
@@ -631,9 +637,9 @@ fun PlayerScreen(
                 override fun onOrientationChanged(orientation: Int) {
                     if (orientation == ORIENTATION_UNKNOWN) return
                     val normalized = ((orientation % 360) + 360) % 360
-                    val upright = PlayerPresentationLogic.isUprightPortrait(
+                    val upright = isUprightPortrait(
                         normalized,
-                        PlayerPresentationLogic.UPRIGHT_SNAP_DEGREES,
+                        UPRIGHT_SNAP_DEGREES,
                     )
                     val previous = lastReportedUpright
                     if (previous == upright) return
@@ -685,7 +691,7 @@ fun PlayerScreen(
 
     // 刘海安全区：竖屏全屏顶 inset 用 displayCutout 顶边距替代状态栏 inset；
     // 横屏全屏左右取 max(left, right) cutout 对称避让；内嵌用常规状态栏/导航栏 inset。
-    val chromeMode = PlayerPresentationLogic.chromeMode(state.phase, isLandscape)
+    val chromeForm = chromeMode(state.phase, isLandscape)
     val statusBarTop = WindowInsets.statusBars.getTop(density)
     val navBarBottom = WindowInsets.navigationBars.getBottom(density)
     val cutout = WindowInsets.displayCutout
@@ -694,20 +700,20 @@ fun PlayerScreen(
     val cutoutLeft = cutout.getLeft(density, layoutDirection)
     val cutoutRight = cutout.getRight(density, layoutDirection)
     val topBarInset = with(density) {
-        when (chromeMode) {
+        when (chromeForm) {
             ChromeMode.InlinePortrait -> statusBarTop
             ChromeMode.FullscreenPortrait -> cutoutTop
             ChromeMode.FullscreenLandscape -> 0
         }.toDp()
     }
     val bottomBarInset = with(density) {
-        when (chromeMode) {
+        when (chromeForm) {
             ChromeMode.InlinePortrait -> navBarBottom
             ChromeMode.FullscreenPortrait, ChromeMode.FullscreenLandscape -> cutoutBottom
         }.toDp()
     }
     val horizontalBarInset = with(density) {
-        if (chromeMode == ChromeMode.FullscreenLandscape) maxOf(cutoutLeft, cutoutRight).toDp() else 0.dp
+        if (chromeForm == ChromeMode.FullscreenLandscape) maxOf(cutoutLeft, cutoutRight).toDp() else 0.dp
     }
     // 顶栏实际底边（含顶部 inset 与栏内边距）：由 onGloballyPositioned 测量，
     // 投屏状态 chip（顶栏底 + 8dp）与轻提示胶囊（顶栏底 + 12dp）据此落在顶栏正下方。
@@ -720,7 +726,7 @@ fun PlayerScreen(
     }
     // 浮层三件套的生效显隐与形态（规格 §5.1）：横屏全屏走右侧栏，竖屏走底部 Sheet；
     // 锁定/错误/全部线路失败时不展示（投屏 Sheet 仍只按锁定收起）。
-    val isSidebarMode = chromeMode == ChromeMode.FullscreenLandscape
+    val isSidebarMode = chromeForm == ChromeMode.FullscreenLandscape
     val settingsPanelVisible = settingsVisible &&
         !state.locked && !state.showError && !state.allLinesFailed
     val episodePanelVisible = state.panelVisible &&
@@ -758,6 +764,19 @@ fun PlayerScreen(
         }
     }
 
+    // 浮层关闭入口：面板外壳与横屏右侧栏透明命中层共用（同一行为）
+    val onSettingsClose: () -> Unit = {
+        touch()
+        settingsVisible = false
+    }
+    val onEpisodeClose: () -> Unit = {
+        interactionTick++
+        controller.closePanel()
+    }
+    val onCastClose: () -> Unit = {
+        castController.close()
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -777,7 +796,7 @@ fun PlayerScreen(
             modifier = Modifier.fillMaxSize(),
         )
 
-        // 2dp 常驻进度条（规格 §1.5 / §7）：控制层隐藏且未投屏/未锁定/无覆盖层时贴底绘制，
+        // 1. 2dp 常驻进度条（规格 §1.5 / §7）：控制层隐藏且未投屏/未锁定/无覆盖层时贴底绘制，
         // 位于视频之上、scrim/控制层之下，不拦截触摸。
         if (shouldShowPersistentProgressBar(
                 controlsVisible = state.controlsVisible,
@@ -983,156 +1002,8 @@ fun PlayerScreen(
             )
         }
 
-        // 控制层（顶栏 + 底栏）：显隐 200ms 淡入 / 300ms 淡出（减少动画 0ms），
-        // 容器带焦点组以跟踪控件获焦（获焦期间不自动隐藏）。
-        PlayerChromeFade(
-            visible = chromeVisible,
-            modifier = Modifier
-                .fillMaxSize()
-                .focusGroup()
-                .onFocusChanged { focusState -> chromeFocused = focusState.hasFocus },
-        ) {
-            Box(modifier = Modifier.fillMaxSize()) {
-                PlayerTopBar(
-                    state = state,
-                    castConnected = cast.castConnected,
-                    castDeviceName = cast.active?.device?.name,
-                    overflow = overflow,
-                    onBack = {
-                        touch()
-                        handleBackAction()
-                    },
-                    onCast = { openCastPanel() },
-                    onSettings = { toggleSettingsPanel() },
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .fillMaxWidth()
-                        .onGloballyPositioned { coordinates ->
-                            topBarBottomPx = coordinates.positionInParent().y.roundToInt() +
-                                coordinates.size.height
-                        }
-                        .padding(top = topBarInset, start = horizontalBarInset, end = horizontalBarInset),
-                )
-
-                // 投屏状态 chip（规格 §1.8）：顶栏正下方左对齐（top = 顶栏底 + 8dp、start = 16dp），
-                // 四种 chrome 形态同一套落位；随控制层显隐；位于顶/底栏之下（§7 层叠顺序）。
-                PlayerChromeFade(
-                    visible = showCastChip,
-                    modifier = Modifier.align(Alignment.TopStart),
-                ) {
-                    cast.active?.let { active ->
-                        PlayerCastStatusChip(
-                            active = active,
-                            needsRecast = cast.needsRecast,
-                            maxWidth = castChipMaxWidth,
-                            onChipClick = {
-                                when (val action = resolveCastChipAction(cast.needsRecast, cast.active)) {
-                                    is CastChipAction.Recast -> {
-                                        touch()
-                                        castController.castTo(action.device)
-                                    }
-                                    CastChipAction.OpenSheet -> openCastPanel()
-                                }
-                            },
-                            onStopClick = { castController.stop() },
-                            modifier = Modifier.padding(
-                                top = topBarBottom + 8.dp,
-                                start = horizontalBarInset + 16.dp,
-                                end = horizontalBarInset + 16.dp,
-                            ),
-                        )
-                    }
-                }
-
-                PlayerBottomBar(
-                    state = state,
-                    seekingPositionMs = seekingPositionMs,
-                    bufferedFraction = bufferedFraction,
-                    overflow = overflow,
-                    speedMenuOpen = speedMenuOpen,
-                    moreMenuOpen = moreMenuOpen,
-                    onTogglePlayPause = {
-                        touch()
-                        controller.togglePlayPause()
-                    },
-                    onScrubPreview = { preview -> seekingPositionMs = preview },
-                    onSeekCommit = { targetMs ->
-                        controller.seekTo(targetMs)
-                        seekingPositionMs = null
-                        interactionTick++
-                    },
-                    onSpeedChipClick = {
-                        touch()
-                        moreMenuOpen = false
-                        speedMenuOpen = !speedMenuOpen
-                    },
-                    onSpeedMenuDismiss = { speedMenuOpen = false },
-                    onSpeedSelected = { speed ->
-                        controller.setSpeed(speed)
-                        speedMenuOpen = false
-                        interactionTick++
-                    },
-                    onMoreClick = {
-                        touch()
-                        speedMenuOpen = false
-                        moreMenuOpen = !moreMenuOpen
-                    },
-                    onMoreDismiss = { moreMenuOpen = false },
-                    onMoreSpeedClick = { openSpeedPopup() },
-                    onMoreEpisodesClick = {
-                        moreMenuOpen = false
-                        toggleEpisodePanel()
-                    },
-                    onMoreCastClick = {
-                        moreMenuOpen = false
-                        openCastPanel()
-                    },
-                    onMoreSettingsClick = {
-                        moreMenuOpen = false
-                        toggleSettingsPanel()
-                    },
-                    onOpenPanel = { toggleEpisodePanel() },
-                    onToggleFullscreen = {
-                        touch()
-                        val decision = controller.onFullscreenKey(isInMultiWindowMode)
-                        applyOrientationRequest(decision.request)
-                    },
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .padding(
-                            start = horizontalBarInset,
-                            end = horizontalBarInset + sidebarBottomBarInset,
-                            bottom = bottomBarInset,
-                        ),
-                )
-            }
-        }
-
-        // 中央播放键（规格 §1.6 / §7）：位于顶/底栏之上、与侧边锁键同级；暂停时显示，
-        // 200ms 淡入 / 300ms 淡出（减少动画 0ms）；缓冲中且首帧已渲染时右上角挂 20dp 环形角标。
-        PlayerChromeFade(
-            visible = showCentralPlayKey,
-            modifier = Modifier.align(Alignment.Center),
-        ) {
-            PlayerCentralPlayKey(
-                chromeMode = chromeMode,
-                showBufferingBadge = showBuffering,
-                onClick = {
-                    touch()
-                    controller.togglePlayPause()
-                },
-            )
-        }
-
-        // 缓冲指示（双形态）：中央键不可见（播放中，或暂停但 HUD 占用等）时画面正中 32dp 白色转圈
-        if (showBuffering && !showCentralPlayKey) {
-            PlayerCenterBufferingIndicator(
-                modifier = Modifier.align(Alignment.Center),
-            )
-        }
-
-        // 锁定态专用全屏 tap 层：单击只唤出锁键 2s，不显示 chrome、不识别/消费拖动
+        // 锁定态专用全屏 tap 层（规格 §3.9 / §6.2）：位于视频之上、锁键之下；
+        // 单击只唤出锁键 2s，不显示 chrome、不识别/消费拖动（锁定态手势层已卸载）。
         if (state.locked) {
             PlayerLockedTapLayer(
                 onTap = { wakeLockKey() },
@@ -1140,28 +1011,235 @@ fun PlayerScreen(
             )
         }
 
-        // 侧边锁键（规格 §1.7）：仅 Fullscreen 存在（含竖屏兜底），内嵌不提供锁定入口；
-        // 未锁随 chrome 显隐；已锁只在唤出时显示 2s；点按切换锁定/解锁。
-        if (state.phase == PlayerPhase.Fullscreen) {
+        // 3. 顶/底渐变 scrim（规格 §1.2 / §1.11）：位于 2dp 条之上、chip 与顶/底栏之下；
+        // 随控制层显隐，容器 300ms 淡入 / 300ms 淡出（减少动画 0ms），不拦截触摸。
+        PlayerChromeFade(
+            visible = chromeVisible,
+            kind = PlayerChromeFadeKind.Container,
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            PlayerChromeScrims(
+                chromeMode = chromeForm,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+
+        // 横屏右侧栏的透明关闭命中层（规格 §5.1）：位于控制层之下、scrim 之上，
+        // 侧栏展开时点侧栏外画面关闭，顶/底栏与中央键仍可点击；
+        // 竖屏 Sheet 的全屏遮罩仍在面板内（层叠顺序 §7：浮层高于顶/底栏）。
+        if (isSidebarMode && (settingsPanelVisible || episodePanelVisible || castSheetVisible)) {
+            PlayerSidebarBackdrop(
+                onClose = {
+                    when {
+                        settingsPanelVisible -> onSettingsClose()
+                        episodePanelVisible -> onEpisodeClose()
+                        castSheetVisible -> onCastClose()
+                    }
+                },
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+
+        // 4/5/6. 控制层（投屏状态 chip + 顶/底栏 + 中央播放键 + 侧边锁键）：容器带焦点组跟踪
+        // 控件获焦（获焦期间不自动隐藏）；本 Box 不消费触摸，位于其下的侧栏命中层照常可点。
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .focusGroup()
+                .onFocusChanged { focusState -> chromeFocused = focusState.hasFocus },
+        ) {
+            // 4. 投屏状态 chip（规格 §1.8 / §7）：位于 scrim 之上、顶/底栏之下；
+            // 顶栏正下方左对齐（top = 顶栏底 + 8dp、start = 16dp），四种 chrome 形态同一套落位；
+            // 单层 300ms 淡入 / 300ms 淡出（减少动画 0ms），随控制层显隐。
             PlayerChromeFade(
-                visible = lockKeyVisible,
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .padding(start = horizontalBarInset + LOCK_KEY_START_INSET),
+                visible = showCastChip,
+                kind = PlayerChromeFadeKind.Container,
+                modifier = Modifier.align(Alignment.TopStart),
             ) {
-                PlayerLockKey(
-                    locked = state.locked,
-                    onClick = {
-                        if (state.locked) {
-                            touch()
-                            lockKeyAwake = false
-                            controller.toggleLock()
-                        } else {
-                            touch()
-                            controller.toggleLock()
+                cast.active?.let { active ->
+                    PlayerCastStatusChip(
+                        active = active,
+                        needsRecast = cast.needsRecast,
+                        maxWidth = castChipMaxWidth,
+                        onChipClick = {
+                            when (val action = resolveCastChipAction(cast.needsRecast, cast.active)) {
+                                is CastChipAction.Recast -> {
+                                    touch()
+                                    castController.castTo(action.device)
+                                }
+                                CastChipAction.OpenSheet -> openCastPanel()
+                            }
+                        },
+                        onStopClick = { castController.stop() },
+                        modifier = Modifier.padding(
+                            top = topBarBottom + 8.dp,
+                            start = horizontalBarInset + 16.dp,
+                            end = horizontalBarInset + 16.dp,
+                        ),
+                    )
+                }
+            }
+
+            // 5. 顶栏：容器淡入 300ms / 淡出 300ms；栏内按钮控件淡入 200ms / 淡出 300ms。
+            PlayerChromeFade(
+                visible = chromeVisible,
+                kind = PlayerChromeFadeKind.Container,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth(),
+            ) {
+                PlayerChromeFade(
+                    visible = chromeVisible,
+                    kind = PlayerChromeFadeKind.Control,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onGloballyPositioned { coordinates ->
+                            topBarBottomPx = coordinates.positionInParent().y.roundToInt() +
+                                coordinates.size.height
                         }
+                        .padding(top = topBarInset, start = horizontalBarInset, end = horizontalBarInset),
+                ) {
+                    PlayerTopBar(
+                        state = state,
+                        castConnected = cast.castConnected,
+                        castDeviceName = cast.active?.device?.name,
+                        overflow = overflow,
+                        onBack = {
+                            touch()
+                            handleBackAction()
+                        },
+                        onCast = { openCastPanel() },
+                        onSettings = { toggleSettingsPanel() },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+
+            // 5. 底栏：容器淡入 300ms / 淡出 300ms；栏内按钮控件淡入 200ms / 淡出 300ms。
+            PlayerChromeFade(
+                visible = chromeVisible,
+                kind = PlayerChromeFadeKind.Container,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth(),
+            ) {
+                PlayerChromeFade(
+                    visible = chromeVisible,
+                    kind = PlayerChromeFadeKind.Control,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(
+                            start = horizontalBarInset,
+                            end = horizontalBarInset + sidebarBottomBarInset,
+                            bottom = bottomBarInset,
+                        ),
+                ) {
+                    PlayerBottomBar(
+                        state = state,
+                        seekingPositionMs = seekingPositionMs,
+                        bufferedFraction = bufferedFraction,
+                        overflow = overflow,
+                        speedMenuOpen = speedMenuOpen,
+                        moreMenuOpen = moreMenuOpen,
+                        onTogglePlayPause = {
+                            touch()
+                            controller.togglePlayPause()
+                        },
+                        onScrubPreview = { preview -> seekingPositionMs = preview },
+                        onSeekCommit = { targetMs ->
+                            controller.seekTo(targetMs)
+                            seekingPositionMs = null
+                            interactionTick++
+                        },
+                        onSpeedChipClick = {
+                            touch()
+                            moreMenuOpen = false
+                            speedMenuOpen = !speedMenuOpen
+                        },
+                        onSpeedMenuDismiss = { speedMenuOpen = false },
+                        onSpeedSelected = { speed ->
+                            controller.setSpeed(speed)
+                            speedMenuOpen = false
+                            interactionTick++
+                        },
+                        onMoreClick = {
+                            touch()
+                            speedMenuOpen = false
+                            moreMenuOpen = !moreMenuOpen
+                        },
+                        onMoreDismiss = { moreMenuOpen = false },
+                        onMoreSpeedClick = { openSpeedPopup() },
+                        onMoreEpisodesClick = {
+                            moreMenuOpen = false
+                            toggleEpisodePanel()
+                        },
+                        onMoreCastClick = {
+                            moreMenuOpen = false
+                            openCastPanel()
+                        },
+                        onMoreSettingsClick = {
+                            moreMenuOpen = false
+                            toggleSettingsPanel()
+                        },
+                        onOpenPanel = { toggleEpisodePanel() },
+                        onToggleFullscreen = {
+                            touch()
+                            val decision = controller.onFullscreenKey(isInMultiWindowMode)
+                            applyOrientationRequest(decision.request)
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+
+            // 6. 中央播放键（规格 §1.6 / §7）：位于顶/底栏之上、与侧边锁键同级；暂停时显示，
+            // 控件淡入 200ms / 淡出 300ms（减少动画 0ms）；缓冲中且首帧已渲染时挂 20dp 环形角标。
+            PlayerChromeFade(
+                visible = showCentralPlayKey,
+                kind = PlayerChromeFadeKind.Control,
+                modifier = Modifier.align(Alignment.Center),
+            ) {
+                PlayerCentralPlayKey(
+                    chromeMode = chromeForm,
+                    showBufferingBadge = showBuffering,
+                    onClick = {
+                        touch()
+                        controller.togglePlayPause()
                     },
                 )
+            }
+
+            // 缓冲指示（双形态）：中央键不可见（播放中，或暂停但 HUD 占用等）时画面正中 32dp 白色转圈
+            if (showBuffering && !showCentralPlayKey) {
+                PlayerCenterBufferingIndicator(
+                    modifier = Modifier.align(Alignment.Center),
+                )
+            }
+
+            // 6. 侧边锁键（规格 §1.7）：仅 Fullscreen 存在（含竖屏兜底），内嵌不提供锁定入口；
+            // 未锁随 chrome 显隐；已锁只在唤出时显示 2s；点按切换锁定/解锁（与中央键同级，200/300）。
+            if (state.phase == PlayerPhase.Fullscreen) {
+                PlayerChromeFade(
+                    visible = lockKeyVisible,
+                    kind = PlayerChromeFadeKind.Control,
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .padding(start = horizontalBarInset + LOCK_KEY_START_INSET),
+                ) {
+                    PlayerLockKey(
+                        locked = state.locked,
+                        onClick = {
+                            if (state.locked) {
+                                touch()
+                                lockKeyAwake = false
+                                controller.toggleLock()
+                            } else {
+                                touch()
+                                controller.toggleLock()
+                            }
+                        },
+                    )
+                }
             }
         }
 
@@ -1186,10 +1264,7 @@ fun PlayerScreen(
                 touch()
                 controller.setAutoNextEpisode(enabled)
             },
-            onClose = {
-                touch()
-                settingsVisible = false
-            },
+            onClose = onSettingsClose,
         )
         PlayerEpisodePanel(
             visible = episodePanelVisible,
@@ -1200,10 +1275,7 @@ fun PlayerScreen(
                 controller.selectEpisode(index)
                 interactionTick++
             },
-            onClose = {
-                interactionTick++
-                controller.closePanel()
-            },
+            onClose = onEpisodeClose,
         )
         PlayerCastSheet(
             visible = castSheetVisible,
@@ -1224,15 +1296,23 @@ fun PlayerScreen(
             onRediscover = { controller.openCastSheet() },
             onRecast = { cast.active?.device?.let { device -> castController.castTo(device) } },
             onStop = castController::stop,
-            onClose = castController::close,
+            onClose = onCastClose,
         )
 
-        // 停止投屏后的轻提示胶囊（规格 §1.9 / §7）：位于浮层之上、覆盖层之下；
+        // 7. 手势 HUD（规格 §1.10 / §7）：位于浮层同级（与浮层互斥）、轻提示胶囊之下；
+        // seek 用 SeekBubble（目标时间 + ±差值），亮度/音量用居中胶囊；
+        // 拖动时实时更新，松手后停留 600ms 再淡出 200/300ms（锁定或覆盖层出现时不显示）。
+        PlayerGestureHudHost(
+            hud = if (state.locked || overlayVisible) null else gestureHud,
+            modifier = Modifier.align(Alignment.Center),
+        )
+
+        // 8. 停止投屏后的轻提示胶囊（规格 §1.9 / §7）：位于浮层/HUD 之上、覆盖层之下；
         // 顶部居中（top = 顶栏底 + 12dp、start/end = 16dp）、不可点不可关；
         // 淡入 200ms / 淡出 300ms（减少动画 0ms）；锁定时不显示，覆盖层或投屏 Sheet
         // 出现时立即移除（覆盖层出现同时清空 castStopHint），不残留淡出。
         if (!state.locked && !overlayVisible && !castSheetVisible) {
-            PlayerCastStopHintPill(
+            PlayerCastStopHintCapsule(
                 hint = if (showCastStopHint) state.castStopHint else CastStopHint.None,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
@@ -1245,41 +1325,28 @@ fun PlayerScreen(
             )
         }
 
-        // 手势 HUD：seek 用 SeekBubble（目标时间 + ±差值），亮度/音量用居中胶囊；
-        // 拖动时实时更新，松手后停留 600ms 再淡出（锁定或覆盖层出现时不显示）
-        PlayerGestureHudHost(
-            hud = if (state.locked || overlayVisible) null else gestureHud,
-            modifier = Modifier.align(Alignment.Center),
+        // 9. 三态覆盖层（规格 §5.7 / §7）：位于最上层（全部线路失败 > 单线路失败 > 播放结束）；
+        // 统一黑 72% 遮罩 + 居中卡片，内容淡入 200ms / 淡出 300ms（减少动画 0ms）。
+        PlayerOverlayHost(
+            allLinesFailed = state.allLinesFailed,
+            showError = state.showError,
+            playbackEnded = state.playbackEnded,
+            isLastEpisode = state.isLastEpisode,
+            autoNextEpisode = state.autoNextEpisode,
+            onRetryAndSwitch = {
+                interactionTick++
+                controller.retryAndSwitchLine()
+            },
+            onRetryCurrent = {
+                interactionTick++
+                controller.retryCurrent()
+            },
+            onReplay = {
+                interactionTick++
+                controller.replay()
+            },
+            onBack = onBack,
         )
-
-        // 三态覆盖层统一外壳（规格 §5.7）：全部线路失败 > 单线路失败 > 播放结束，
-        // 始终位于最上层；统一黑 72% 遮罩 + 居中卡片，文案与动作分支见各组件。
-        when {
-            // 全部线路失败：明确失败提示，仅「返回」一键
-            state.allLinesFailed -> AllLinesFailedOverlay(onBack = onBack)
-            // 单线路失败：错误徽标 + 标题/说明 + 固定顺序三键
-            state.showError -> PlaybackErrorOverlay(
-                onRetryAndSwitch = {
-                    interactionTick++
-                    controller.retryAndSwitchLine()
-                },
-                onRetryCurrent = {
-                    interactionTick++
-                    controller.retryCurrent()
-                },
-                onBack = onBack,
-            )
-            // 播放结束：自动下一集未触发（最后一集或自动下一集关闭）时展示「重播」与「返回」
-            state.playbackEnded -> PlaybackEndedOverlay(
-                isLastEpisode = state.isLastEpisode,
-                autoNextEpisode = state.autoNextEpisode,
-                onReplay = {
-                    interactionTick++
-                    controller.replay()
-                },
-                onBack = onBack,
-            )
-        }
     }
 }
 

@@ -45,6 +45,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -79,11 +80,25 @@ import com.github.shirorikka.takanashi.ui.player.shouldShowBottomPlayKey
 import com.github.shirorikka.takanashi.ui.theme.LocalReduceMotion
 import kotlin.math.roundToInt
 
-/** 控制层淡入时长（规格 §3.8 / §1.11）。 */
-internal const val PLAYER_CHROME_FADE_IN_MILLIS = 200
+/** 容器（scrim + 顶/底栏容器 + 投屏状态 chip）淡入 / 淡出时长（规格 §1.11）。 */
+private const val PLAYER_CONTAINER_FADE_IN_MILLIS = 300
+private const val PLAYER_CONTAINER_FADE_OUT_MILLIS = 300
 
-/** 控制层淡出时长（规格 §3.8 / §1.11）。 */
-internal const val PLAYER_CHROME_FADE_OUT_MILLIS = 300
+/** 控件（顶/底栏按钮、中央键、锁键等）淡入 / 淡出时长（规格 §1.11）。 */
+private const val PLAYER_CONTROL_FADE_IN_MILLIS = 200
+private const val PLAYER_CONTROL_FADE_OUT_MILLIS = 300
+
+/** 控制层淡入淡出对象类别：决定淡入 / 淡出时长（规格 §1.11）。 */
+internal enum class PlayerChromeFadeKind(
+    val fadeInMillis: Int,
+    val fadeOutMillis: Int,
+) {
+    /** scrim、顶/底栏容器、投屏状态 chip：淡入 300ms / 淡出 300ms。 */
+    Container(PLAYER_CONTAINER_FADE_IN_MILLIS, PLAYER_CONTAINER_FADE_OUT_MILLIS),
+
+    /** 顶/底栏按钮、中央播放键、锁键等控件：淡入 200ms / 淡出 300ms。 */
+    Control(PLAYER_CONTROL_FADE_IN_MILLIS, PLAYER_CONTROL_FADE_OUT_MILLIS),
+}
 
 /** 播放/暂停图标透明度交叉切换时长（规格 §1.4 / §1.11）。 */
 private const val PLAY_PAUSE_CROSSFADE_MILLIS = 200
@@ -118,7 +133,7 @@ private val LOCK_KEY_BACKGROUND = Color(0x45000000)
 internal val LOCK_KEY_START_INSET = 4.dp
 
 /**
- * 控制层显隐淡入淡出容器：淡入 200ms / 淡出 300ms；
+ * 控制层显隐淡入淡出容器：按 [kind] 取时长（容器 300/300、控件 200/300，规格 §1.11）；
  * 系统「减少动画」（[LocalReduceMotion]）为真时 0ms 直接切换。
  * 完全隐藏后不保留内容，避免透明控件拦截触摸。
  */
@@ -126,6 +141,7 @@ internal val LOCK_KEY_START_INSET = 4.dp
 internal fun PlayerChromeFade(
     visible: Boolean,
     modifier: Modifier = Modifier,
+    kind: PlayerChromeFadeKind = PlayerChromeFadeKind.Control,
     content: @Composable () -> Unit,
 ) {
     val reduceMotion = LocalReduceMotion.current
@@ -135,9 +151,9 @@ internal fun PlayerChromeFade(
             durationMillis = if (reduceMotion) {
                 0
             } else if (visible) {
-                PLAYER_CHROME_FADE_IN_MILLIS
+                kind.fadeInMillis
             } else {
-                PLAYER_CHROME_FADE_OUT_MILLIS
+                kind.fadeOutMillis
             },
         ),
         label = "PlayerChromeFade",
@@ -146,6 +162,74 @@ internal fun PlayerChromeFade(
         Box(modifier = modifier.alpha(alpha)) {
             content()
         }
+    }
+}
+
+/** 顶 scrim 高度（规格 §1.2：所有形态 140dp）。 */
+private val TOP_SCRIM_HEIGHT = 140.dp
+
+/** 底 scrim 高度：常规 200dp / 竖屏全屏兜底 360dp（规格 §1.2 / §1.1）。 */
+private val BOTTOM_SCRIM_HEIGHT = 200.dp
+private val BOTTOM_SCRIM_HEIGHT_FULLSCREEN_PORTRAIT = 360.dp
+
+/** 顶 scrim 全屏渐变：黑 75% → 55% 处黑 10% → 透明（规格 §1.2）。 */
+private val TOP_SCRIM_FULLSCREEN_BRUSH = Brush.verticalGradient(
+    0f to Color.Black.copy(alpha = 0.75f),
+    0.55f to Color.Black.copy(alpha = 0.10f),
+    1f to Color.Transparent,
+)
+
+/** 顶 scrim 内嵌竖屏渐变：透明 → 20% 处黑 52% → 透明（中段带，规格 §1.2）。 */
+private val TOP_SCRIM_INLINE_BRUSH = Brush.verticalGradient(
+    0f to Color.Transparent,
+    0.20f to Color.Black.copy(alpha = 0.52f),
+    1f to Color.Transparent,
+)
+
+/** 底 scrim 渐变：透明 → 48% 处黑 10% → 黑 90%（规格 §1.2）。 */
+private val BOTTOM_SCRIM_BRUSH = Brush.verticalGradient(
+    0f to Color.Transparent,
+    0.48f to Color.Black.copy(alpha = 0.10f),
+    1f to Color.Black.copy(alpha = 0.90f),
+)
+
+/**
+ * 顶/底渐变 scrim（规格 §1.2 / §1.11）：全宽贴屏幕顶/底，不拦截触摸。
+ * - 顶 scrim 高 140dp：全屏「黑 75% → 55% 处黑 10% → 透明」；
+ *   内嵌竖屏「透明 → 20% 处黑 52% → 透明」中段带；
+ * - 底 scrim 高 200dp（竖屏全屏兜底 360dp）：「透明 → 48% 处黑 10% → 黑 90%」。
+ * 显隐由调用方包 300ms / 300ms 淡入淡出（减少动画 0ms）。
+ */
+@Composable
+internal fun PlayerChromeScrims(
+    chromeMode: ChromeMode,
+    modifier: Modifier = Modifier,
+) {
+    val topBrush = if (chromeMode == ChromeMode.InlinePortrait) {
+        TOP_SCRIM_INLINE_BRUSH
+    } else {
+        TOP_SCRIM_FULLSCREEN_BRUSH
+    }
+    val bottomHeight = if (chromeMode == ChromeMode.FullscreenPortrait) {
+        BOTTOM_SCRIM_HEIGHT_FULLSCREEN_PORTRAIT
+    } else {
+        BOTTOM_SCRIM_HEIGHT
+    }
+    Box(modifier = modifier) {
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .height(TOP_SCRIM_HEIGHT)
+                .background(topBrush),
+        )
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(bottomHeight)
+                .background(BOTTOM_SCRIM_BRUSH),
+        )
     }
 }
 
@@ -167,8 +251,7 @@ internal fun PlayerTopBar(
 ) {
     Row(
         modifier = modifier
-            .background(OVERLAY_BAR_COLOR)
-            // 5dp + 48dp 命中区上下各 7dp 透明留白 = 视觉上 12dp 内边距
+            // 5dp + 48dp 命中区上下各 7dp 透明留白 = 视觉上 12dp 内边距；底色由渐变 scrim 承担
             .padding(horizontal = 4.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -265,8 +348,7 @@ internal fun PlayerBottomBar(
 
     Column(
         modifier = modifier
-            .background(OVERLAY_BAR_COLOR)
-            // 底部 5dp + 按钮行内 7dp 透明留白 = 视觉 12dp；顶部视觉 12dp
+            // 底部 5dp + 按钮行内 7dp 透明留白 = 视觉 12dp；顶部视觉 12dp；底色由渐变 scrim 承担
             .padding(start = 10.dp, end = 10.dp, top = 12.dp, bottom = 5.dp),
     ) {
         // 进度条槽：14dp 命中带，槽内触摸由进度条自己接管（不穿透手势层/不触发 chrome 单击）
@@ -871,6 +953,34 @@ private val CAST_CHIP_TRAILING_KEY_TOUCH = 48.dp
 /** 投屏状态 chip 停止键图标尺寸（规格 §2.2 #24）。 */
 private val CAST_CHIP_STOP_ICON_SIZE = 16.dp
 
+/** 投屏方式徽标形状（规格 §1.8 / §5.6：圆角 50）。 */
+private val CAST_MODE_BADGE_SHAPE = RoundedCornerShape(50)
+
+/**
+ * 投屏方式徽标（规格 §1.8 / §5.6）：投屏 Sheet 状态行与投屏状态 chip 共用。
+ * 圆角 50、水平 6dp / 垂直 2dp、10sp/700 纯文字装饰（无 contentDescription）。
+ */
+@Composable
+internal fun PlayerCastModeBadge(
+    text: String,
+    modifier: Modifier = Modifier,
+    background: Color = MaterialTheme.colorScheme.primaryContainer,
+    contentColor: Color = MaterialTheme.colorScheme.onPrimaryContainer,
+) {
+    Text(
+        text = text,
+        modifier = modifier
+            .clip(CAST_MODE_BADGE_SHAPE)
+            .background(background)
+            .padding(horizontal = 6.dp, vertical = 2.dp),
+        fontSize = 10.sp,
+        fontWeight = FontWeight.Bold,
+        color = contentColor,
+        maxLines = 1,
+        softWrap = false,
+    )
+}
+
 /**
  * 投屏状态 chip（规格 §1.8 / §2.2 #24）：顶栏正下方左对齐的单行条。
  * `[6dp 主色点] 正在投屏到 设备名 [直投/中转投屏/重新投屏] [×]`
@@ -930,17 +1040,10 @@ internal fun PlayerCastStatusChip(
             overflow = TextOverflow.Ellipsis,
         )
         // 方式徽标：纯文字行内装饰，不设 contentDescription（读屏读文字本身）
-        Text(
+        PlayerCastModeBadge(
             text = badgeText,
-            modifier = Modifier
-                .clip(CAST_CHIP_SHAPE)
-                .background(badgeBackground)
-                .padding(horizontal = 6.dp, vertical = 2.dp),
-            fontSize = 10.sp,
-            fontWeight = FontWeight.Bold,
-            color = badgeContent,
-            maxLines = 1,
-            softWrap = false,
+            background = badgeBackground,
+            contentColor = badgeContent,
         )
         // 尾键：视觉 24dp，命中区 48dp 居中溢出；不进文案 weight 区
         Box(
@@ -975,6 +1078,3 @@ internal fun PlayerCastStatusChip(
         }
     }
 }
-
-/** 控制层顶部/底部栏的半透明底色。 */
-private val OVERLAY_BAR_COLOR = Color(0xB3000000)
