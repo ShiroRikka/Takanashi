@@ -1,0 +1,147 @@
+name: Android Official Release
+
+# 推送 v* 标签触发正式版本发布：
+# 校验标签 == v + versionName、versionCode 大于上一正式 Release，
+# 用 release keystore 签名构建 APK，生成 checksums.txt 与 build-metadata.json，
+# 创建非预发布 GitHub Release（应用内更新的稳定通道来源）。
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-official-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      # v3 默认 packages 是 "tools platform-tools"，而 Google 已从 SDK 索引里移除 tools，
+      # sdkmanager 会以 exit 1 失败并中断本步；这里显式只装仍存在的 platform-tools。
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools'
+
+      - name: Install required Android SDK packages
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager --install "platforms;android-37.0" "build-tools;36.0.0" "platform-tools"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Read app version
+        id: version
+        run: bash scripts/ci/read-app-version.sh app/build.gradle.kts
+
+      - name: Find previous official release
+        id: previous
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/ci/find-previous-release.sh "${{ github.ref_name }}"
+
+      - name: Validate release tag and version
+        run: |
+          bash scripts/ci/validate-release.sh \
+            --tag "${{ github.ref_name }}" \
+            --version-name "${{ steps.version.outputs.version_name }}" \
+            --version-code "${{ steps.version.outputs.version_code }}" \
+            --previous-tag "${{ steps.previous.outputs.previous_tag }}" \
+            --previous-version-code "${{ steps.previous.outputs.previous_version_code }}" \
+            --previous-version-name "${{ steps.previous.outputs.previous_version_name }}"
+
+      - name: Validate release signing secrets and decode keystore
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+          RELEASE_KEYSTORE_FILE: ${{ runner.temp }}/release-signing/release.keystore
+        run: bash scripts/ci/prepare-release-signing.sh
+
+      - name: Run unit tests
+        run: ./gradlew test --console=plain
+
+      - name: Build signed release APK
+        env:
+          RELEASE_KEYSTORE_FILE: ${{ runner.temp }}/release-signing/release.keystore
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: ./gradlew assembleRelease --console=plain
+
+      - name: Prepare release assets
+        env:
+          VERSION_CODE: ${{ steps.version.outputs.version_code }}
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          apk_source="app/build/outputs/apk/release/app-release.apk"
+          if [ ! -f "$apk_source" ]; then
+            echo "::error::Signed release APK not found at $apk_source; signing was not configured." >&2
+            exit 1
+          fi
+          mkdir -p release-assets
+          apk_name="Takanashi-${VERSION_NAME}.apk"
+          cp "$apk_source" "release-assets/$apk_name"
+          bash scripts/ci/write-build-metadata.sh \
+            --output release-assets/build-metadata.json \
+            --checksums release-assets/checksums.txt \
+            --version-code "$VERSION_CODE" \
+            --version-name "$VERSION_NAME" \
+            --tag "$TAG" \
+            --commit "$(git rev-parse HEAD)" \
+            --apk-name "$apk_name" \
+            --apk-path "release-assets/$apk_name" \
+            --workflow-run-id "${{ github.run_id }}" \
+            --workflow-run-number "${{ github.run_number }}" \
+            --workflow-run-url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          ls -lh release-assets
+          cat release-assets/checksums.txt
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Takanashi-release-${{ steps.version.outputs.version_name }}-${{ github.run_number }}
+          path: release-assets/
+          retention-days: 14
+
+      - name: Publish official GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          tag_name: ${{ github.ref_name }}
+          target_commitish: ${{ github.sha }}
+          name: Takanashi ${{ steps.version.outputs.version_name }}
+          prerelease: false
+          fail_on_unmatched_files: true
+          files: |
+            release-assets/Takanashi-${{ steps.version.outputs.version_name }}.apk
+            release-assets/checksums.txt
+            release-assets/build-metadata.json
+          body: |
+            Takanashi 正式版 v${{ steps.version.outputs.version_name }}（versionCode ${{ steps.version.outputs.version_code }}）。
+
+            - 提交：`${{ github.sha }}`
+            - 触发：`${{ github.event_name }}`（标签 `${{ github.ref_name }}`）
+            - 工作流运行：[${{ github.run_number }}](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})
+            - 安装包：`Takanashi-${{ steps.version.outputs.version_name }}.apk`（release keystore 签名）
+            - 校验与元数据：`checksums.txt`（SHA-256）、`build-metadata.json`
+
+            本 Release 为正式版本（非预发布），是应用内 **应用更新** 的稳定通道来源。
