@@ -8,7 +8,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import coil.imageLoader
 import com.github.shirorikka.takanashi.data.cast.LocalRelayProxy
-import com.github.shirorikka.takanashi.data.cast.UpnpDlnaCastApi
+import com.github.shirorikka.takanashi.data.cast.JupnpDlnaCastApi
 import com.github.shirorikka.takanashi.data.detail.DetailRepository
 import com.github.shirorikka.takanashi.data.rule.RuleRepositoryClient
 import com.github.shirorikka.takanashi.data.rule.SharedPrefsRuleStore
@@ -37,7 +37,6 @@ import kotlinx.coroutines.SupervisorJob
 
 class MainActivity : ComponentActivity() {
 
-    private var castApi: UpnpDlnaCastApi? = null
     private var relayProxy: LocalRelayProxy? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -92,8 +91,8 @@ class MainActivity : ComponentActivity() {
             playHistoryController = playHistoryController,
             playbackResumeController = playbackResumeController,
         )
-        val castApi = UpnpDlnaCastApi(this)
-        this.castApi = castApi
+        // 控制点是进程级单实例，Activity 旋转重建不重置；不在 Activity 里创建或关停
+        val castApi = JupnpDlnaCastApi.shared(applicationContext)
         val relayProxy = LocalRelayProxy.shared(applicationContext)
         this.relayProxy = relayProxy
         val castController = CastController(castApi, relayProxy)
@@ -140,8 +139,6 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        castApi?.shutdown()
-        castApi = null
         if (isFinishing) relayProxy?.stop()
         relayProxy = null
         super.onDestroy()
