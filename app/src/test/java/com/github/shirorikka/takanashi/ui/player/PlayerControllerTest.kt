@@ -13,6 +13,7 @@ import com.github.shirorikka.takanashi.data.user.UserDataStore
 import com.github.shirorikka.takanashi.ui.cast.CastController
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -59,7 +60,6 @@ class PlayerControllerTest {
         id = "uuid:tv-1",
         name = "客厅电视",
         address = "192.168.1.10",
-        isTv = true,
     )
 
     private fun controller(
@@ -68,7 +68,7 @@ class PlayerControllerTest {
     ): PlayerController = PlayerController(
         castController = CastController(
             castApi = object : DlnaCastApi {
-                override suspend fun discover(timeoutMillis: Long): List<CastDevice> = emptyList()
+                override fun discover(timeoutMillis: Long) = flowOf(emptyList<CastDevice>())
                 override suspend fun cast(device: CastDevice, url: String, title: String?): Boolean = false
                 override suspend fun stop(): Boolean = true
             },
@@ -85,7 +85,7 @@ class PlayerControllerTest {
     /** 可发现并接受投屏的投屏控制器：用于验证选集/换源后投屏媒体信息同步与过期标记。 */
     private fun castController(scope: CoroutineScope): CastController = CastController(
         castApi = object : DlnaCastApi {
-            override suspend fun discover(timeoutMillis: Long): List<CastDevice> = listOf(tv)
+            override fun discover(timeoutMillis: Long) = flowOf(listOf(tv))
             override suspend fun cast(device: CastDevice, url: String, title: String?): Boolean = true
             override suspend fun stop(): Boolean = true
         },

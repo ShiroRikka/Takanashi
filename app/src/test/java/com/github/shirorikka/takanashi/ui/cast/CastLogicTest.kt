@@ -20,19 +20,21 @@ class CastLogicTest {
         id = "uuid:tv-1",
         name = "客厅电视",
         address = "192.168.1.10",
-        isTv = true,
     )
     private val bedroomTv = CastDevice(
         id = "uuid:tv-2",
         name = "卧室电视",
         address = "192.168.1.11",
-        isTv = true,
     )
     private val speaker = CastDevice(
         id = "uuid:box-1",
         name = "书房音箱",
         address = "192.168.1.20",
-        isTv = false,
+    )
+    private val anotherLivingRoomTv = CastDevice(
+        id = "uuid:tv-0",
+        name = "客厅电视",
+        address = "192.168.1.12",
     )
     private val line1Url = "https://a.example/1.m3u8"
     private val line2Url = "https://b.example/1.m3u8"
@@ -82,25 +84,54 @@ class CastLogicTest {
         assertFalse(state.noDevicesFound)
     }
 
-    /**
-     * 路由器、媒体服务器等非渲染器设备也会被 SSDP 搜出来：有电视时只列电视，
-     * 免得用户点到必然失败的条目。
-     */
+    /** 设备准入已由协议层按 AVTransport 服务负责：上层不再按设备类型过滤，全部按名排序列出。 */
     @Test
-    fun discoveredDevicesAreFilteredToRenderersWhenPresent() {
-        val state = CastLogic.discovered(withMedia(), listOf(speaker, tv))
+    fun discoveredDevicesAreNotFilteredByType() {
+        val state = CastLogic.discovered(withMedia(), listOf(tv, speaker, bedroomTv))
 
-        assertEquals(listOf(tv), state.devices)
+        assertEquals(listOf(speaker, bedroomTv, tv), state.devices)
         assertFalse(state.noDevicesFound)
     }
 
-    /** 一台电视都没有时退回全部设备，避免误判"未发现设备"。 */
+    /** 同名设备按 UDN 稳定排序，不随发现顺序抖动。 */
     @Test
-    fun fallsBackToAllDevicesWhenNoRendererFound() {
-        val state = CastLogic.discovered(withMedia(), listOf(speaker))
+    fun sameNameDevicesAreOrderedById() {
+        val state = CastLogic.discovered(withMedia(), listOf(tv, anotherLivingRoomTv))
 
-        assertEquals(listOf(speaker), state.devices)
+        assertEquals(listOf(anotherLivingRoomTv, tv), state.devices)
+    }
+
+    /** 发现窗口内设备累积更新：更新列表且仍保持"发现中"，不提前判定"未发现设备"。 */
+    @Test
+    fun discoveryUpdateKeepsDiscoveringAndShowsDevices() {
+        val state = CastLogic.discoveryUpdated(withMedia(), listOf(tv, bedroomTv))
+
+        assertTrue(state.discovering)
         assertFalse(state.noDevicesFound)
+        assertEquals(listOf(bedroomTv, tv), state.devices)
+    }
+
+    /** 窗口内的空列表更新只是"暂时还没发现"，窗口结束前不显示"未发现设备"。 */
+    @Test
+    fun discoveryUpdateWithEmptyListStillKeepsDiscovering() {
+        val state = CastLogic.discoveryUpdated(withMedia(), emptyList())
+
+        assertTrue(state.discovering)
+        assertFalse(state.noDevicesFound)
+        assertTrue(state.devices.isEmpty())
+    }
+
+    /** 窗口结束：设备保留、停止"发现中"，不显示"未发现设备"。 */
+    @Test
+    fun discoveryWindowEndingWithDevicesStopsDiscovering() {
+        val state = CastLogic.discovered(
+            CastLogic.discoveryUpdated(withMedia(), listOf(tv)),
+            listOf(bedroomTv, tv),
+        )
+
+        assertFalse(state.discovering)
+        assertFalse(state.noDevicesFound)
+        assertEquals(listOf(bedroomTv, tv), state.devices)
     }
 
     /** 未发现设备：显示明确提示（而非空白）。 */
