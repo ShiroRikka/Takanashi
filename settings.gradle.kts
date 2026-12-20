@@ -19,10 +19,6 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
-        // UPnPCast（DLNA 控制点）只在 JitPack 发布；Maven Central 停更在 1.1.2
-        maven(url = "https://jitpack.io") {
-            content { includeGroup("com.github.yinnho") }
-        }
     }
 }
 
