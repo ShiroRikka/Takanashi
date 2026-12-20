@@ -7,7 +7,11 @@ import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.os.SystemClock
+import android.view.OrientationEventListener
+import android.view.ViewTreeObserver
 import android.view.WindowManager
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -17,10 +21,14 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -30,7 +38,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,23 +51,35 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import com.github.shirorikka.takanashi.R
 import com.github.shirorikka.takanashi.ui.cast.CastController
 import com.github.shirorikka.takanashi.ui.cast.CastMode
+import com.github.shirorikka.takanashi.ui.player.BackAction
 import com.github.shirorikka.takanashi.ui.player.CastStopHint
+import com.github.shirorikka.takanashi.ui.player.ChromeMode
+import com.github.shirorikka.takanashi.ui.player.OrientationRequest
 import com.github.shirorikka.takanashi.ui.player.PlayerController
 import com.github.shirorikka.takanashi.ui.player.PlayerGestureHud
 import com.github.shirorikka.takanashi.ui.player.PlayerGestureLogic
 import com.github.shirorikka.takanashi.ui.player.PlayerGestureMode
+import com.github.shirorikka.takanashi.ui.player.PlayerPhase
+import com.github.shirorikka.takanashi.ui.player.PlayerPresentationLogic
 import com.github.shirorikka.takanashi.ui.screens.player.AllLinesFailedOverlay
 import com.github.shirorikka.takanashi.ui.screens.player.CastPanel
 import com.github.shirorikka.takanashi.ui.screens.player.CastStatusBar
@@ -78,28 +97,20 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
- * 播放页：全屏沉浸式 ExoPlayer 画面 + 自绘 Compose 控制层。
+ * 播放页：ExoPlayer 渲染表面 + 自绘 Compose 控制层。
  *
- * - ExoPlayer 只作为渲染表面（[PlayerView.useController] = false），所有控制由
- *   自绘控制层完成：播放/暂停、进度条拖动、倍速菜单（0.5X–2X，偏好持久化）、
- *   锁定/解锁、沉浸式全屏开关（隐藏/显示系统栏，与横竖屏方向切换相互独立）、
- *   横竖屏方向切换、投屏与设置入口；
- * - 单击画面显隐控制层，播放中 3.5 秒无操作自动隐藏；播放期间屏幕常亮；
- * - 画面手势：水平拖动预览目标时间、松手 seek；左半屏垂直拖动调亮度、
- *   右半屏垂直拖动调音量，拖动时居中显示手势提示（HUD）；手势层位于控制层
- *   之下，不与按钮/进度条抢触摸；锁定或失败覆盖层激活时全部手势禁用；
- * - 播放失败（403/超时/解码错误）时显示错误 + 一键"重试并切换线路"，
- *   全部线路失败时显示明确失败提示并提供返回按钮，行为与既有逻辑一致；
- * - 顶栏"投屏"打开投屏面板（[CastPanel] / [CastStatusBar]），流程与既有投屏一致；
- *   投屏期间本地播放器暂停，换集/换线沿用"投屏 stale / 重新投屏"语义；停止投屏后
- *   按投屏前状态恢复本地播放，或保持暂停并提示可继续播放（issue #35）；
- * - 底栏"选集/换源"打开底部面板（[EpisodeLinePanel]）：横向线路列表 + 当前线路
- *   的分集网格；面板展开时控制层保持可见、自动隐藏计时暂停，系统返回键先收起面板；
- * - 顶栏"设置"打开播放设置面板（[SettingsPanel]）：音量/亮度滑杆、"自动下一集"开关
- *   （默认开，经 UserDataStore 持久化）与"倍速记忆"（展示当前倍速并选择默认倍速）；
- * - 播放结束：自动下一集开启且有下一集时由控制器自动切集；最后一集或关闭自动下一集时
- *   显示结束覆盖层（[PlaybackEndedOverlay]），提供"重播"与"返回"，不自动循环；
- * - 锁定状态只保留解锁与必要返回，系统返回键仍可离开播放页。
+ * - 全屏与横屏合并为单一相位（[PlayerPhase]，配置横屏 ⇔ 全屏）：全屏键只发
+ *   `Toggle`，方向请求由 [PlayerPresentationLogic] 决策、页面层落成
+ *   `Activity.requestedOrientation`；竖屏进页跟随系统不默认沉浸；
+ * - 退出全屏后手动保持竖屏（`manualPortraitHold`），直到传感器读到物理回正
+ *   0°±25° 才恢复跟随系统；全屏横握时物理回正 25° 自动退出（500ms 防抖）；
+ *   多窗口/分屏只切系统栏、不请求方向，按竖屏全屏兜底呈现；
+ * - 系统返回与手势返回共用 [PlayerPresentationLogic.resolveBackAction] 六级返回链；
+ * - 系统栏按相位显隐（Inline 显式显示两栏，其余隐藏且可滑动临时唤出），
+ *   刘海按形态取 cutout 安全区；浮层展开不恢复系统栏；
+ * - 画面手势：水平拖动 seek、左半屏垂直调亮度、右半屏垂直调音量，拖动时显示 HUD；
+ *   手势层只在 [PlayerGestureLogic.gesturesAllowed] 且无浮层时挂载，禁用时清 HUD；
+ * - 投屏、选集/换源面板、设置面板、失败/结束覆盖层沿用既有行为。
  */
 @OptIn(UnstableApi::class)
 @Composable
@@ -113,6 +124,11 @@ fun PlayerScreen(
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val activity = context.findActivity()
+    val isInMultiWindowMode = activity?.isInMultiWindowMode == true
+    val view = LocalView.current
+    val density = LocalDensity.current
+    val layoutDirection = LocalLayoutDirection.current
 
     // 中转投屏的前台服务通知在 Android 13+ 需要通知权限；拒绝只影响通知可见性
     val notificationPermission = rememberLauncherForActivityResult(
@@ -152,17 +168,43 @@ fun PlayerScreen(
         }
     }
 
-    val activity = context.findActivity()
+    // ---- 方向请求执行（Screen 层）：多窗口只切系统栏、不发方向请求 ----
+    fun applyOrientationRequest(request: OrientationRequest) {
+        val act = activity ?: return
+        if (act.isInMultiWindowMode) return
+        when (request) {
+            OrientationRequest.Landscape ->
+                act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            OrientationRequest.Portrait ->
+                act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            OrientationRequest.None -> Unit
+        }
+    }
 
-    // 沉浸式全屏：跟随 state.isFullscreen 隐藏/显示系统栏；离开播放页始终恢复系统栏
-    val isFullscreen = state.isFullscreen
-    DisposableEffect(activity, isFullscreen) {
+    // 配置方向变化（进页首个组合帧也发一次）：走 reducer，落到 Collapsing 时
+    // 无折叠动画、同 handler 立即补发 CollapseFinished（两跳落到 Inline）
+    fun handleOrientationChanged(isLandscapeNow: Boolean, isMultiWindowNow: Boolean) {
+        val decision = controller.onOrientationChanged(isLandscapeNow, isMultiWindowNow)
+        applyOrientationRequest(decision.request)
+        if (controller.state.value.phase == PlayerPhase.Collapsing) {
+            controller.onCollapseFinished()
+        }
+    }
+
+    LaunchedEffect(configuration.orientation, isInMultiWindowMode) {
+        handleOrientationChanged(isLandscape, isInMultiWindowMode)
+    }
+
+    // 系统栏：Inline 显式显示两栏；其余相位（含竖屏全屏兜底）隐藏两栏并允许滑动临时唤出。
+    // 浮层/Sheet 展开不改变相位，因此不会恢复系统栏；离开播放页始终恢复。
+    val barsHidden = PlayerPresentationLogic.barsHidden(state.phase)
+    DisposableEffect(activity, barsHidden) {
         val window = activity?.window
         val insetsController = window?.let { w ->
             WindowCompat.getInsetsController(w, w.decorView).also { insets ->
                 insets.systemBarsBehavior =
                     WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                if (isFullscreen) {
+                if (barsHidden) {
                     insets.hide(WindowInsetsCompat.Type.systemBars())
                 } else {
                     insets.show(WindowInsetsCompat.Type.systemBars())
@@ -192,33 +234,36 @@ fun PlayerScreen(
         }
     }
 
-    // 离开播放页恢复系统默认方向策略（Activity 处理配置变化不重建，旋转不打断播放）
+    // 离开播放页清 hold 并恢复系统默认方向策略（Activity 处理配置变化不重建，旋转不打断播放）
     DisposableEffect(activity) {
         onDispose {
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
     }
 
-    // 音量/亮度：沿用原有自绘滑杆；亮度只在用户拖动后写窗口
-    var volume by remember { mutableFloatStateOf(1f) }
-    LaunchedEffect(volume) { player.volume = volume }
+    // 音量真源在 PlayerUiState.volume；这里只做 player.volume 副作用
+    LaunchedEffect(player, state.volume) {
+        player.volume = state.volume.coerceIn(
+            PlayerGestureLogic.MIN_VOLUME,
+            PlayerGestureLogic.MAX_VOLUME,
+        )
+    }
 
     // 进入时记住原有亮度覆盖值。BRIGHTNESS_OVERRIDE_NONE (-1f) 表示"跟随系统"，
-    // 此时滑杆从系统默认值起算，不能把它当作亮度 0 写回窗口（否则一进播放页就黑屏）。
+    // 此时 UI 从系统默认值起算，不能把它当作亮度 0 写回窗口（否则一进播放页就黑屏）。
     val originalBrightness = remember(activity) {
         activity?.window?.attributes?.screenBrightness
             ?: WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
     }
-    var brightness by remember(activity) {
-        mutableFloatStateOf(PlayerGestureLogic.initialBrightness(originalBrightness))
-    }
-    // 只在用户真正拖动过滑杆/手势后才写窗口，避免进入页面就改动屏幕亮度
-    var brightnessTouched by remember(activity) { mutableStateOf(false) }
-    LaunchedEffect(brightness, brightnessTouched) {
-        if (!brightnessTouched) return@LaunchedEffect
+    fun effectiveBrightnessOf(brightness: Float): Float =
+        if (brightness.isNaN()) PlayerGestureLogic.initialBrightness(originalBrightness) else brightness
+    val effectiveBrightness = effectiveBrightnessOf(state.brightness)
+    // 亮度真源在 PlayerUiState.brightness（NaN = 未手动调过、跟随系统，不写窗口）
+    LaunchedEffect(activity, state.brightness) {
+        if (state.brightness.isNaN()) return@LaunchedEffect
         val window = activity?.window ?: return@LaunchedEffect
         val attributes = window.attributes
-        attributes.screenBrightness = brightness.coerceIn(
+        attributes.screenBrightness = state.brightness.coerceIn(
             PlayerGestureLogic.MIN_BRIGHTNESS,
             PlayerGestureLogic.MAX_BRIGHTNESS,
         )
@@ -235,7 +280,7 @@ fun PlayerScreen(
         }
     }
 
-    // 控制层局部 UI 状态
+    // ---- 控制层局部 UI 状态 ----
     var speedMenuOpen by remember { mutableStateOf(false) }
     var settingsVisible by remember { mutableStateOf(false) }
     var seekingPositionMs by remember { mutableStateOf<Long?>(null) }
@@ -249,13 +294,36 @@ fun PlayerScreen(
         interactionTick++
         controller.onUserInteraction()
     }
-    // 面板展开时系统返回键先收起面板，避免直接退出播放页
-    BackHandler(enabled = state.panelVisible) {
-        controller.closePanel()
+
+    // 统一返回链（系统返回与手势返回共用）：投屏 Sheet → 设置/倍速/更多浮层 →
+    // 选集换源面板 → 锁定提示（不穿透）→ 退出全屏 → 离开页面
+    fun handleBackAction() {
+        val action = PlayerPresentationLogic.resolveBackAction(
+            locked = state.locked,
+            castSheetVisible = cast.visible && cast.sheetVisible,
+            floatingPanelVisible = settingsVisible || speedMenuOpen,
+            episodePanelVisible = state.panelVisible,
+            phase = state.phase,
+        )
+        when (action) {
+            BackAction.CloseCastSheet -> castController.close()
+            BackAction.CloseFloatingPanel -> {
+                settingsVisible = false
+                speedMenuOpen = false
+            }
+            BackAction.CloseEpisodePanel -> controller.closePanel()
+            BackAction.ShowUnlockHint -> {
+                interactionTick++
+                Toast.makeText(context, R.string.player_unlock, Toast.LENGTH_SHORT).show()
+            }
+            BackAction.ExitFullscreen -> {
+                val decision = controller.exitFullscreen(isInMultiWindowMode)
+                applyOrientationRequest(decision.request)
+            }
+            BackAction.LeaveScreen -> onBack()
+        }
     }
-    BackHandler(enabled = cast.sheetVisible) {
-        castController.close()
-    }
+    BackHandler { handleBackAction() }
 
     // 进入播放结束态：收起菜单/设置面板/拖动状态，保证重播与返回覆盖层不被遮挡
     LaunchedEffect(state.playbackEnded) {
@@ -272,6 +340,14 @@ fun PlayerScreen(
         !settingsVisible &&
         !speedMenuOpen &&
         !(cast.visible && cast.sheetVisible)
+
+    // 任意禁用条件出现时清空 HUD（手势层卸载时 pointerInput 的 finally 也会兜底清空）
+    LaunchedEffect(gesturesEnabled) {
+        if (!gesturesEnabled) {
+            gestureHudToken++
+            gestureHud = null
+        }
+    }
 
     // 3.5 秒无操作自动隐藏（仅播放中且未暂停、未出错、未锁定、未播完、选集面板未展开、
     // 菜单未展开时）；面板展开期间计时暂停，面板收起后重新计时
@@ -307,6 +383,132 @@ fun PlayerScreen(
         controller.hideControls()
     }
 
+    // ---- 传感器监听（回正判定）：只在 Fullscreen 非多窗或 hold 期间观察 ----
+    val lifecycleOwner = activity as? LifecycleOwner
+    var windowFocused by remember { mutableStateOf(true) }
+    DisposableEffect(view) {
+        val observer = ViewTreeObserver.OnWindowFocusChangeListener { focused ->
+            windowFocused = focused
+        }
+        view.viewTreeObserver.addOnWindowFocusChangeListener(observer)
+        windowFocused = view.hasWindowFocus()
+        onDispose {
+            view.viewTreeObserver.removeOnWindowFocusChangeListener(observer)
+        }
+    }
+    var lifecycleResumed by remember(lifecycleOwner) { mutableStateOf(true) }
+    DisposableEffect(lifecycleOwner) {
+        val owner = lifecycleOwner
+        if (owner == null) {
+            lifecycleResumed = true
+            onDispose { }
+        } else {
+            val observer = LifecycleEventObserver { _, _ ->
+                lifecycleResumed = owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+            }
+            owner.lifecycle.addObserver(observer)
+            lifecycleResumed = owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+            onDispose { owner.lifecycle.removeObserver(observer) }
+        }
+    }
+
+    val orientationObservationActive =
+        (state.phase == PlayerPhase.Fullscreen && !isInMultiWindowMode) || state.manualPortraitHold
+    val observeOrientation = orientationObservationActive && windowFocused && lifecycleResumed
+    var sensorUpright by remember { mutableStateOf(false) }
+
+    DisposableEffect(activity, observeOrientation) {
+        val act = activity
+        if (act == null || !observeOrientation) {
+            sensorUpright = false
+            onDispose { }
+        } else {
+            val listener = object : OrientationEventListener(act) {
+                private var lastReportedUpright: Boolean? = null
+                private var lastSwitchAtMs = 0L
+
+                override fun onOrientationChanged(orientation: Int) {
+                    if (orientation == ORIENTATION_UNKNOWN) return
+                    val normalized = ((orientation % 360) + 360) % 360
+                    val upright = PlayerPresentationLogic.isUprightPortrait(
+                        normalized,
+                        PlayerPresentationLogic.UPRIGHT_SNAP_DEGREES,
+                    )
+                    val previous = lastReportedUpright
+                    if (previous == upright) return
+                    val now = SystemClock.elapsedRealtime()
+                    // 横↔竖切换后 500ms 内不应用反向方向（防抖动）
+                    if (previous != null && now - lastSwitchAtMs < ORIENTATION_DEBOUNCE_MILLIS) return
+                    lastReportedUpright = upright
+                    lastSwitchAtMs = now
+                    sensorUpright = upright
+                }
+            }
+            listener.enable()
+            onDispose {
+                listener.disable()
+                sensorUpright = false
+            }
+        }
+    }
+
+    // 传感器读到回正：hold 期间释放（竖屏配置到达后交还系统自动旋转）；
+    // 全屏横屏且非多窗时自动退出全屏（与返回键同路：ExitFullscreen + 置 hold）
+    LaunchedEffect(
+        sensorUpright,
+        state.phase,
+        state.manualPortraitHold,
+        isLandscape,
+        isInMultiWindowMode,
+    ) {
+        if (!sensorUpright) return@LaunchedEffect
+        val current = controller.state.value
+        when {
+            current.manualPortraitHold -> {
+                // 等竖屏配置到达（phase == Inline）再释放，确保强制竖屏请求已生效
+                if (current.phase == PlayerPhase.Inline) {
+                    val decision = controller.onSensorUpright()
+                    if (decision.request == OrientationRequest.None) {
+                        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                    } else {
+                        applyOrientationRequest(decision.request)
+                    }
+                }
+            }
+            current.phase == PlayerPhase.Fullscreen && isLandscape && !isInMultiWindowMode -> {
+                val decision = controller.onSensorUpright()
+                applyOrientationRequest(decision.request)
+            }
+        }
+    }
+
+    // 刘海安全区：竖屏全屏顶 inset 用 displayCutout 顶边距替代状态栏 inset；
+    // 横屏全屏左右取 max(left, right) cutout 对称避让；内嵌用常规状态栏/导航栏 inset。
+    val chromeMode = PlayerPresentationLogic.chromeMode(state.phase, isLandscape)
+    val statusBarTop = WindowInsets.statusBars.getTop(density)
+    val navBarBottom = WindowInsets.navigationBars.getBottom(density)
+    val cutout = WindowInsets.displayCutout
+    val cutoutTop = cutout.getTop(density)
+    val cutoutBottom = cutout.getBottom(density)
+    val cutoutLeft = cutout.getLeft(density, layoutDirection)
+    val cutoutRight = cutout.getRight(density, layoutDirection)
+    val topBarInset = with(density) {
+        when (chromeMode) {
+            ChromeMode.InlinePortrait -> statusBarTop
+            ChromeMode.FullscreenPortrait -> cutoutTop
+            ChromeMode.FullscreenLandscape -> 0
+        }.toDp()
+    }
+    val bottomBarInset = with(density) {
+        when (chromeMode) {
+            ChromeMode.InlinePortrait -> navBarBottom
+            ChromeMode.FullscreenPortrait, ChromeMode.FullscreenLandscape -> cutoutBottom
+        }.toDp()
+    }
+    val horizontalBarInset = with(density) {
+        if (chromeMode == ChromeMode.FullscreenLandscape) maxOf(cutoutLeft, cutoutRight).toDp() else 0.dp
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -337,6 +539,9 @@ fun PlayerScreen(
                         try {
                             awaitEachGesture {
                                 val down = awaitFirstDown(requireUnconsumed = false)
+                                if (!PlayerGestureLogic.gesturesAllowed(controller.state.value)) {
+                                    return@awaitEachGesture
+                                }
                                 val widthPx = size.width.toFloat()
                                 val heightPx = size.height.toFloat()
                                 if (widthPx <= 0f || heightPx <= 0f) return@awaitEachGesture
@@ -397,8 +602,12 @@ fun PlayerScreen(
                                                     seekDurationMs = stateNow.durationMs
                                                     seekTargetMs = seekStartPositionMs
                                                 }
-                                                PlayerGestureMode.BRIGHTNESS -> brightnessStart = brightness
-                                                PlayerGestureMode.VOLUME -> volumeStart = volume
+                                                PlayerGestureMode.BRIGHTNESS -> {
+                                                    brightnessStart = effectiveBrightnessOf(stateNow.brightness)
+                                                }
+                                                PlayerGestureMode.VOLUME -> {
+                                                    volumeStart = stateNow.volume
+                                                }
                                             }
                                         }
                                     }
@@ -422,8 +631,7 @@ fun PlayerScreen(
                                                 dragDyPx = traveled.y,
                                                 heightPx = heightPx,
                                             )
-                                            brightness = adjusted
-                                            brightnessTouched = true
+                                            controller.setBrightness(adjusted)
                                             gestureHud = PlayerGestureHud.Brightness(
                                                 PlayerGestureLogic.brightnessPercent(adjusted),
                                             )
@@ -435,7 +643,7 @@ fun PlayerScreen(
                                                 dragDyPx = traveled.y,
                                                 heightPx = heightPx,
                                             )
-                                            volume = adjusted
+                                            controller.setVolume(adjusted)
                                             gestureHud = PlayerGestureHud.Volume(
                                                 PlayerGestureLogic.volumePercent(adjusted),
                                             )
@@ -475,7 +683,7 @@ fun PlayerScreen(
         // 锁定状态：只保留解锁与必要返回
         if (state.locked) {
             LockedControls(
-                onBack = onBack,
+                onBack = { handleBackAction() },
                 onUnlock = {
                     interactionTick++
                     controller.toggleLock()
@@ -490,7 +698,7 @@ fun PlayerScreen(
                 state = state,
                 onBack = {
                     touch()
-                    onBack()
+                    handleBackAction()
                 },
                 onCast = {
                     touch()
@@ -509,14 +717,13 @@ fun PlayerScreen(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
-                    .statusBarsPadding(),
+                    .padding(top = topBarInset, start = horizontalBarInset, end = horizontalBarInset),
             )
 
             PlayerBottomBar(
                 state = state,
                 seekingPositionMs = seekingPositionMs,
                 speedMenuOpen = speedMenuOpen,
-                isLandscape = isLandscape,
                 onTogglePlayPause = {
                     touch()
                     controller.togglePlayPause()
@@ -552,17 +759,10 @@ fun PlayerScreen(
                     if (cast.sheetVisible) castController.close()
                     controller.togglePanel()
                 },
-                onToggleOrientation = {
-                    touch()
-                    activity?.requestedOrientation = if (isLandscape) {
-                        ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                    } else {
-                        ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                    }
-                },
                 onToggleFullscreen = {
                     touch()
-                    controller.toggleFullscreen()
+                    val decision = controller.onFullscreenKey(isInMultiWindowMode)
+                    applyOrientationRequest(decision.request)
                 },
                 onLock = {
                     touch()
@@ -571,7 +771,11 @@ fun PlayerScreen(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .navigationBarsPadding(),
+                    .padding(
+                        start = horizontalBarInset,
+                        end = horizontalBarInset,
+                        bottom = bottomBarInset,
+                    ),
             )
         }
 
@@ -634,19 +838,18 @@ fun PlayerScreen(
             )
         }
 
-        // 设置面板：音量/亮度滑杆 + 自动下一集开关 + 倍速记忆（当前倍速/默认倍速选择）
+        // 设置面板：音量/亮度滑杆（真源在 PlayerUiState）+ 自动下一集开关 + 倍速记忆
         if (settingsVisible && !state.locked && !state.showError && !state.allLinesFailed) {
             SettingsPanel(
-                volume = volume,
+                volume = state.volume,
                 onVolumeChange = {
                     touch()
-                    volume = it
+                    controller.setVolume(it)
                 },
-                brightness = brightness,
+                brightness = effectiveBrightness,
                 onBrightnessChange = {
                     touch()
-                    brightnessTouched = true
-                    brightness = it
+                    controller.setBrightness(it)
                 },
                 autoNextEpisode = state.autoNextEpisode,
                 onAutoNextChange = { enabled ->
@@ -738,6 +941,9 @@ private const val CONTROLS_AUTO_HIDE_MILLIS = 3_500L
 
 /** 进度刷新间隔：控制层显示当前播放位置的精度。 */
 private const val PROGRESS_REFRESH_MILLIS = 500L
+
+/** 横↔竖方向切换后的防抖时间：期间不应用反向方向。 */
+private const val ORIENTATION_DEBOUNCE_MILLIS = 500L
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this

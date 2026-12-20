@@ -25,12 +25,17 @@ import com.github.shirorikka.takanashi.ui.history.formatPlaybackClock
  * @param autoNextEpisode “自动下一集”开关（来自用户偏好，默认开启）。
  * @param locked 控制层是否锁定：锁定时只保留解锁与必要返回。
  * @param controlsVisible 自定义控制层当前是否可见；锁定时固定为 true 以保证解锁入口可见。
- * @param isFullscreen 是否处于沉浸式全屏（隐藏系统栏）；与横竖屏方向切换相互独立。
+ * @param phase 全屏 / 方向相位（配置横屏 ⇔ [PlayerPhase.Fullscreen]）；进页默认 [PlayerPhase.Inline]。
+ * @param manualPortraitHold 退出全屏后手动锁竖屏，直到传感器回正 0°±25° 才释放。
  * @param panelVisible 选集/换源底部面板是否展开；展开时控制层保持可见、自动隐藏计时暂停。
  * @param castActive 是否正在投屏：投屏期间本地播放器保持暂停，换集/换线只准备不播放。
  * @param wasPlayingBeforeCast 投屏开始前本地是否正在播放（或正在缓冲准备播放）；
  *   停止投屏时据此决定恢复播放还是只提示"可继续播放"。
  * @param castStopHint 停止投屏后的提示：恢复播放 / 保持暂停可手动继续 / 无。
+ * @param volume 应用内音量（0..1），手势与设置滑杆共用唯一真源。
+ * @param brightness 窗口亮度（[PlayerGestureLogic.MIN_BRIGHTNESS]..1）；`Float.NaN` 表示
+ *   未手动调过、跟随系统。
+ * @param hasRenderedFirstFrame 当前媒体是否已渲染首帧（换集/换线/重试/重播时清零）。
  */
 data class PlayerUiState(
     val lines: List<PlayLine> = emptyList(),
@@ -49,11 +54,15 @@ data class PlayerUiState(
     val autoNextEpisode: Boolean = UserData.DEFAULT_AUTO_NEXT_EPISODE,
     val locked: Boolean = false,
     val controlsVisible: Boolean = true,
-    val isFullscreen: Boolean = true,
+    val phase: PlayerPhase = PlayerPhase.Inline,
+    val manualPortraitHold: Boolean = false,
     val panelVisible: Boolean = false,
     val castActive: Boolean = false,
     val wasPlayingBeforeCast: Boolean = false,
     val castStopHint: CastStopHint = CastStopHint.None,
+    val volume: Float = 1f,
+    val brightness: Float = Float.NaN,
+    val hasRenderedFirstFrame: Boolean = false,
 ) {
     val currentLine: PlayLine? get() = lineIndex?.let { lines.getOrNull(it) }
 
@@ -93,8 +102,8 @@ data class PlayerUiState(
 
 /**
  * 清空当前集的播放进度与结束/缓冲/播放态（换集、换线、重试、重播、自动下一集共用）：
- * 位置与时长归零、结束态与结束去重标记清除、回到暂停。默认清除结束去重标记，
- * 自动下一集需要在推进后保留 [endHandled] 去重，可显式传 true。
+ * 位置与时长归零、结束态与结束去重标记清除、回到暂停、清除已渲染首帧标记。默认清除结束
+ * 去重标记，自动下一集需要在推进后保留 [endHandled] 去重，可显式传 true。
  */
 fun PlayerUiState.resetPlaybackProgress(endHandled: Boolean = false): PlayerUiState = copy(
     isPlaying = false,
@@ -103,6 +112,7 @@ fun PlayerUiState.resetPlaybackProgress(endHandled: Boolean = false): PlayerUiSt
     endHandled = endHandled,
     durationMs = 0L,
     positionMs = 0L,
+    hasRenderedFirstFrame = false,
 )
 
 /**
@@ -402,13 +412,41 @@ object PlayerLogic {
             state.copy(locked = true, controlsVisible = true, panelVisible = false)
         }
 
-    /** 单击画面切换控制层显隐；锁定或选集面板展开时不隐藏。 */
-    fun toggleControls(state: PlayerUiState): PlayerUiState =
-        if (state.locked || state.panelVisible) state else state.copy(controlsVisible = !state.controlsVisible)
+    /**
+     * 单击画面切换控制层显隐（规格 §0.2-11 / §3.8）：
+     * - 锁定或选集面板展开时不隐藏；
+     * - 控制层可见且（播放中或投屏中）→ 隐藏；
+     * - 暂停且未投屏时保持可见（不隐藏），控制层隐藏时单击仍显示。
+     */
+    fun toggleControls(state: PlayerUiState): PlayerUiState = when {
+        state.locked || state.panelVisible -> state
+        state.controlsVisible && (state.isPlaying || state.castActive) ->
+            state.copy(controlsVisible = false)
+        else -> state.copy(controlsVisible = true)
+    }
 
-    /** 切换沉浸式全屏（隐藏/显示系统栏）；与横竖屏方向切换相互独立。 */
-    fun toggleFullscreen(state: PlayerUiState): PlayerUiState =
-        state.copy(isFullscreen = !state.isFullscreen)
+    /** 更新应用内音量（收敛到 0..1；非法 NaN 保留原值）。 */
+    fun setVolume(state: PlayerUiState, value: Float): PlayerUiState =
+        state.copy(
+            volume = if (value.isNaN()) {
+                state.volume
+            } else {
+                value.coerceIn(PlayerGestureLogic.MIN_VOLUME, PlayerGestureLogic.MAX_VOLUME)
+            },
+        )
+
+    /**
+     * 更新窗口亮度（收敛到 [PlayerGestureLogic.MIN_BRIGHTNESS]..1）；
+     * `Float.NaN` 保留为「未手动调过、跟随系统」哨兵。
+     */
+    fun setBrightness(state: PlayerUiState, value: Float): PlayerUiState =
+        state.copy(
+            brightness = if (value.isNaN()) {
+                value
+            } else {
+                value.coerceIn(PlayerGestureLogic.MIN_BRIGHTNESS, PlayerGestureLogic.MAX_BRIGHTNESS)
+            },
+        )
 
     /** 显示控制层。 */
     fun showControls(state: PlayerUiState): PlayerUiState =

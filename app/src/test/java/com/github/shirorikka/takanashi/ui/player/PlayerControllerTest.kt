@@ -228,23 +228,314 @@ class PlayerControllerTest {
     }
 
     @Test
-    fun toggleFullscreenFlipsFullscreenState() = runTest {
+    fun startResetsPresentationFields() = runTest {
         val controller = controller(
             InMemoryUserDataStore(),
             CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
         )
         controller.start(listOf(line1, line2), 0, 0)
-        assertTrue(controller.state.value.isFullscreen)
+        controller.onOrientationChanged(true, isMultiWindow = false)
+        controller.exitFullscreen(isMultiWindow = false)
+        controller.onFirstFrameRendered()
+        controller.setVolume(0.3f)
+        controller.setBrightness(0.6f)
+        controller.toggleLock()
+        assertTrue(controller.state.value.manualPortraitHold)
+        assertTrue(controller.state.value.hasRenderedFirstFrame)
+        assertTrue(controller.state.value.locked)
 
-        controller.toggleFullscreen()
-        assertFalse(controller.state.value.isFullscreen)
-        // 全屏切换不影响播放/锁定/控制层显隐
-        assertFalse(controller.state.value.locked)
-        assertFalse(controller.state.value.isPlaying)
-        assertTrue(controller.state.value.controlsVisible)
+        controller.start(listOf(line1, line2), 0, 0)
 
-        controller.toggleFullscreen()
-        assertTrue(controller.state.value.isFullscreen)
+        val reset = controller.state.value
+        assertEquals(PlayerPhase.Inline, reset.phase)
+        assertFalse(reset.manualPortraitHold)
+        assertFalse(reset.locked)
+        assertTrue(reset.controlsVisible)
+        assertFalse(reset.hasRenderedFirstFrame)
+        assertEquals(1f, reset.volume, 0f)
+        assertTrue(reset.brightness.isNaN())
+    }
+
+    @Test
+    fun fullscreenKeyEntersLandscapeThenExitsPortraitSettingHold() = runTest {
+        val controller = controller(
+            InMemoryUserDataStore(),
+            CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
+        )
+        controller.start(listOf(line1, line2), 0, 0)
+        assertEquals(PlayerPhase.Inline, controller.state.value.phase)
+
+        // 竖屏（Inline）点全屏键：请求横屏
+        val toLandscape = controller.onFullscreenKey(isMultiWindow = false)
+        assertEquals(
+            PresentationDecision(PlayerPhase.AwaitingLandscape, OrientationRequest.Landscape),
+            toLandscape,
+        )
+        assertEquals(PlayerPhase.AwaitingLandscape, controller.state.value.phase)
+        assertFalse(controller.state.value.manualPortraitHold)
+
+        // 配置横屏到达：落到 Fullscreen
+        val landscapeConfig = controller.onOrientationChanged(isLandscape = true, isMultiWindow = false)
+        assertEquals(PresentationDecision(PlayerPhase.Fullscreen, OrientationRequest.None), landscapeConfig)
+        assertEquals(PlayerPhase.Fullscreen, controller.state.value.phase)
+
+        // 横屏全屏点全屏键：请求竖屏并置 hold
+        val toPortrait = controller.onFullscreenKey(isMultiWindow = false)
+        assertEquals(
+            PresentationDecision(PlayerPhase.AwaitingPortrait, OrientationRequest.Portrait),
+            toPortrait,
+        )
+        assertEquals(PlayerPhase.AwaitingPortrait, controller.state.value.phase)
+        assertTrue(controller.state.value.manualPortraitHold)
+
+        // 配置竖屏到达：Collapsing → 同 handler 补 CollapseFinished → Inline；hold 保持
+        val collapsing = controller.onOrientationChanged(isLandscape = false, isMultiWindow = false)
+        assertEquals(PresentationDecision(PlayerPhase.Collapsing, OrientationRequest.None), collapsing)
+        assertEquals(PlayerPhase.Collapsing, controller.state.value.phase)
+        assertEquals(
+            PresentationDecision(PlayerPhase.Inline, OrientationRequest.None),
+            controller.onCollapseFinished(),
+        )
+        assertEquals(PlayerPhase.Inline, controller.state.value.phase)
+        assertTrue(controller.state.value.manualPortraitHold)
+    }
+
+    @Test
+    fun fullscreenKeyWhileCollapsingReentersLandscapeAndClearsHold() = runTest {
+        val controller = controller(
+            InMemoryUserDataStore(),
+            CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
+        )
+        controller.start(listOf(line1, line2), 0, 0)
+        controller.onOrientationChanged(true, isMultiWindow = false) // Fullscreen
+        controller.exitFullscreen(isMultiWindow = false) // AwaitingPortrait + hold
+        controller.onOrientationChanged(false, isMultiWindow = false) // Collapsing
+        assertTrue(controller.state.value.manualPortraitHold)
+        assertEquals(PlayerPhase.Collapsing, controller.state.value.phase)
+
+        val decision = controller.onFullscreenKey(isMultiWindow = false)
+
+        assertEquals(
+            PresentationDecision(PlayerPhase.AwaitingLandscape, OrientationRequest.Landscape),
+            decision,
+        )
+        assertEquals(PlayerPhase.AwaitingLandscape, controller.state.value.phase)
+        assertFalse(controller.state.value.manualPortraitHold)
+    }
+
+    @Test
+    fun multiWindowFullscreenKeyConvergesPhaseWithoutOrientationRequest() = runTest {
+        val controller = controller(
+            InMemoryUserDataStore(),
+            CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
+        )
+        controller.start(listOf(line1, line2), 0, 0)
+
+        // Inline + Toggle（多窗）→ Fullscreen（竖屏全屏兜底），不请求方向
+        val enter = controller.onFullscreenKey(isMultiWindow = true)
+        assertEquals(PresentationDecision(PlayerPhase.Fullscreen, OrientationRequest.None), enter)
+        assertEquals(PlayerPhase.Fullscreen, controller.state.value.phase)
+        assertFalse(controller.state.value.manualPortraitHold)
+
+        // Fullscreen + Toggle（多窗）→ Inline，不请求方向、不置 hold
+        val exit = controller.onFullscreenKey(isMultiWindow = true)
+        assertEquals(PresentationDecision(PlayerPhase.Inline, OrientationRequest.None), exit)
+        assertEquals(PlayerPhase.Inline, controller.state.value.phase)
+        assertFalse(controller.state.value.manualPortraitHold)
+    }
+
+    @Test
+    fun multiWindowExitFromLandscapeConfigConvergesToInline() = runTest {
+        val controller = controller(
+            InMemoryUserDataStore(),
+            CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
+        )
+        controller.start(listOf(line1, line2), 0, 0)
+        controller.onOrientationChanged(isLandscape = true, isMultiWindow = true)
+        assertEquals(PlayerPhase.Fullscreen, controller.state.value.phase)
+
+        val exit = controller.exitFullscreen(isMultiWindow = true)
+
+        assertEquals(PresentationDecision(PlayerPhase.Inline, OrientationRequest.None), exit)
+        assertEquals(PlayerPhase.Inline, controller.state.value.phase)
+        assertFalse(controller.state.value.manualPortraitHold)
+    }
+
+    @Test
+    fun orientationChangedFollowsTransitionTableAndCollapses() = runTest {
+        val controller = controller(
+            InMemoryUserDataStore(),
+            CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
+        )
+        controller.start(listOf(line1, line2), 0, 0)
+
+        // 竖屏进页：保持 Inline
+        assertEquals(
+            PresentationDecision(PlayerPhase.Inline, OrientationRequest.None),
+            controller.onOrientationChanged(isLandscape = false, isMultiWindow = false),
+        )
+        // 横屏配置：直接 Fullscreen
+        assertEquals(
+            PresentationDecision(PlayerPhase.Fullscreen, OrientationRequest.None),
+            controller.onOrientationChanged(isLandscape = true, isMultiWindow = false),
+        )
+        assertEquals(PlayerPhase.Fullscreen, controller.state.value.phase)
+        // 重复横屏幂等
+        assertEquals(
+            PresentationDecision(PlayerPhase.Fullscreen, OrientationRequest.None),
+            controller.onOrientationChanged(isLandscape = true, isMultiWindow = false),
+        )
+        // 回到竖屏：Collapsing，重复竖屏保持 Collapsing，补 CollapseFinished 后 Inline
+        assertEquals(
+            PresentationDecision(PlayerPhase.Collapsing, OrientationRequest.None),
+            controller.onOrientationChanged(isLandscape = false, isMultiWindow = false),
+        )
+        assertEquals(
+            PresentationDecision(PlayerPhase.Collapsing, OrientationRequest.None),
+            controller.onOrientationChanged(isLandscape = false, isMultiWindow = false),
+        )
+        assertEquals(
+            PresentationDecision(PlayerPhase.Inline, OrientationRequest.None),
+            controller.onCollapseFinished(),
+        )
+        assertEquals(PlayerPhase.Inline, controller.state.value.phase)
+    }
+
+    @Test
+    fun exitFullscreenIsIdempotentInInlineAndRequestsPortraitFromFullscreen() = runTest {
+        val controller = controller(
+            InMemoryUserDataStore(),
+            CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
+        )
+        controller.start(listOf(line1, line2), 0, 0)
+
+        // Inline + ExitFullscreen 原地幂等
+        assertEquals(
+            PresentationDecision(PlayerPhase.Inline, OrientationRequest.None),
+            controller.exitFullscreen(isMultiWindow = false),
+        )
+        assertEquals(PlayerPhase.Inline, controller.state.value.phase)
+
+        controller.onOrientationChanged(isLandscape = true, isMultiWindow = false)
+        val exit = controller.exitFullscreen(isMultiWindow = false)
+        assertEquals(
+            PresentationDecision(PlayerPhase.AwaitingPortrait, OrientationRequest.Portrait),
+            exit,
+        )
+        assertEquals(PlayerPhase.AwaitingPortrait, controller.state.value.phase)
+        assertTrue(controller.state.value.manualPortraitHold)
+    }
+
+    @Test
+    fun sensorUprightReleasesHoldAfterPortraitConfigArrives() = runTest {
+        val controller = controller(
+            InMemoryUserDataStore(),
+            CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
+        )
+        controller.start(listOf(line1, line2), 0, 0)
+        controller.onOrientationChanged(true, isMultiWindow = false)
+        controller.exitFullscreen(isMultiWindow = false)
+        controller.onOrientationChanged(false, isMultiWindow = false)
+        controller.onCollapseFinished()
+        assertTrue(controller.state.value.manualPortraitHold)
+        assertEquals(PlayerPhase.Inline, controller.state.value.phase)
+
+        // 回正释放 hold；Inline 下不再触发回正退出
+        val decision = controller.onSensorUpright()
+
+        assertEquals(PresentationDecision(PlayerPhase.Inline, OrientationRequest.None), decision)
+        assertFalse(controller.state.value.manualPortraitHold)
+        assertEquals(PlayerPhase.Inline, controller.state.value.phase)
+    }
+
+    @Test
+    fun sensorUprightAutoExitsLandscapeFullscreenAndSetsHold() = runTest {
+        val controller = controller(
+            InMemoryUserDataStore(),
+            CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
+        )
+        controller.start(listOf(line1, line2), 0, 0)
+        controller.onOrientationChanged(true, isMultiWindow = false)
+        assertEquals(PlayerPhase.Fullscreen, controller.state.value.phase)
+        assertFalse(controller.state.value.manualPortraitHold)
+
+        // 横屏全屏 + 配置横屏 + 非多窗 + 无 hold → 与返回键同路退出全屏并置 hold
+        val decision = controller.onSensorUpright()
+
+        assertEquals(
+            PresentationDecision(PlayerPhase.AwaitingPortrait, OrientationRequest.Portrait),
+            decision,
+        )
+        assertEquals(PlayerPhase.AwaitingPortrait, controller.state.value.phase)
+        assertTrue(controller.state.value.manualPortraitHold)
+    }
+
+    @Test
+    fun sensorUprightDoesNotAutoExitInMultiWindow() = runTest {
+        val controller = controller(
+            InMemoryUserDataStore(),
+            CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
+        )
+        controller.start(listOf(line1, line2), 0, 0)
+        controller.onOrientationChanged(isLandscape = true, isMultiWindow = true)
+        assertEquals(PlayerPhase.Fullscreen, controller.state.value.phase)
+
+        val decision = controller.onSensorUpright()
+
+        assertEquals(PresentationDecision(PlayerPhase.Fullscreen, OrientationRequest.None), decision)
+        assertEquals(PlayerPhase.Fullscreen, controller.state.value.phase)
+        assertFalse(controller.state.value.manualPortraitHold)
+    }
+
+    @Test
+    fun releaseClearsManualPortraitHold() = runTest {
+        val controller = controller(
+            InMemoryUserDataStore(),
+            CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
+        )
+        controller.start(listOf(line1, line2), 0, 0)
+        controller.onOrientationChanged(true, isMultiWindow = false)
+        controller.exitFullscreen(isMultiWindow = false)
+        assertTrue(controller.state.value.manualPortraitHold)
+
+        controller.release()
+
+        assertFalse(controller.state.value.manualPortraitHold)
+    }
+
+    @Test
+    fun renderedFirstFrameMarksStateAndResetsOnEpisodeChange() = runTest {
+        val controller = controller(
+            InMemoryUserDataStore(),
+            CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
+        )
+        val fake = FakePlayer()
+        controller.start(listOf(line1, line2), 0, 0)
+        controller.attach(fake.player)
+        assertFalse(controller.state.value.hasRenderedFirstFrame)
+
+        fake.emitRenderedFirstFrame()
+        assertTrue(controller.state.value.hasRenderedFirstFrame)
+
+        controller.selectEpisode(1)
+        assertFalse(controller.state.value.hasRenderedFirstFrame)
+    }
+
+    @Test
+    fun setVolumeAndBrightnessUpdateState() = runTest {
+        val controller = controller(
+            InMemoryUserDataStore(),
+            CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
+        )
+        controller.start(listOf(line1, line2), 0, 0)
+        assertEquals(1f, controller.state.value.volume, 0f)
+        assertTrue(controller.state.value.brightness.isNaN())
+
+        controller.setVolume(0.35f)
+        controller.setBrightness(0.55f)
+
+        assertEquals(0.35f, controller.state.value.volume, 0f)
+        assertEquals(0.55f, controller.state.value.brightness, 0f)
     }
 
     @Test
@@ -1153,6 +1444,10 @@ class PlayerControllerTest {
         fun emitPlaybackState(state: Int) {
             playbackState = state
             listeners.toList().forEach { it.onPlaybackStateChanged(state) }
+        }
+
+        fun emitRenderedFirstFrame() {
+            listeners.toList().forEach { it.onRenderedFirstFrame() }
         }
 
         fun emitError() {
