@@ -661,7 +661,7 @@ internal fun PlayerProgressBar(
                 center = Offset(playedEndX, centerY),
             )
         }
-        if (scrubbing && safeDuration > 0L && seekingPositionMs != null) {
+        if (safeDuration > 0L && seekingPositionMs != null) {
             val preview = seekingPositionMs.coerceIn(0L, safeDuration)
             val delta = preview - scrubStartPositionMs
             val bubbleFraction = (preview.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
@@ -978,6 +978,3 @@ internal fun PlayerCastStatusChip(
 
 /** 控制层顶部/底部栏的半透明底色。 */
 private val OVERLAY_BAR_COLOR = Color(0xB3000000)
-
-/** 浮层面板（投屏/设置/投屏状态）底色。 */
-internal val OVERLAY_PANEL_COLOR = Color(0xF21E1E1E)

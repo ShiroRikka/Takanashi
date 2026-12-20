@@ -204,6 +204,26 @@ class PlayerControlLogicTest {
     }
 
     @Test
+    fun brightnessDefaultsToSystemAndEffectiveValueUsesInitialOrManual() {
+        val initial = PlayerUiState()
+        assertTrue(initial.brightness.isNaN())
+        // NaN 哨兵（未手动调过）→ 跟随系统：走 initialBrightness(originalBrightness)，不写入 −1
+        assertEquals(
+            PlayerGestureLogic.initialBrightness(windowBrightness = -1f),
+            PlayerGestureLogic.effectiveBrightness(initial.brightness, originalBrightness = -1f),
+            0f,
+        )
+        assertEquals(
+            0.4f,
+            PlayerGestureLogic.effectiveBrightness(Float.NaN, originalBrightness = 0.4f),
+            0f,
+        )
+        // 手动写入后直接使用该值（不再回退跟随系统）
+        val manual = PlayerLogic.setBrightness(initial, 0.6f)
+        assertEquals(0.6f, PlayerGestureLogic.effectiveBrightness(manual.brightness, originalBrightness = 0.4f), 0f)
+    }
+
+    @Test
     fun panelOpenDisablesPlayerGestures() {
         assertFalse(PlayerGestureLogic.gesturesAllowed(PlayerUiState(panelVisible = true)))
     }
