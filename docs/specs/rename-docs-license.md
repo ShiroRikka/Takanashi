@@ -1,7 +1,7 @@
 # 改名、文档基座与许可合规规格（Takanashi）
 
 - 来源：wayfinder 地图 #53 / 决策票 #62「定稿改名、文档基座与许可合规规格」。
-- 决策记录：ADR-0006（取代并替代已删除的 ADR-0001）；投屏双模式见 ADR-0002，DLNA 控制点见 ADR-0003，CMS 源处理见 ADR-0005。术语以 `GLOSSARY.md` 为准。
+- 决策记录：ADR-0006（取代并替代已删除的 ADR-0001）；投屏双模式见 ADR-0002，DLNA 控制点见 ADR-0008（取代并替代已删除的 ADR-0003），CMS 源处理见 ADR-0005。术语以 `GLOSSARY.md` 为准。
 - 范围：全量改名映射、持久化与发布标识、GitHub 仓库改名与元数据、ADR 处置、文档基座（GLOSSARY / AGENTS / README / docs/agents）、许可与合规文案。
 - 只定规格：本文件落盘于规划阶段；实际改名、删旧 ADR、新建 README / LICENSE 等由地图收口后的**第一张实现票**按本文一次性执行（见 §8）。旧盘点依据见 `docs/research/freetv-inventory.md` @ `research/freetv-inventory`（旧地图 #38 已废弃，盘点事实有效；其中旧 CMS 相关解读作废）。
 
@@ -14,7 +14,7 @@
 | 本地存储 | 新包空间内全部用新名：`takanashi_user`、`takanashi_rules`（#59 已定）；旧 `freetv_config` / `freetv_user` 不读取、不迁移 |
 | CI / 发布 | cache key `takanashi-android-debug-keystore-v1`；资产 `Takanashi-debug.apk`；artifact `Takanashi-debug-apk-<run>`；Release 标题「Takanashi 开发版（最新构建）」；滚动 tag `latest-build` 不变 |
 | GitHub 仓库 | `ShiroRikka/FreeTV` → `ShiroRikka/Takanashi`（GitHub 自动重定向旧 URL），同步全部文档链接；补 description、topics、license |
-| ADR | 删除 0001 与 0004（不归档，git 历史可查）；保留 0002 / 0003 / 0005；新增 ADR-0006 承接 0001 的原则并取代之；编号不重排 |
+| ADR | 删除 0001 与 0004（不归档，git 历史可查）；保留 0002 / 0003 / 0005（0003 后由 ADR-0008 取代并删除）；新增 ADR-0006 承接 0001 的原则并取代之；编号不重排 |
 | 文档 | `GLOSSARY.md` 标题改 Takanashi 并清掉残留旧词；`AGENTS.md` 更新为真实状态；新建中文 `README.md`；`docs/agents/*` 仅同步仓库名 |
 | 许可 | App 仓库 `GPL-3.0-only`（SPDX 标识，仓库 LICENSE 放 GPL-3.0 全文）；规则仓库 `ShiroRikka/TakanashiRules` 维持 #58 决定的整仓 MIT + 免责声明 |
 | 执行时机 | 规格与 ADR-0006 先落盘；全量改名与文档 / 许可落地排在地图收口后的第一张实现票，一次性完成 |
@@ -97,7 +97,7 @@
 |---|---|
 | 0001-no-bundled-sources-hardcoded-recommend-url | **删除**（被 ADR-0006 取代；不留归档副本，git 历史可查） |
 | 0002-dual-cast-modes-direct-and-relay | **保留**；仅同步仓库 / 包名引用（若有），决策正文不变 |
-| 0003-dlna-control-point-library-upnpcast | **保留**；仅同步仓库 / 包名引用（若有），决策正文不变 |
+| 0003-dlna-control-point-library-upnpcast | 当时**保留**；仅同步仓库 / 包名引用（若有），决策正文不变（后由 ADR-0008 取代并删除，不留归档副本） |
 | 0004-search-paging-cache-year-merge-cover-fallback | **删除**（#60 已由 ADR-0005 取代，当前仅剩 Superseded 横幅；不留归档副本） |
 | 0005-cms-source-handling-spec | **保留**（内容不变；其「本 ADR 取代 ADR-0004」为历史事实，即使 0004 文件已删也保留该句） |
 | 0006-rule-repository-and-in-app-import | **新增**（本票落盘，见 `docs/adr/0006-rule-repository-and-in-app-import.md`）：承接「不内置源内容」原则，改为硬编码规则索引基址 + 镜像链，App 内规则导入页安装规则；取代 ADR-0001 |
@@ -181,7 +181,7 @@
    1. 按 §1 移动目录并批量替换包名 / import / R 引用 / KDoc / 测试字面量；同步类名、主题、资源、字符串与线程名。
    2. 按 §2 改 prefs 文件名；按 §3 改 CI 工作流。
    3. 执行 `gh repo rename`（`ShiroRikka/Takanashi`）；同步文档内仓库链接；补 description / topics / license 元数据。
-   4. 删除 `docs/adr/0001-*.md` 与 `docs/adr/0004-*.md`；保留 0002 / 0003 / 0005 / 0006。
+   4. 删除 `docs/adr/0001-*.md` 与 `docs/adr/0004-*.md`；保留 0002 / 0003 / 0005 / 0006（0003 后由 ADR-0008 取代并删除）。
    5. 按 §6 更新 `GLOSSARY.md`、`AGENTS.md`、`docs/agents/*`，新建 `README.md`；按 §7 新增 `LICENSE` 并写入免责 / 致谢文案。
    6. 验证：`git grep -i freetv` 在**非历史规格文档**中无命中（允许保留于 `docs/research/*`、`docs/specs/*` 的历史引用与 ADR-0006 对旧名的追溯说明）；`./gradlew test` 全绿；推送 `main` 触发 CI 后，滚动 Release 标题 / 资产 / artifact 为新名。
 
