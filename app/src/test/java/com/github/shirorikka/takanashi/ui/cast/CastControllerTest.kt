@@ -60,6 +60,8 @@ class CastControllerTest {
     ) : DlnaCastApi {
         val castCalls = mutableListOf<Triple<CastDevice, String, String?>>()
         var stopCalls = 0
+        var idleCalls = 0
+        val lifecycleCalls = mutableListOf<String>()
         var discoveryCollections = 0
         var discoveryCancelled = false
         private val release = Channel<Unit>(Channel.UNLIMITED)
@@ -88,7 +90,13 @@ class CastControllerTest {
 
         override suspend fun stop(): Boolean {
             stopCalls++
+            lifecycleCalls += "stop"
             return true
+        }
+
+        override suspend fun idle() {
+            idleCalls++
+            lifecycleCalls += "idle"
         }
     }
 
@@ -231,6 +239,58 @@ class CastControllerTest {
         assertEquals(2, api.discoveryCollections)
         assertTrue(controller.state.value.discovering)
         assertEquals(listOf(tv), controller.state.value.devices)
+    }
+
+    /** 收起面板且没有已投出的电视：协议栈进入空闲，释放组播锁与 Wi-Fi 锁。 */
+    @Test
+    fun closingSheetWithoutActiveCastIdlesProtocolStack() = runTest {
+        val api = ScriptedDlnaCastApi(devices = listOf(tv))
+        val controller = controller(api)
+        controller.onMediaChanged("https://a/1.m3u8", "第01集 · 线路1")
+        controller.open()
+        controller.discoveredState()
+
+        controller.close()
+
+        assertEquals(1, api.idleCalls)
+        assertEquals(listOf("idle"), api.lifecycleCalls)
+    }
+
+    /** 收起面板但电视仍在投屏：协议栈保持启用，不能打断已投出的电视。 */
+    @Test
+    fun closingSheetWithActiveCastKeepsProtocolStackEnabled() = runTest {
+        val api = ScriptedDlnaCastApi(devices = listOf(tv))
+        val controller = controller(api)
+        controller.onMediaChanged("https://a/1.m3u8", "第01集 · 线路1")
+        controller.open()
+        controller.discoveredState()
+        controller.castTo(tv)
+        controller.state.first { !it.casting }
+
+        controller.close()
+
+        assertTrue(controller.state.value.castConnected)
+        assertEquals(0, api.idleCalls)
+    }
+
+    /** 停止投屏：先通知电视停止，再释放协议栈资源进入空闲。 */
+    @Test
+    fun stopIdlesProtocolStackAfterTellingDlna() = runTest {
+        val api = ScriptedDlnaCastApi(devices = listOf(tv))
+        val controller = controller(api)
+        controller.onMediaChanged("https://a/1.m3u8", "第01集 · 线路1")
+        controller.open()
+        controller.discoveredState()
+        controller.castTo(tv)
+        controller.state.first { !it.casting }
+
+        controller.stop()
+        testScheduler.advanceUntilIdle()
+
+        assertNull(controller.state.value.active)
+        assertTrue(api.stopCalls >= 1)
+        assertEquals(1, api.idleCalls)
+        assertEquals(listOf("stop", "idle"), api.lifecycleCalls)
     }
 
     /** 搜索本身失败（组播被拒）时同样落到"未发现设备"，而不是崩到 UI。 */
