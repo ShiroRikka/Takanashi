@@ -2,6 +2,8 @@ package com.github.shirorikka.takanashi.ui.screens.player
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,11 +19,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -160,6 +165,40 @@ internal fun AllLinesFailedOverlay(onBack: () -> Unit) {
             Button(onClick = onBack) { Text(stringResource(R.string.player_back)) }
         }
     }
+}
+
+/**
+ * 锁定态专用全屏 tap 层（规格 §3.9 / §6.2）：只在 locked 时挂载。
+ * 只识别未消费单击 → 唤出锁键 2s（不显示 chrome）；不识别拖动、也不消费拖动事件。
+ */
+@Composable
+internal fun PlayerLockedTapLayer(
+    onTap: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val currentOnTap by rememberUpdatedState(onTap)
+    Box(
+        modifier = modifier.pointerInput(Unit) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = true)
+                val slop = viewConfiguration.touchSlop
+                var moved = false
+                while (true) {
+                    val event = awaitPointerEvent()
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                    if (change.isConsumed) break
+                    if (!change.pressed) {
+                        if (!moved) {
+                            change.consume()
+                            currentOnTap()
+                        }
+                        break
+                    }
+                    if ((change.position - down.position).getDistance() > slop) moved = true
+                }
+            }
+        },
+    )
 }
 
 @Composable

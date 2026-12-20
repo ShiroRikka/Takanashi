@@ -245,5 +245,9 @@ class PlayerLogicTest {
         assertFalse(PlayerLogic.retryAndSwitchLine(PlayerLogic.markCurrentLineFailed(playing)).hasRenderedFirstFrame)
         // 重播
         assertFalse(PlayerLogic.replay(playing).hasRenderedFirstFrame)
+        // 自动下一集
+        val advanced = PlayerLogic.onPlaybackEnded(playing.copy(autoNextEpisode = true))
+        assertTrue(advanced is PlaybackEndOutcome.AutoAdvance)
+        assertFalse(advanced.state.hasRenderedFirstFrame)
     }
 }

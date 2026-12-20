@@ -219,6 +219,74 @@ class PlayerControlLogicTest {
         assertFalse(retried.playbackEnded)
     }
 
+    @Test
+    fun failureAndAllLinesFailedUnlockTheScreen() {
+        // 单线路失败（仍有其他线路可用）→ showError 覆盖层出现并自动解锁
+        val locked = PlayerUiState.from(lines()).copy(locked = true, phase = PlayerPhase.Fullscreen)
+        val error = PlayerLogic.markCurrentLineFailed(locked)
+        assertTrue(error.showError)
+        assertFalse(error.locked)
+
+        // 全部线路失败 → allLinesFailed 覆盖层出现并自动解锁
+        val single = PlayerUiState.from(listOf(lines().first()))
+            .copy(locked = true, phase = PlayerPhase.Fullscreen)
+        val allFailed = PlayerLogic.markCurrentLineFailed(single)
+        assertTrue(allFailed.allLinesFailed)
+        assertFalse(allFailed.locked)
+    }
+
+    @Test
+    fun endedOverlayUnlocksButSilentAutoAdvanceKeepsLock() {
+        // 关闭自动下一集 → 进入结束态（覆盖层）并自动解锁
+        val locked = PlayerUiState.from(lines())
+            .copy(locked = true, phase = PlayerPhase.Fullscreen, autoNextEpisode = false)
+        val outcome = PlayerLogic.onPlaybackEnded(locked)
+        assertTrue(outcome is PlaybackEndOutcome.ShowEnded)
+        assertTrue(outcome.state.playbackEnded)
+        assertFalse(outcome.state.locked)
+
+        // 自动下一集静默推进（不弹覆盖层）→ 保持锁定
+        val multi = listOf(
+            com.github.shirorikka.takanashi.data.detail.PlayLine(
+                name = "线路1",
+                episodes = listOf(
+                    com.github.shirorikka.takanashi.data.detail.Episode("第01集", "https://a/1.m3u8"),
+                    com.github.shirorikka.takanashi.data.detail.Episode("第02集", "https://a/2.m3u8"),
+                ),
+            ),
+        )
+        val lockedMulti = PlayerUiState.from(multi).copy(locked = true, phase = PlayerPhase.Fullscreen)
+        val advanced = PlayerLogic.onPlaybackEnded(lockedMulti)
+        assertTrue(advanced is PlaybackEndOutcome.AutoAdvance)
+        assertTrue(advanced.state.locked)
+    }
+
+    @Test
+    fun switchingEpisodeLineOrRetryingKeepsLock() {
+        val multi = listOf(
+            com.github.shirorikka.takanashi.data.detail.PlayLine(
+                name = "线路1",
+                episodes = listOf(
+                    com.github.shirorikka.takanashi.data.detail.Episode("第01集", "https://a/1.m3u8"),
+                    com.github.shirorikka.takanashi.data.detail.Episode("第02集", "https://a/2.m3u8"),
+                ),
+            ),
+            com.github.shirorikka.takanashi.data.detail.PlayLine(
+                name = "线路2",
+                episodes = listOf(
+                    com.github.shirorikka.takanashi.data.detail.Episode("第01集", "https://b/1.m3u8"),
+                    com.github.shirorikka.takanashi.data.detail.Episode("第02集", "https://b/2.m3u8"),
+                ),
+            ),
+        )
+        val locked = PlayerUiState.from(multi).copy(locked = true, phase = PlayerPhase.Fullscreen)
+
+        assertTrue(PlayerLogic.selectEpisode(locked, 1).locked)
+        assertTrue(PlayerLogic.selectLine(locked, 1).locked)
+        assertTrue(PlayerLogic.retryAndSwitchLine(locked).locked)
+        assertTrue(PlayerLogic.onPlaybackEnded(locked).state.locked) // 自动下一集保锁
+    }
+
     private fun lines() = listOf(
         com.github.shirorikka.takanashi.data.detail.PlayLine(
             name = "线路1",

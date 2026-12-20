@@ -227,8 +227,8 @@ class PlayerController(
         player?.removeListener(playerListener)
         player = null
         lastMediaUrl = null
-        // 离开播放页清掉手动竖屏保持，下次进入回到跟随系统
-        _state.update { it.copy(manualPortraitHold = false) }
+        // 离开播放页清掉手动竖屏保持与锁定态，下次进入回到跟随系统
+        _state.update { it.copy(manualPortraitHold = false, locked = false) }
     }
 
     /**
@@ -240,14 +240,13 @@ class PlayerController(
         if (_state.value.allLinesFailed) player?.stop()
     }
 
-    /** 用户点击"重试当前集"：清错误态并按当前线路/集重新加载（不切换线路）。 */
+    /** 用户点击"重试当前集"：清错误态并按当前线路/集从头重新加载（不切换线路）。 */
     fun retryCurrent() {
         val current = _state.value
         _state.value = PlayerLogic.dismissCastStopHint(
-            current.copy(showError = false, allLinesFailed = false, buffering = false),
+            current.copy(showError = false, allLinesFailed = false).resetPlaybackProgress(),
         )
         clearPendingResume()
-        notifyCastMedia()
         loadCurrent(reload = true)
     }
 
@@ -561,7 +560,9 @@ class PlayerController(
             decision.request == OrientationRequest.Landscape -> false
             else -> current.manualPortraitHold
         }
-        _state.value = current.copy(phase = decision.phase, manualPortraitHold = hold)
+        // 锁定只在 Fullscreen 存在：相位离开 Fullscreen（退出全屏/配置变竖屏）即清锁（规格 §3.9）
+        val locked = current.locked && decision.phase == PlayerPhase.Fullscreen
+        _state.value = current.copy(phase = decision.phase, manualPortraitHold = hold, locked = locked)
         return decision
     }
 

@@ -35,7 +35,6 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -88,17 +87,24 @@ import com.github.shirorikka.takanashi.ui.player.PlayerGestureLogic
 import com.github.shirorikka.takanashi.ui.player.PlayerGestureMode
 import com.github.shirorikka.takanashi.ui.player.PlayerPhase
 import com.github.shirorikka.takanashi.ui.player.PlayerPresentationLogic
+import com.github.shirorikka.takanashi.ui.player.shouldShowBuffering
+import com.github.shirorikka.takanashi.ui.player.shouldShowCastStopHint
+import com.github.shirorikka.takanashi.ui.player.shouldShowCentralPlayKey
 import com.github.shirorikka.takanashi.ui.screens.player.AllLinesFailedOverlay
 import com.github.shirorikka.takanashi.ui.screens.player.CastPanel
 import com.github.shirorikka.takanashi.ui.screens.player.CastStatusBar
 import com.github.shirorikka.takanashi.ui.screens.player.CastStopHintPill
 import com.github.shirorikka.takanashi.ui.screens.player.EpisodeLinePanel
-import com.github.shirorikka.takanashi.ui.screens.player.LockedControls
+import com.github.shirorikka.takanashi.ui.screens.player.LOCK_KEY_START_INSET
 import com.github.shirorikka.takanashi.ui.screens.player.PlaybackEndedOverlay
 import com.github.shirorikka.takanashi.ui.screens.player.PlaybackErrorOverlay
 import com.github.shirorikka.takanashi.ui.screens.player.PlayerBottomBar
+import com.github.shirorikka.takanashi.ui.screens.player.PlayerCenterBufferingIndicator
+import com.github.shirorikka.takanashi.ui.screens.player.PlayerCentralPlayKey
 import com.github.shirorikka.takanashi.ui.screens.player.PlayerChromeFade
 import com.github.shirorikka.takanashi.ui.screens.player.PlayerGestureHudPill
+import com.github.shirorikka.takanashi.ui.screens.player.PlayerLockKey
+import com.github.shirorikka.takanashi.ui.screens.player.PlayerLockedTapLayer
 import com.github.shirorikka.takanashi.ui.screens.player.PlayerTopBar
 import com.github.shirorikka.takanashi.ui.screens.player.SettingsPanel
 import kotlinx.coroutines.delay
@@ -339,6 +345,13 @@ fun PlayerScreen(
     var interactionTick by remember { mutableIntStateOf(0) }
     // 控制层内控件是否获焦（键盘/无障碍焦点导航期间不自动隐藏）
     var chromeFocused by remember { mutableStateOf(false) }
+    // 锁定态侧边锁键的唤出状态：锁定时先唤出，2s 无操作自动隐去；点画面/返回键重新唤出
+    var lockKeyAwake by remember { mutableStateOf(false) }
+    var lockKeyWakeToken by remember { mutableIntStateOf(0) }
+    val wakeLockKey: () -> Unit = {
+        lockKeyAwake = true
+        lockKeyWakeToken++
+    }
     val touch: () -> Unit = {
         interactionTick++
         controller.onUserInteraction()
@@ -403,7 +416,8 @@ fun PlayerScreen(
             }
             BackAction.CloseEpisodePanel -> controller.closePanel()
             BackAction.ShowUnlockHint -> {
-                interactionTick++
+                // 锁定态返回只唤出锁键 + 无障碍提示，不退出全屏/不离开页面
+                wakeLockKey()
                 Toast.makeText(context, R.string.player_unlock, Toast.LENGTH_SHORT).show()
             }
             BackAction.ExitFullscreen -> {
@@ -431,12 +445,32 @@ fun PlayerScreen(
         moreMenuOpen = false
     }
 
-    // 锁定或覆盖层出现时收起全部浮层（避免解锁/重试后残留）
+    // 锁定或覆盖层出现时收起全部浮层（避免解锁/重试后残留）；进入锁定同时收起投屏 Sheet
     LaunchedEffect(state.locked, state.showError, state.allLinesFailed, state.playbackEnded) {
         if (state.locked || state.showError || state.allLinesFailed || state.playbackEnded) {
             speedMenuOpen = false
             moreMenuOpen = false
             settingsVisible = false
+            seekingPositionMs = null
+        }
+        if (state.locked && cast.visible && cast.sheetVisible) {
+            castController.close()
+        }
+    }
+
+    // 进入锁定态：锁键先唤出；每次唤出/交互后 2s 无操作自动隐去（规格 §1.7 / §3.9）
+    LaunchedEffect(state.locked) {
+        if (state.locked) {
+            lockKeyAwake = true
+            lockKeyWakeToken++
+        } else {
+            lockKeyAwake = false
+        }
+    }
+    LaunchedEffect(state.locked, lockKeyAwake, lockKeyWakeToken) {
+        if (state.locked && lockKeyAwake) {
+            delay(LOCK_KEY_AUTO_HIDE_MILLIS)
+            lockKeyAwake = false
         }
     }
 
@@ -500,6 +534,22 @@ fun PlayerScreen(
     // 播放中或投屏中（castActive）才隐藏；暂停、scrub、手势 HUD、任意浮层、控件获焦、
     // 触摸探索、失焦/非 RESUMED、覆盖层均不隐藏；缓冲不延长计时。
     val overlayVisible = state.showError || state.allLinesFailed || state.playbackEnded
+    // 中央播放键 / 缓冲指示 / 侧边锁键显隐（规格 §1.6 / §1.7 / §4 唯一真源）
+    val showCentralPlayKey = shouldShowCentralPlayKey(
+        isPlaying = state.isPlaying,
+        castActive = state.castActive,
+        locked = state.locked,
+        gestureHudVisible = gestureHud != null,
+        overlayVisible = overlayVisible,
+    )
+    val showBuffering = shouldShowBuffering(
+        buffering = state.buffering,
+        hasRenderedFirstFrame = state.hasRenderedFirstFrame,
+        locked = state.locked,
+        castActive = state.castActive,
+        overlayVisible = overlayVisible,
+    )
+    val lockKeyVisible = if (state.locked) lockKeyAwake else chromeVisible
     val anyPanelOpen = settingsVisible ||
         speedMenuOpen ||
         moreMenuOpen ||
@@ -801,14 +851,6 @@ fun PlayerScreen(
             )
         }
 
-        // 缓冲指示（自定义控制层里显示，替代 PlayerView 内置缓冲圈）
-        if (state.buffering && !state.showError && !state.allLinesFailed && !state.locked) {
-            CircularProgressIndicator(
-                modifier = Modifier.align(Alignment.Center),
-                color = Color.White,
-            )
-        }
-
         // 控制层（顶栏 + 底栏）：显隐 200ms 淡入 / 300ms 淡出（减少动画 0ms），
         // 容器带焦点组以跟踪控件获焦（获焦期间不自动隐藏）。
         PlayerChromeFade(
@@ -908,23 +950,64 @@ fun PlayerScreen(
             }
         }
 
-        // 锁定状态：只保留解锁与必要返回
-        if (state.locked) {
-            LockedControls(
-                onBack = { handleBackAction() },
-                onUnlock = {
-                    interactionTick++
-                    controller.toggleLock()
+        // 中央播放键（规格 §1.6 / §7）：位于顶/底栏之上、与侧边锁键同级；暂停时显示，
+        // 200ms 淡入 / 300ms 淡出（减少动画 0ms）；缓冲中且首帧已渲染时右上角挂 20dp 环形角标。
+        PlayerChromeFade(
+            visible = showCentralPlayKey,
+            modifier = Modifier.align(Alignment.Center),
+        ) {
+            PlayerCentralPlayKey(
+                chromeMode = chromeMode,
+                showBufferingBadge = showBuffering,
+                onClick = {
+                    touch()
+                    controller.togglePlayPause()
                 },
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .statusBarsPadding()
-                    .padding(16.dp),
             )
         }
 
+        // 缓冲指示（双形态）：中央键不可见（播放中，或暂停但 HUD 占用等）时画面正中 32dp 白色转圈
+        if (showBuffering && !showCentralPlayKey) {
+            PlayerCenterBufferingIndicator(
+                modifier = Modifier.align(Alignment.Center),
+            )
+        }
+
+        // 锁定态专用全屏 tap 层：单击只唤出锁键 2s，不显示 chrome、不识别/消费拖动
+        if (state.locked) {
+            PlayerLockedTapLayer(
+                onTap = { wakeLockKey() },
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+
+        // 侧边锁键（规格 §1.7）：仅 Fullscreen 存在（含竖屏兜底），内嵌不提供锁定入口；
+        // 未锁随 chrome 显隐；已锁只在唤出时显示 2s；点按切换锁定/解锁。
+        if (state.phase == PlayerPhase.Fullscreen) {
+            PlayerChromeFade(
+                visible = lockKeyVisible,
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .padding(start = horizontalBarInset + LOCK_KEY_START_INSET),
+            ) {
+                PlayerLockKey(
+                    locked = state.locked,
+                    onClick = {
+                        if (state.locked) {
+                            touch()
+                            lockKeyAwake = false
+                            controller.toggleLock()
+                        } else {
+                            touch()
+                            controller.toggleLock()
+                        }
+                    },
+                )
+            }
+        }
+
         // 投屏面板展开时悬浮在画面中央（可滚动，避免小屏被裁切）
-        if (cast.visible && cast.sheetVisible) {
+        if (cast.visible && cast.sheetVisible && !state.locked) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -956,7 +1039,7 @@ fun PlayerScreen(
                     )
                 }
             }
-        } else if (cast.visible) {
+        } else if (cast.visible && !state.locked && !overlayVisible) {
             cast.active?.let { active ->
                 CastStatusBar(
                     active = active,
@@ -971,8 +1054,8 @@ fun PlayerScreen(
             }
         }
 
-        // 停止投屏后的提示条：恢复播放 / 保持暂停可继续；短暂展示后自动消失
-        if (state.castStopHint != CastStopHint.None && !state.locked) {
+        // 停止投屏后的提示条：恢复播放 / 保持暂停可继续；短暂展示后自动消失（锁定时隐藏）
+        if (shouldShowCastStopHint(state.castStopHint, state.locked, overlayVisible)) {
             CastStopHintPill(
                 hint = state.castStopHint,
                 modifier = Modifier
@@ -1032,12 +1115,14 @@ fun PlayerScreen(
             )
         }
 
-        // 手势提示：画面中央胶囊，拖动时实时更新，松手后短暂保留再消失
-        gestureHud?.let { hud ->
-            PlayerGestureHudPill(
-                hud = hud,
-                modifier = Modifier.align(Alignment.Center),
-            )
+        // 手势提示：画面中央胶囊，拖动时实时更新，松手后短暂保留再消失（锁定时不显示）
+        if (!state.locked) {
+            gestureHud?.let { hud ->
+                PlayerGestureHudPill(
+                    hud = hud,
+                    modifier = Modifier.align(Alignment.Center),
+                )
+            }
         }
 
         // 播放失败/全部线路失败的覆盖层始终位于最上层，按钮可点击且文案与既有行为一致
@@ -1082,6 +1167,9 @@ private const val CAST_STOP_HINT_MILLIS = 3_000L
 
 /** 播放中无操作后自动隐藏控制层的基准等待时间（另计系统无障碍推荐超时）。 */
 private const val CONTROLS_AUTO_HIDE_MILLIS = 4_000L
+
+/** 锁定态侧边锁键唤出后无操作自动隐去的等待时间（规格 §1.7 / §3.9）。 */
+private const val LOCK_KEY_AUTO_HIDE_MILLIS = 2_000L
 
 /** 进度刷新间隔：控制层显示当前播放位置的精度。 */
 private const val PROGRESS_REFRESH_MILLIS = 500L
