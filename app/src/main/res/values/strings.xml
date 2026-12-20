@@ -47,6 +47,10 @@
     <string name="mine_about_section">关于</string>
     <string name="mine_about_version">版本 %1$s (%2$d)</string>
     <string name="mine_about_description">规则仓库驱动的 Android 影视聚合播放器：不内置任何规则与播放源，由用户从独立规则仓库安装规则后搜索与播放。</string>
+    <string name="mine_update_check">检查更新</string>
+    <string name="mine_update_check_hint">检查是否有新版本</string>
+    <string name="mine_update_auto_check">自动检查更新</string>
+    <string name="mine_update_auto_check_hint">冷启动后自动检查新版本，失败时不打扰</string>
 
     <string name="config_url_label">配置 URL</string>
     <string name="config_save_url">保存并生效</string>
@@ -177,4 +181,9 @@
     <string name="relay_service_text">手机须留在局域网且保持前台，灭屏/杀后台/离开会中断播放</string>
     <string name="relay_channel_name">中转投屏</string>
     <string name="relay_channel_desc">中转投屏期间保持播放流转发</string>
+    <string name="update_channel_name">应用更新</string>
+    <string name="update_channel_desc">后台下载新版本安装包时显示进度</string>
+    <string name="update_download_notification_title">正在下载更新</string>
+    <string name="update_download_notification_text">后台下载新版本安装包</string>
+    <string name="update_download_notification_text_version">正在下载 v%1$s</string>
 </resources>

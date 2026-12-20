@@ -70,6 +70,10 @@ import com.github.shirorikka.takanashi.ui.screens.SearchScreen
 import com.github.shirorikka.takanashi.ui.search.SearchController
 import com.github.shirorikka.takanashi.ui.settings.AppInfo
 import com.github.shirorikka.takanashi.ui.settings.SettingsController
+import com.github.shirorikka.takanashi.ui.update.AppUpdateController
+import com.github.shirorikka.takanashi.ui.update.AppUpdateDialog
+import com.github.shirorikka.takanashi.ui.update.UpdatePrimaryAction
+import com.github.shirorikka.takanashi.ui.update.updateDialogState
 
 @Composable
 fun TakanashiNavHost(
@@ -85,6 +89,7 @@ fun TakanashiNavHost(
     playerController: PlayerController,
     castController: CastController,
     settingsController: SettingsController,
+    appUpdateController: AppUpdateController,
     appInfo: AppInfo,
 ) {
     val navController = rememberNavController()
@@ -99,6 +104,7 @@ fun TakanashiNavHost(
     val onboardingState by onboardingController.state.collectAsState()
     val favorites by favoritesController.favorites.collectAsState()
     val history by playHistoryController.records.collectAsState()
+    val appUpdateState by appUpdateController.state.collectAsState()
 
     // 聚合卡片 → 详情的内存交接（键为规则标识 + vodId）；不进入路由参数
     val candidatesByTarget = remember { mutableMapOf<Pair<String, String>, List<MovieSourceCandidate>>() }
@@ -216,6 +222,7 @@ fun TakanashiNavHost(
                 MineScreen(
                     ruleController = ruleManagementController,
                     settingsController = settingsController,
+                    appUpdateController = appUpdateController,
                     appInfo = appInfo,
                     favoriteCount = favorites.size,
                     historyCount = history.size,
@@ -414,5 +421,22 @@ fun TakanashiNavHost(
                 }
             }
         }
+    }
+
+    // 更新弹窗浮在任意顶层页面之上：主按钮随下载状态在下载/取消/安装/重试间切换
+    updateDialogState(appUpdateState.prompt, appUpdateState.download)?.let { dialogState ->
+        AppUpdateDialog(
+            state = dialogState,
+            onPrimaryAction = {
+                when (dialogState.primaryAction) {
+                    UpdatePrimaryAction.Download, UpdatePrimaryAction.Retry -> appUpdateController.startDownload()
+                    UpdatePrimaryAction.Cancel -> appUpdateController.cancelDownload()
+                    UpdatePrimaryAction.Install -> appUpdateController.installDownloaded()
+                    null -> Unit
+                }
+            },
+            onSkip = appUpdateController::skipPromptedVersion,
+            onDismiss = appUpdateController::dismissPrompt,
+        )
     }
 }

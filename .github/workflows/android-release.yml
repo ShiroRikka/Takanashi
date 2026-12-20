@@ -40,51 +40,64 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      # 真机反复覆盖安装需要稳定的 debug 签名：默认 debug keystore 每次 runner 都会重新生成，
-      # 导致签名不一致只能卸载重装；用 Actions 缓存复用同一份 debug keystore。
-      - name: Restore debug signing keystore
-        id: debug-keystore-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: ~/.android/debug.keystore
-          key: takanashi-android-debug-keystore-v1
+      # 滚动 latest-build 与正式版共用同一 release keystore，保证签名一致；
+      # secret 缺失时直接失败，避免产出签名不一致的安装包。
+      - name: Validate release signing secrets and decode keystore
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+          RELEASE_KEYSTORE_FILE: ${{ runner.temp }}/release-signing/release.keystore
+        run: bash scripts/ci/prepare-release-signing.sh
 
-      - name: Create debug signing keystore if missing
-        if: steps.debug-keystore-cache.outputs.cache-hit != 'true'
-        run: |
-          mkdir -p "$HOME/.android"
-          if [ ! -f "$HOME/.android/debug.keystore" ]; then
-            keytool -genkeypair -v \
-              -keystore "$HOME/.android/debug.keystore" \
-              -storepass android -alias androiddebugkey -keypass android \
-              -keyalg RSA -keysize 2048 -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
-          fi
-
-      - name: Save debug signing keystore
-        if: steps.debug-keystore-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: ~/.android/debug.keystore
-          key: takanashi-android-debug-keystore-v1
+      - name: Read app version
+        id: version
+        run: bash scripts/ci/read-app-version.sh app/build.gradle.kts
 
       - name: Run unit tests
         run: ./gradlew test --console=plain
 
-      - name: Build debug APK
-        run: ./gradlew assembleDebug --console=plain
+      - name: Build signed release APK
+        env:
+          RELEASE_KEYSTORE_FILE: ${{ runner.temp }}/release-signing/release.keystore
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: ./gradlew assembleRelease --console=plain
 
-      - name: Prepare release asset
+      - name: Prepare release assets
+        env:
+          VERSION_CODE: ${{ steps.version.outputs.version_code }}
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
         run: |
+          set -euo pipefail
+          apk_source="app/build/outputs/apk/release/app-release.apk"
+          if [ ! -f "$apk_source" ]; then
+            echo "::error::Signed release APK not found at $apk_source; signing was not configured." >&2
+            exit 1
+          fi
           mkdir -p release-assets
-          cp app/build/outputs/apk/debug/app-debug.apk release-assets/Takanashi-debug.apk
-          ls -lh release-assets/Takanashi-debug.apk
+          apk_name="Takanashi-latest.apk"
+          cp "$apk_source" "release-assets/$apk_name"
+          bash scripts/ci/write-build-metadata.sh \
+            --output release-assets/build-metadata.json \
+            --version-code "$VERSION_CODE" \
+            --version-name "$VERSION_NAME" \
+            --tag latest-build \
+            --commit "$(git rev-parse HEAD)" \
+            --apk-name "$apk_name" \
+            --apk-path "release-assets/$apk_name" \
+            --workflow-run-id "${{ github.run_id }}" \
+            --workflow-run-number "${{ github.run_number }}" \
+            --workflow-run-url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          ls -lh release-assets
 
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Takanashi-debug-apk-${{ github.run_number }}
-          path: release-assets/Takanashi-debug.apk
+          name: Takanashi-latest-apk-${{ github.run_number }}
+          path: release-assets/
           retention-days: 14
 
       - name: Delete previous rolling release
@@ -102,12 +115,15 @@ jobs:
           prerelease: true
           fail_on_unmatched_files: true
           body: |
-            Takanashi 开发版自动构建（debug 签名，可直接安装到真机）。
+            Takanashi 开发版自动构建（release keystore 签名，与正式版同一签名，可直接覆盖安装）。
 
             - 提交：`${{ github.sha }}`
             - 触发：`${{ github.event_name }}`
             - 工作流运行：[${{ github.run_number }}](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})
-            - 安装包：`Takanashi-debug.apk`（直接下载下方 Assets）
+            - 安装包：`Takanashi-latest.apk`（直接下载下方 Assets）
+            - 元数据：`build-metadata.json`
 
-            本 Release 为滚动构建：每次 `main` 推送或手动触发都会被最新构建替换。
-          files: release-assets/Takanashi-debug.apk
+            本 Release 为滚动预发布构建：每次 `main` 推送或手动触发都会被最新构建替换，不是应用内 **应用更新** 的更新源。
+          files: |
+            release-assets/Takanashi-latest.apk
+            release-assets/build-metadata.json
