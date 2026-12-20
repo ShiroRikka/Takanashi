@@ -1,6 +1,14 @@
 package com.github.shirorikka.takanashi.ui.player
 
+import com.github.shirorikka.takanashi.data.cast.CastDevice
+import com.github.shirorikka.takanashi.ui.cast.ActiveCast
 import kotlin.math.roundToInt
+
+/** 投屏状态 chip 整条点击的动作（规格 §1.8）：直接重投当前设备，或打开投屏 Sheet。 */
+sealed interface CastChipAction {
+    data class Recast(val device: CastDevice) : CastChipAction
+    data object OpenSheet : CastChipAction
+}
 
 /**
  * 顶栏/底栏的溢出迁入结果（规格 §0.2-2、§1.4、§4）：
@@ -172,6 +180,15 @@ object PlayerChromePolicy {
         !overlayVisible
 
     /**
+     * 投屏状态 chip 整条点击的动作（规格 §1.8）：
+     * `needsRecast` 时直接重投当前设备（不开 Sheet），否则打开投屏 Sheet。
+     */
+    fun resolveCastChipAction(needsRecast: Boolean, active: ActiveCast?): CastChipAction = when {
+        needsRecast && active != null -> CastChipAction.Recast(active.device)
+        else -> CastChipAction.OpenSheet
+    }
+
+    /**
      * 播放结束覆盖层的标题/说明文案分支（规格 §5.7）：
      * - 最后一集：末集标题 + 末集说明（优先于自动下一集开关）；
      * - 非最后一集但关闭自动下一集：普通标题 + 自动下一集关闭说明；
@@ -270,6 +287,9 @@ fun shouldShowCastStopHint(
     locked = locked,
     overlayVisible = overlayVisible,
 )
+
+fun resolveCastChipAction(needsRecast: Boolean, active: ActiveCast?): CastChipAction =
+    PlayerChromePolicy.resolveCastChipAction(needsRecast, active)
 
 fun resolveEndedCopy(isLastEpisode: Boolean, autoNextEpisode: Boolean): EndedCopy =
     PlayerChromePolicy.resolveEndedCopy(isLastEpisode, autoNextEpisode)

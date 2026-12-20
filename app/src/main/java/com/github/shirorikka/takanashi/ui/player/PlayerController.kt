@@ -634,6 +634,15 @@ class PlayerController(
         _state.update { PlayerLogic.dismissCastStopHint(it) }
     }
 
+    /**
+     * 打开投屏 Sheet（规格 §1.3 / §1.9 / §9.2）：所有 UI 入口共用。
+     * 先清空停止投屏轻提示，再让 [castController] 展开面板并发现设备。
+     */
+    fun openCastSheet() {
+        dismissCastStopHint()
+        castController.open()
+    }
+
     // ---- 断点续播与播放记录（issue #34） ----
 
     /** 作废待应用的续播位置与进行中的查询（切集/换线/结束推进/重播/手动 seek/退出时调用）。 */
