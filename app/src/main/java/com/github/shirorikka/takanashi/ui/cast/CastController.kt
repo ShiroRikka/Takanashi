@@ -8,6 +8,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -37,6 +38,14 @@ class CastController(
 
     private var discoverJob: Job? = null
     private var castJob: Job? = null
+    private var stopJob: Job? = null
+
+    /**
+     * 正在进行的协议栈空闲释放（close() 的 idle，或 stop() 之后等 stop 完成再 idle）。
+     * open()/castTo() 开始前会取消并等待它结束，保证旧的 idle 不会晚于新的
+     * ensureEnabled 执行而把路由器禁用；stop 通知本身不被取消。
+     */
+    private var idleJob: Job? = null
 
     /**
      * 播放页切换线路/集后同步当前媒体。投出中的地址不受影响：电视上仍在放
@@ -52,6 +61,7 @@ class CastController(
         if (!_state.value.canCast) return
         discoverJob?.cancel()
         discoverJob = scope.launch {
+            cancelPendingIdle()
             var latest: List<CastDevice> = emptyList()
             try {
                 castApi.discover(discoveryTimeoutMillis).collect { devices ->
@@ -61,9 +71,8 @@ class CastController(
             } catch (cause: CancellationException) {
                 throw cause
             } catch (cause: Exception) {
-                // DLNA 搜索失败无法与"局域网里没有设备"区分（库以空结果表示），
-                // 按未发现设备提示用户检查网络即可，不让异常冒到 UI
-                latest = emptyList()
+                // 任何发现失败都按"未发现设备"提示用户检查网络（真实原因由协议层记日志），
+                // 不让异常冒到 UI；已收到的设备保留，不因后续失败清空。
             }
             coroutineContext.ensureActive()
             _state.update { CastLogic.discovered(it, latest) }
@@ -74,7 +83,8 @@ class CastController(
     fun close() {
         discoverJob?.cancel()
         _state.update { CastLogic.close(it) }
-        if (!_state.value.castConnected) idleProtocolStack()
+        // 刚 stop() 过的设备已无投出，等 stop 通知完成后由空闲任务释放协议栈
+        if (!_state.value.castConnected) idleProtocolStack(after = stopJob)
     }
 
     /** 用户切换投屏方式：直投或中转投屏，只影响下一次投屏。 */
@@ -90,6 +100,7 @@ class CastController(
         castJob?.cancel()
         _state.update { CastLogic.castStarted(it, device) }
         castJob = scope.launch {
+            cancelPendingIdle()
             when (mode) {
                 CastMode.Direct -> castDirect(device, url, title)
                 CastMode.Relay -> castRelay(device, url, title)
@@ -164,7 +175,9 @@ class CastController(
         castJob?.cancel()
         _state.update { CastLogic.stop(it) }
         relayProxy.stop()
-        scope.launch {
+        val previousStop = stopJob
+        val stopping = scope.launch {
+            previousStop?.join()
             try {
                 castApi.stop()
             } catch (cause: CancellationException) {
@@ -172,21 +185,40 @@ class CastController(
             } catch (cause: Exception) {
                 // 停止投屏失败不影响本地状态：电视可能已离线
             }
-            // 停止投屏后释放协议栈资源进入空闲；idle 自身安全幂等且不抛异常
-            castApi.idle()
+        }
+        stopJob = stopping
+        // 停止投屏后释放协议栈资源进入空闲
+        idleProtocolStack(after = stopping)
+    }
+
+    /** 取消并等待尚未结束的空闲释放，保证它不会晚于接下来的 ensureEnabled 执行。 */
+    private suspend fun cancelPendingIdle() {
+        val pending = idleJob ?: return
+        idleJob = null
+        pending.cancelAndJoin()
+    }
+
+    /**
+     * 释放协议栈资源进入空闲；[after] 不为 null 时先等它结束（stop() 先通知电视
+     * 停止再 idle）。已有空闲任务时先取消并等待它，保证同一时刻只有一个空闲任务。
+     */
+    private fun idleProtocolStack(after: Job? = null) {
+        val previousIdle = idleJob
+        idleJob = scope.launch {
+            previousIdle?.cancelAndJoin()
+            after?.join()
+            idleSafely()
         }
     }
 
-    /** 释放协议栈资源进入空闲；在控制器协程内调用，异常不冒到 UI。 */
-    private fun idleProtocolStack() {
-        scope.launch {
-            try {
-                castApi.idle()
-            } catch (cause: CancellationException) {
-                throw cause
-            } catch (cause: Exception) {
-                // 空闲释放失败不影响本地状态
-            }
+    /** 调用 [DlnaCastApi.idle] 并吞掉非取消失败：空闲释放失败不影响本地状态。 */
+    private suspend fun idleSafely() {
+        try {
+            castApi.idle()
+        } catch (cause: CancellationException) {
+            throw cause
+        } catch (cause: Exception) {
+            // 空闲释放失败不影响本地状态
         }
     }
 

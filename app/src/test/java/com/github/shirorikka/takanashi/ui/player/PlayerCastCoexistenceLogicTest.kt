@@ -183,7 +183,6 @@ class PlayerCastCoexistenceLogicTest {
         private val devices: List<CastDevice> = emptyList(),
     ) : DlnaCastApi {
         val castCalls = mutableListOf<Triple<CastDevice, String, String?>>()
-        var stopCalls = 0
 
         override fun discover(timeoutMillis: Long) = flowOf(devices)
 
@@ -192,10 +191,7 @@ class PlayerCastCoexistenceLogicTest {
             return true
         }
 
-        override suspend fun stop(): Boolean {
-            stopCalls++
-            return true
-        }
+        override suspend fun stop(): Boolean = true
 
         override suspend fun idle() = Unit
     }

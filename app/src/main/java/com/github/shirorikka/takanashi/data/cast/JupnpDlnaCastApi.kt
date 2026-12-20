@@ -23,7 +23,6 @@ import org.jupnp.model.action.ActionInvocation
 import org.jupnp.model.message.UpnpResponse
 import org.jupnp.model.meta.LocalDevice
 import org.jupnp.model.meta.RemoteDevice
-import org.jupnp.model.types.UDAServiceType
 import org.jupnp.model.types.UDN
 import org.jupnp.protocol.ProtocolFactory
 import org.jupnp.registry.Registry
@@ -141,7 +140,8 @@ class JupnpDlnaCastApi private constructor(context: Context) : DlnaCastApi {
 
     /**
      * 发现窗口内每次设备加入或移除都发射最新累积列表，[timeoutMillis] 到期或
-     * 收集被取消时完成；初始化或搜索失败时以空列表结束，按"未发现设备"处理。
+     * 收集被取消时完成；初始化或搜索失败时：尚未发射过则发空列表结束（按
+     * "未发现设备"处理），已发射过则保留已发现的设备不再覆盖。
      */
     override fun discover(timeoutMillis: Long): Flow<List<CastDevice>> = channelFlow {
         val upnpService = ensureEnabled() ?: run {
@@ -155,6 +155,7 @@ class JupnpDlnaCastApi private constructor(context: Context) : DlnaCastApi {
             return@channelFlow
         }
         val collector = DiscoveryCollector()
+        var emitted = false
         /** 回调在 jUPnP 线程上触发；非阻塞投递，合并积压时只保留最新快照。 */
         fun offerSnapshot() {
             trySend(collector.snapshot())
@@ -196,6 +197,7 @@ class JupnpDlnaCastApi private constructor(context: Context) : DlnaCastApi {
             // 上一个发现窗口已注册、仍在线的设备不会再次触发 added：先补收当前快照
             registry.remoteDevices.forEach(collector::add)
             send(collector.snapshot())
+            emitted = true
             upnpService.controlPoint.search()
             launch {
                 delay(timeoutMillis)
@@ -206,8 +208,9 @@ class JupnpDlnaCastApi private constructor(context: Context) : DlnaCastApi {
         } catch (cause: CancellationException) {
             throw cause
         } catch (cause: Exception) {
-            Log.w(TAG, "jUPnP 设备发现失败，按未发现设备处理", cause)
-            send(emptyList())
+            Log.w(TAG, "jUPnP 设备发现失败", cause)
+            // 尚未发射过才补空列表（按未发现设备）；已列出的设备保留，不因后续失败清空
+            if (!emitted) send(emptyList())
         } finally {
             registry.removeListener(listener)
         }
@@ -239,7 +242,7 @@ class JupnpDlnaCastApi private constructor(context: Context) : DlnaCastApi {
                 Log.w(TAG, "投屏目标不在已发现列表中：${device.id}")
                 return@withContext false
             }
-            val avTransport = remoteDevice.findService(AV_TRANSPORT) ?: run {
+            val avTransport = remoteDevice.findService(JupnpDeviceMapping.AV_TRANSPORT) ?: run {
                 Log.w(TAG, "投屏目标未暴露 AVTransport 服务：${device.id}")
                 return@withContext false
             }
@@ -312,7 +315,7 @@ class JupnpDlnaCastApi private constructor(context: Context) : DlnaCastApi {
             Log.w(TAG, "停止投屏：目标设备已离线或不在列表中：$udn")
             return@withContext true
         }
-        val avTransport = remoteDevice.findService(AV_TRANSPORT) ?: run {
+        val avTransport = remoteDevice.findService(JupnpDeviceMapping.AV_TRANSPORT) ?: run {
             Log.w(TAG, "停止投屏：目标设备未暴露 AVTransport 服务：$udn")
             return@withContext true
         }
@@ -387,7 +390,6 @@ class JupnpDlnaCastApi private constructor(context: Context) : DlnaCastApi {
 
     companion object {
         private const val TAG = "JupnpDlnaCastApi"
-        private val AV_TRANSPORT = UDAServiceType("AVTransport", 1)
 
         /** 电视端 `Play` 的 Speed 参数。 */
         private const val PLAY_SPEED = "1"

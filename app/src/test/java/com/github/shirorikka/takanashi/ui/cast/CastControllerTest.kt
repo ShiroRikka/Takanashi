@@ -7,6 +7,7 @@ import com.github.shirorikka.takanashi.data.detail.Episode
 import com.github.shirorikka.takanashi.data.detail.PlayLine
 import com.github.shirorikka.takanashi.ui.player.PlayerController
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -51,11 +52,13 @@ class CastControllerTest {
     /**
      * 脚本化的 DLNA 实现：发现流按脚本逐帧发射累积设备列表（第一帧立即发射，
      * 之后每帧需测试调用 [releaseNextFrame] 放行，发完即完成窗口），并记录投屏收到的地址。
+     * [idleGate] 不为 null 时 idle() 先挂在门上再生效，用来模拟延迟执行的空闲释放。
      */
     private class ScriptedDlnaCastApi(
         var devices: List<CastDevice> = emptyList(),
         var acceptCast: Boolean = true,
         var failDiscovery: Boolean = false,
+        var failAfterFrames: Boolean = false,
         var discoveryFrames: List<List<CastDevice>>? = null,
     ) : DlnaCastApi {
         val castCalls = mutableListOf<Triple<CastDevice, String, String?>>()
@@ -64,6 +67,7 @@ class CastControllerTest {
         val lifecycleCalls = mutableListOf<String>()
         var discoveryCollections = 0
         var discoveryCancelled = false
+        var idleGate: CompletableDeferred<Unit>? = null
         private val release = Channel<Unit>(Channel.UNLIMITED)
 
         /** 放行脚本里的下一帧。 */
@@ -79,6 +83,7 @@ class CastControllerTest {
                 if (index > 0) release.receive()
                 emit(frame)
             }
+            if (failAfterFrames) throw IllegalStateException("search failed after partial window")
         }.onCompletion { cause ->
             if (cause is CancellationException) discoveryCancelled = true
         }
@@ -95,6 +100,7 @@ class CastControllerTest {
         }
 
         override suspend fun idle() {
+            idleGate?.await()
             idleCalls++
             lifecycleCalls += "idle"
         }
@@ -288,9 +294,78 @@ class CastControllerTest {
         testScheduler.advanceUntilIdle()
 
         assertNull(controller.state.value.active)
-        assertTrue(api.stopCalls >= 1)
+        assertEquals(1, api.stopCalls)
         assertEquals(1, api.idleCalls)
         assertEquals(listOf("stop", "idle"), api.lifecycleCalls)
+    }
+
+    /**
+     * 关闭面板触发的空闲释放尚未生效时立刻重新打开：先取消并等待旧的 idle，
+     * 再开始新一轮发现；旧 idle 不能在发现之后把协议栈禁用。
+     */
+    @Test
+    fun reopeningDuringPendingIdleRunsDiscoveryAfterIdleIsCancelled() = runTest {
+        val api = ScriptedDlnaCastApi(devices = listOf(tv))
+        val controller = controller(api)
+        controller.onMediaChanged("https://a/1.m3u8", "第01集 · 线路1")
+        controller.open()
+        controller.discoveredState()
+        val gate = CompletableDeferred<Unit>()
+        api.idleGate = gate
+
+        controller.close()
+        controller.open()
+        gate.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        val state = controller.discoveredState()
+
+        assertEquals(listOf(tv), state.devices)
+        assertFalse(state.noDevicesFound)
+        assertEquals(0, api.idleCalls)
+        assertTrue(api.lifecycleCalls.isEmpty())
+    }
+
+    /** 停止投屏后的空闲释放尚未生效时立刻重新投屏：旧的 idle 被取消，投屏仍成功。 */
+    @Test
+    fun castingDuringPendingIdleCancelsIdleAndCasts() = runTest {
+        val api = ScriptedDlnaCastApi(devices = listOf(tv))
+        val controller = controller(api)
+        controller.onMediaChanged("https://a/1.m3u8", "第01集 · 线路1")
+        controller.open()
+        controller.discoveredState()
+        controller.castTo(tv)
+        controller.state.first { !it.casting }
+        val gate = CompletableDeferred<Unit>()
+        api.idleGate = gate
+
+        controller.stop()
+        controller.castTo(tv)
+        gate.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        val state = controller.state.first { !it.casting }
+
+        assertTrue(state.castConnected)
+        assertEquals(1, api.stopCalls)
+        assertEquals(0, api.idleCalls)
+        assertEquals(listOf("stop"), api.lifecycleCalls)
+    }
+
+    /** 发现窗口内已收到设备后搜索失败：保留已列出的设备，不因后续失败清空列表。 */
+    @Test
+    fun discoveryFailureAfterEmissionKeepsDiscoveredDevices() = runTest {
+        val api = ScriptedDlnaCastApi(
+            discoveryFrames = listOf(listOf(tv)),
+            failAfterFrames = true,
+        )
+        val controller = controller(api)
+        controller.onMediaChanged("https://a/1.m3u8", "第01集 · 线路1")
+
+        controller.open()
+        val state = controller.discoveredState()
+
+        assertFalse(state.discovering)
+        assertFalse(state.noDevicesFound)
+        assertEquals(listOf(tv), state.devices)
     }
 
     /** 搜索本身失败（组播被拒）时同样落到"未发现设备"，而不是崩到 UI。 */
@@ -385,7 +460,7 @@ class CastControllerTest {
 
         assertNull(state.active)
         assertFalse(state.castConnected)
-        assertTrue(api.stopCalls >= 1)
+        assertEquals(1, api.stopCalls)
     }
 
     /** 用户切换投屏方式反映到状态；直投默认不启动中转代理。 */
@@ -503,7 +578,7 @@ class CastControllerTest {
 
         assertNull(controller.state.value.active)
         assertEquals(1, relay.stopCalls)
-        assertTrue(api.stopCalls >= 1)
+        assertEquals(1, api.stopCalls)
     }
 
     /** 中转投屏中切换线路后重新投屏：代理拿新线路地址，电视拿到新的代理地址。 */
