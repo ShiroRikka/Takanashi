@@ -7,11 +7,12 @@ import org.jupnp.model.types.UDAServiceType
  * jUPnP 设备模型到领域 [CastDevice] 的准入与映射（纯数据转换，可在 JVM 单测）。
  *
  * 只接纳暴露 `AVTransport:1` 服务的设备（根设备或任一嵌入设备）：路由器、音箱
- * 等非渲染器设备不进入列表，避免用户点到必然失败的条目。
+ * 等不接受投屏的设备不进入列表，避免用户点到必然失败的条目。
  */
 internal object JupnpDeviceMapping {
 
-    private val AV_TRANSPORT = UDAServiceType("AVTransport", 1)
+    /** 设备准入与 AVTransport 编排共用的服务类型。 */
+    internal val AV_TRANSPORT = UDAServiceType("AVTransport", 1)
 
     /**
      * @return 可接收投屏的设备；未暴露 AVTransport 服务时返回 null。
@@ -48,13 +49,8 @@ internal class DiscoveryCollector {
         }
     }
 
-    /** 稳定排序快照：按设备名与 UDN，避免每次发现顺序抖动。 */
+    /** 当前累积的设备快照（按 UDN 去重；排序由上层状态机负责）。 */
     fun snapshot(): List<CastDevice> = synchronized(lock) {
-        devices.values.sortedWith(DEVICE_ORDER)
-    }
-
-    private companion object {
-        val DEVICE_ORDER: Comparator<CastDevice> =
-            compareBy<CastDevice> { it.name }.thenBy { it.id }
+        devices.values.toList()
     }
 }
