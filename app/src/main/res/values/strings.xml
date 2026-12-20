@@ -120,6 +120,8 @@
     <string name="player_error_title">播放失败</string>
     <string name="player_error_hint">该线路的播放地址可能已失效（403/超时），可切换线路重试。</string>
     <string name="player_retry_switch_line">重试并切换线路</string>
+    <string name="player_retry_current">重试当前集</string>
+    <string name="player_more">更多</string>
     <string name="player_all_lines_failed_title">全部线路都播放失败</string>
     <string name="player_all_lines_failed_hint">所有线路的播放地址都无法播放，请返回详情页稍后再试或更换影片。</string>
     <string name="player_volume">音量</string>
@@ -129,14 +131,10 @@
     <string name="player_speed">倍速 %1$s</string>
     <string name="player_fullscreen_enter">全屏</string>
     <string name="player_fullscreen_exit">退出全屏</string>
-    <string name="player_rotate_landscape">横屏</string>
-    <string name="player_rotate_portrait">竖屏</string>
     <string name="player_lock">锁定</string>
     <string name="player_unlock">解锁</string>
-    <string name="player_settings">设置</string>
     <string name="player_settings_title">播放设置</string>
     <string name="player_progress_desc">播放进度</string>
-    <string name="player_gesture_seek">%1$s / %2$s</string>
     <string name="player_gesture_brightness">亮度 %1$d%%</string>
     <string name="player_gesture_volume">音量 %1$d%%</string>
     <string name="player_episode_panel">选集/换源</string>
@@ -145,8 +143,6 @@
     <string name="player_panel_no_episodes">该线路暂无可播放的集</string>
     <string name="player_auto_next">自动下一集</string>
     <string name="player_auto_next_hint">本集播完后自动播放下一集</string>
-    <string name="player_speed_memory">倍速记忆</string>
-    <string name="player_speed_memory_hint">当前 %1$s，所选倍速下次进入播放页自动恢复</string>
     <string name="player_ended_title">本集已播完</string>
     <string name="player_ended_last_title">已播放最后一集</string>
     <string name="player_ended_hint">可以重播本集或返回</string>
@@ -164,7 +160,6 @@
     <string name="cast_casting_to">正在投屏到 %1$s…</string>
     <string name="cast_cast_to">投屏到 %1$s</string>
     <string name="cast_status">正在投屏到 %1$s</string>
-    <string name="cast_stale_hint">线路已切换，电视上仍在播放旧线路</string>
     <string name="cast_recast">重新投屏</string>
     <string name="cast_stop">停止投屏</string>
     <string name="cast_close">收起</string>
@@ -173,10 +168,8 @@
     <string name="cast_mode_relay">中转投屏</string>
     <string name="cast_direct_note">直投：电视直接从播放源拉流，投出后手机可以离开局域网、锁屏；若电视提示无法播放，多为该播放源限制了外部拉流。</string>
     <string name="cast_relay_note">中转投屏：手机仅转发播放流（可绕过防盗链），搜索与详情不经过手机。手机须留在局域网且保持前台，灭屏/杀后台/离开会中断播放。</string>
-    <string name="cast_relay_status">正在中转投屏到 %1$s</string>
     <string name="cast_relay_active_note">中转投屏中：手机须留在局域网且保持前台，灭屏/杀后台/离开会中断播放。</string>
     <string name="cast_relay_unavailable_hint">无法建立中转投屏，请确认手机已连接与电视相同的局域网 Wi-Fi 后重试。</string>
-    <string name="cast_local_paused">投屏中，本地播放已暂停</string>
     <string name="cast_stopped_resumed">已停止投屏，已恢复本地播放</string>
     <string name="cast_stopped_can_resume">已停止投屏，可继续播放</string>
 

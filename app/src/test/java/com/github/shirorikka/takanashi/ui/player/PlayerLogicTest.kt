@@ -229,4 +229,25 @@ class PlayerLogicTest {
         assertEquals(setOf(0), state.failedLines) // 失败记录保留
         assertFalse(state.allLinesFailed)
     }
+
+    @Test
+    fun resetPlaybackProgressClearsRenderedFirstFrameForEpisodeLineRetryAndReplay() {
+        val playing = PlayerUiState.from(listOf(line1, line2))
+            .copy(hasRenderedFirstFrame = true)
+
+        // 直接重置
+        assertFalse(playing.resetPlaybackProgress().hasRenderedFirstFrame)
+        // 换集
+        assertFalse(PlayerLogic.selectEpisode(playing, 1).hasRenderedFirstFrame)
+        // 换线
+        assertFalse(PlayerLogic.selectLine(playing, 1).hasRenderedFirstFrame)
+        // 重试并切换线路
+        assertFalse(PlayerLogic.retryAndSwitchLine(PlayerLogic.markCurrentLineFailed(playing)).hasRenderedFirstFrame)
+        // 重播
+        assertFalse(PlayerLogic.replay(playing).hasRenderedFirstFrame)
+        // 自动下一集
+        val advanced = PlayerLogic.onPlaybackEnded(playing.copy(autoNextEpisode = true))
+        assertTrue(advanced is PlaybackEndOutcome.AutoAdvance)
+        assertFalse(advanced.state.hasRenderedFirstFrame)
+    }
 }

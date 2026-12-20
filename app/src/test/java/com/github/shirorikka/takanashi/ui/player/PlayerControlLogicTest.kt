@@ -76,15 +76,38 @@ class PlayerControlLogicTest {
     }
 
     @Test
-    fun toggleControlsShowsAndHidesWhenUnlocked() {
-        val hidden = PlayerLogic.toggleControls(PlayerUiState(controlsVisible = true))
-        assertFalse(hidden.controlsVisible)
+    fun toggleControlsHidesOnlyWhilePlayingOrCasting() {
+        // 暂停且未投屏：单击不隐藏（保持可见）
+        val pausedVisible = PlayerUiState(controlsVisible = true, isPlaying = false)
+        assertEquals(pausedVisible, PlayerLogic.toggleControls(pausedVisible))
+        // 控制层隐藏时单击仍显示
+        val pausedHidden = pausedVisible.copy(controlsVisible = false)
+        assertTrue(PlayerLogic.toggleControls(pausedHidden).controlsVisible)
 
-        val shown = PlayerLogic.toggleControls(hidden)
-        assertTrue(shown.controlsVisible)
+        // 播放中：可见 → 隐藏；隐藏 → 显示
+        val playingVisible = pausedVisible.copy(isPlaying = true)
+        assertFalse(PlayerLogic.toggleControls(playingVisible).controlsVisible)
+        val playingHidden = playingVisible.copy(controlsVisible = false)
+        assertTrue(PlayerLogic.toggleControls(playingHidden).controlsVisible)
 
-        assertFalse(PlayerLogic.hideControls(shown).controlsVisible)
-        assertTrue(PlayerLogic.showControls(hidden).controlsVisible)
+        // 投屏中（本地播放器暂停）等价播放中：可隐藏 / 可唤出
+        val castingVisible = pausedVisible.copy(castActive = true)
+        assertFalse(PlayerLogic.toggleControls(castingVisible).controlsVisible)
+        val castingHidden = castingVisible.copy(controlsVisible = false)
+        assertTrue(PlayerLogic.toggleControls(castingHidden).controlsVisible)
+
+        // 正常显隐仍通过 hideControls / showControls
+        assertFalse(PlayerLogic.hideControls(playingVisible).controlsVisible)
+        assertTrue(PlayerLogic.showControls(playingHidden).controlsVisible)
+    }
+
+    @Test
+    fun hideControlsRejectedWhileLocked() {
+        val locked = PlayerUiState(locked = true, controlsVisible = true)
+        assertEquals(locked, PlayerLogic.hideControls(locked))
+        // 悬浮面板展开时同样拒绝隐藏（自动隐藏计时暂停）
+        val panel = PlayerUiState(panelVisible = true, controlsVisible = true)
+        assertEquals(panel, PlayerLogic.hideControls(panel))
     }
 
     @Test
@@ -149,17 +172,55 @@ class PlayerControlLogicTest {
     }
 
     @Test
-    fun fullscreenToggleIsIndependentAndDefaultsOn() {
+    fun fromDefaultsToInlinePhase() {
+        assertEquals(PlayerPhase.Inline, PlayerUiState().phase)
+        assertEquals(PlayerPhase.Inline, PlayerUiState.from(lines()).phase)
+        assertFalse(PlayerUiState.from(lines()).manualPortraitHold)
+    }
+
+    @Test
+    fun setVolumeWritesAndClampsVolume() {
+        assertEquals(1f, PlayerUiState().volume, 0f)
+        assertEquals(0.4f, PlayerLogic.setVolume(PlayerUiState(), 0.4f).volume, 0f)
+        assertEquals(1f, PlayerLogic.setVolume(PlayerUiState(), 1.5f).volume, 0f)
+        assertEquals(0f, PlayerLogic.setVolume(PlayerUiState(), -0.2f).volume, 0f)
+        // 非法 NaN 保留原音量，不写入 NaN
+        val existing = PlayerUiState(volume = 0.6f)
+        assertEquals(0.6f, PlayerLogic.setVolume(existing, Float.NaN).volume, 0f)
+    }
+
+    @Test
+    fun setBrightnessWritesAndKeepsNaNSentinel() {
         val initial = PlayerUiState()
-        assertTrue(initial.isFullscreen)
+        assertTrue(initial.brightness.isNaN()) // 默认未调过 = 跟随系统
+        assertEquals(0.6f, PlayerLogic.setBrightness(initial, 0.6f).brightness, 0f)
+        assertEquals(1f, PlayerLogic.setBrightness(initial, 1.4f).brightness, 0f)
+        assertEquals(
+            PlayerGestureLogic.MIN_BRIGHTNESS,
+            PlayerLogic.setBrightness(initial, 0.001f).brightness,
+            0f,
+        )
+        assertTrue(PlayerLogic.setBrightness(PlayerUiState(brightness = 0.6f), Float.NaN).brightness.isNaN())
+    }
 
-        val exited = PlayerLogic.toggleFullscreen(initial)
-        assertFalse(exited.isFullscreen)
-        // 全屏切换不改变方向/锁定/播放等其它状态
-        assertEquals(initial.copy(isFullscreen = false), exited)
-
-        val entered = PlayerLogic.toggleFullscreen(exited)
-        assertTrue(entered.isFullscreen)
+    @Test
+    fun brightnessDefaultsToSystemAndEffectiveValueUsesInitialOrManual() {
+        val initial = PlayerUiState()
+        assertTrue(initial.brightness.isNaN())
+        // NaN 哨兵（未手动调过）→ 跟随系统：走 initialBrightness(originalBrightness)，不写入 −1
+        assertEquals(
+            PlayerGestureLogic.initialBrightness(windowBrightness = -1f),
+            PlayerGestureLogic.effectiveBrightness(initial.brightness, originalBrightness = -1f),
+            0f,
+        )
+        assertEquals(
+            0.4f,
+            PlayerGestureLogic.effectiveBrightness(Float.NaN, originalBrightness = 0.4f),
+            0f,
+        )
+        // 手动写入后直接使用该值（不再回退跟随系统）
+        val manual = PlayerLogic.setBrightness(initial, 0.6f)
+        assertEquals(0.6f, PlayerGestureLogic.effectiveBrightness(manual.brightness, originalBrightness = 0.4f), 0f)
     }
 
     @Test
@@ -177,6 +238,74 @@ class PlayerControlLogicTest {
         assertEquals(0, retried.durationMs)
         assertFalse(retried.isPlaying)
         assertFalse(retried.playbackEnded)
+    }
+
+    @Test
+    fun failureAndAllLinesFailedUnlockTheScreen() {
+        // 单线路失败（仍有其他线路可用）→ showError 覆盖层出现并自动解锁
+        val locked = PlayerUiState.from(lines()).copy(locked = true, phase = PlayerPhase.Fullscreen)
+        val error = PlayerLogic.markCurrentLineFailed(locked)
+        assertTrue(error.showError)
+        assertFalse(error.locked)
+
+        // 全部线路失败 → allLinesFailed 覆盖层出现并自动解锁
+        val single = PlayerUiState.from(listOf(lines().first()))
+            .copy(locked = true, phase = PlayerPhase.Fullscreen)
+        val allFailed = PlayerLogic.markCurrentLineFailed(single)
+        assertTrue(allFailed.allLinesFailed)
+        assertFalse(allFailed.locked)
+    }
+
+    @Test
+    fun endedOverlayUnlocksButSilentAutoAdvanceKeepsLock() {
+        // 关闭自动下一集 → 进入结束态（覆盖层）并自动解锁
+        val locked = PlayerUiState.from(lines())
+            .copy(locked = true, phase = PlayerPhase.Fullscreen, autoNextEpisode = false)
+        val outcome = PlayerLogic.onPlaybackEnded(locked)
+        assertTrue(outcome is PlaybackEndOutcome.ShowEnded)
+        assertTrue(outcome.state.playbackEnded)
+        assertFalse(outcome.state.locked)
+
+        // 自动下一集静默推进（不弹覆盖层）→ 保持锁定
+        val multi = listOf(
+            com.github.shirorikka.takanashi.data.detail.PlayLine(
+                name = "线路1",
+                episodes = listOf(
+                    com.github.shirorikka.takanashi.data.detail.Episode("第01集", "https://a/1.m3u8"),
+                    com.github.shirorikka.takanashi.data.detail.Episode("第02集", "https://a/2.m3u8"),
+                ),
+            ),
+        )
+        val lockedMulti = PlayerUiState.from(multi).copy(locked = true, phase = PlayerPhase.Fullscreen)
+        val advanced = PlayerLogic.onPlaybackEnded(lockedMulti)
+        assertTrue(advanced is PlaybackEndOutcome.AutoAdvance)
+        assertTrue(advanced.state.locked)
+    }
+
+    @Test
+    fun switchingEpisodeLineOrRetryingKeepsLock() {
+        val multi = listOf(
+            com.github.shirorikka.takanashi.data.detail.PlayLine(
+                name = "线路1",
+                episodes = listOf(
+                    com.github.shirorikka.takanashi.data.detail.Episode("第01集", "https://a/1.m3u8"),
+                    com.github.shirorikka.takanashi.data.detail.Episode("第02集", "https://a/2.m3u8"),
+                ),
+            ),
+            com.github.shirorikka.takanashi.data.detail.PlayLine(
+                name = "线路2",
+                episodes = listOf(
+                    com.github.shirorikka.takanashi.data.detail.Episode("第01集", "https://b/1.m3u8"),
+                    com.github.shirorikka.takanashi.data.detail.Episode("第02集", "https://b/2.m3u8"),
+                ),
+            ),
+        )
+        val locked = PlayerUiState.from(multi).copy(locked = true, phase = PlayerPhase.Fullscreen)
+
+        assertTrue(PlayerLogic.selectEpisode(locked, 1).locked)
+        assertTrue(PlayerLogic.selectLine(locked, 1).locked)
+        assertTrue(PlayerLogic.retryAndSwitchLine(locked).locked)
+        assertTrue(PlayerLogic.onPlaybackEnded(locked).state.locked) // 自动下一集保锁
     }
 
     private fun lines() = listOf(

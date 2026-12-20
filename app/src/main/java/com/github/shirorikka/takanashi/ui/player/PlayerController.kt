@@ -28,7 +28,8 @@ import kotlinx.coroutines.launch
  *
  * 同时承担自定义控制层的全部动作：播放/暂停、拖动进度、倍速切换（即时生效并
  * 经 [UserDataStore] 持久化，下次进入播放页恢复）、锁定/解锁、控制层显隐、
- * 全屏切换（[toggleFullscreen]，状态见 [PlayerUiState.isFullscreen]），
+ * 全屏/方向相位（[onFullscreenKey]、[exitFullscreen]、[onOrientationChanged]，
+ * 状态见 [PlayerUiState.phase]，转移见 [reduce]），
  * 以及选集/换源底部面板的显隐与线路/集切换（[selectLine]、[selectEpisode]）。
  *
  * 播放结束（STATE_ENDED）交给 [PlayerLogic.onPlaybackEnded] 状态机：自动下一集
@@ -82,6 +83,10 @@ class PlayerController(
 
     /** 当前播放影片的元信息（规范化后）；null 表示没有有效唯一键，不读写播放记录。 */
     private var movieInfo: PlaybackMovieInfo? = null
+    /** 最近一次配置方向（横屏 = true），供回正自动退出判定。 */
+    private var lastKnownIsLandscape: Boolean = false
+    /** 最近一次观察到的多窗口状态，供回正自动退出 / 折叠补发判定。 */
+    private var lastKnownIsMultiWindow: Boolean = false
     /** 待应用的续播位置（毫秒）；播放器 READY 时只应用一次。 */
     private var pendingSeekMs: Long? = null
     /** 进行中的续播记录查询；切集/换线/手动 seek/重播/退出时取消并递增代号作废。 */
@@ -138,6 +143,10 @@ class PlayerController(
                 )
             }
         }
+
+        override fun onRenderedFirstFrame() {
+            onFirstFrameRendered()
+        }
     }
 
     /**
@@ -166,11 +175,18 @@ class PlayerController(
             autoNextEpisode = currentAutoNext,
             locked = false,
             controlsVisible = true,
+            phase = PlayerPhase.Inline,
+            manualPortraitHold = false,
+            volume = 1f,
+            brightness = Float.NaN,
+            hasRenderedFirstFrame = false,
             // 投屏状态由应用级 CastController 持有：进入播放页时仍在投屏则只加载不播放
             castActive = castController.state.value.castConnected,
             wasPlayingBeforeCast = false,
             castStopHint = CastStopHint.None,
         )
+        lastKnownIsLandscape = false
+        lastKnownIsMultiWindow = false
         movieInfo = movie?.normalizedOrNull()
         lastPersistedRecord = null
         lastPeriodicSaveAtMs = null
@@ -211,6 +227,8 @@ class PlayerController(
         player?.removeListener(playerListener)
         player = null
         lastMediaUrl = null
+        // 离开播放页清掉手动竖屏保持与锁定态，下次进入回到跟随系统
+        _state.update { it.copy(manualPortraitHold = false, locked = false) }
     }
 
     /**
@@ -222,14 +240,13 @@ class PlayerController(
         if (_state.value.allLinesFailed) player?.stop()
     }
 
-    /** 用户点击"重试当前集"：清错误态并按当前线路/集重新加载（不切换线路）。 */
+    /** 用户点击"重试当前集"：清错误态并按当前线路/集从头重新加载（不切换线路）。 */
     fun retryCurrent() {
         val current = _state.value
         _state.value = PlayerLogic.dismissCastStopHint(
-            current.copy(showError = false, allLinesFailed = false, buffering = false),
+            current.copy(showError = false, allLinesFailed = false).resetPlaybackProgress(),
         )
         clearPendingResume()
-        notifyCastMedia()
         loadCurrent(reload = true)
     }
 
@@ -443,9 +460,110 @@ class PlayerController(
         _state.update { PlayerLogic.toggleControls(it) }
     }
 
-    /** 切换沉浸式全屏（隐藏/显示系统栏）；与横竖屏方向切换相互独立，由页面观察状态执行。 */
-    fun toggleFullscreen() {
-        _state.update { PlayerLogic.toggleFullscreen(it) }
+    // ---- 全屏 / 方向状态机（issue #88，规格 §3） ----
+
+    /**
+     * 全屏键（唯一入口）：发出 `Toggle` 事件，按转移表推进相位并置/清
+     * [PlayerUiState.manualPortraitHold]；多窗口时不请求方向、直接收敛相位（§0.2-9）。
+     * 返回的 [PresentationDecision.request] 由页面层映射为 `requestedOrientation`（多窗恒为 None）。
+     */
+    fun onFullscreenKey(isMultiWindow: Boolean): PresentationDecision =
+        applyPresentationEvent(PlayerPresentationEvent.Toggle, isMultiWindow)
+
+    /**
+     * 退出全屏（返回链 / 回正自动退出同路）：发出 `ExitFullscreen` 事件；
+     * 非多窗口时请求竖屏并置 hold，多窗口时直接收敛回 [PlayerPhase.Inline]。
+     */
+    fun exitFullscreen(isMultiWindow: Boolean): PresentationDecision =
+        applyPresentationEvent(PlayerPresentationEvent.ExitFullscreen, isMultiWindow)
+
+    /**
+     * 配置方向变化（进页首帧也发一次）：记录最近方向并发出 `OrientationChanged`；
+     * 收到竖屏后落到 [PlayerPhase.Collapsing]，页面同 handler 再调用 [onCollapseFinished]。
+     */
+    fun onOrientationChanged(isLandscape: Boolean, isMultiWindow: Boolean): PresentationDecision {
+        lastKnownIsLandscape = isLandscape
+        return applyPresentationEvent(PlayerPresentationEvent.OrientationChanged(isLandscape), isMultiWindow)
+    }
+
+    /** 折叠完成（无折叠动画，收到竖屏配置后同 handler 立即补发）：`Collapsing → Inline`。 */
+    fun onCollapseFinished(): PresentationDecision =
+        applyPresentationEvent(PlayerPresentationEvent.CollapseFinished, lastKnownIsMultiWindow)
+
+    /**
+     * 传感器读到物理回正（0°±25°，页面层已归一化并防抖）：
+     * - hold 期间：释放 [PlayerUiState.manualPortraitHold]，页面据此回到跟随系统；
+     * - 释放后若满足 `phase == Fullscreen && 最近配置横屏 && !hold && !多窗口`：
+     *   与返回键同路自动退出全屏（`ExitFullscreen` + 置 hold）。
+     */
+    fun onSensorUpright(): PresentationDecision {
+        val before = _state.value
+        if (before.manualPortraitHold) {
+            _state.value = before.copy(manualPortraitHold = false)
+        }
+        val after = _state.value
+        val shouldAutoExit = after.phase == PlayerPhase.Fullscreen &&
+            lastKnownIsLandscape &&
+            !after.manualPortraitHold &&
+            !lastKnownIsMultiWindow
+        return if (shouldAutoExit) {
+            exitFullscreen(isMultiWindow = false)
+        } else {
+            PresentationDecision(after.phase, OrientationRequest.None)
+        }
+    }
+
+    /** 播放器已渲染当前媒体首帧（换集/换线/重试/重播清零后由 [Player.Listener.onRenderedFirstFrame] 置位）。 */
+    fun onFirstFrameRendered() {
+        _state.update { it.copy(hasRenderedFirstFrame = true) }
+    }
+
+    /** 更新应用内音量；Android 侧写 `player.volume` 由页面观察状态执行。 */
+    fun setVolume(volume: Float) {
+        _state.update { PlayerLogic.setVolume(it, volume) }
+    }
+
+    /** 更新窗口亮度（`Float.NaN` 表示跟随系统）；窗口属性写入由页面观察状态执行。 */
+    fun setBrightness(brightness: Float) {
+        _state.update { PlayerLogic.setBrightness(it, brightness) }
+    }
+
+    /**
+     * 把展示事件收口到 reducer 并落状态：
+     * - 多窗口且 reducer 给出方向请求：不发请求，改为立即补发
+     *   `OrientationChanged(request == Landscape)`，若落到 [PlayerPhase.Collapsing]
+     *   再补 `CollapseFinished`（§0.2-9）；
+     * - 非多窗口按 §3.4 置/清 hold：请求竖屏 → hold = true，请求横屏 → hold = false。
+     */
+    private fun applyPresentationEvent(
+        event: PlayerPresentationEvent,
+        isMultiWindow: Boolean,
+    ): PresentationDecision {
+        lastKnownIsMultiWindow = isMultiWindow
+        val current = _state.value
+        var decision = reduce(current.phase, event)
+        if (decision.request != OrientationRequest.None && isMultiWindow) {
+            decision = reduce(
+                decision.phase,
+                PlayerPresentationEvent.OrientationChanged(decision.request == OrientationRequest.Landscape),
+            )
+            if (decision.phase == PlayerPhase.Collapsing) {
+                decision = reduce(
+                    decision.phase,
+                    PlayerPresentationEvent.CollapseFinished,
+                )
+            }
+        }
+        val hold = when {
+            isMultiWindow -> current.manualPortraitHold
+            decision.request == OrientationRequest.Portrait -> true
+            decision.request == OrientationRequest.Landscape -> false
+            else -> current.manualPortraitHold
+        }
+        // 锁定只在 Fullscreen 存在：相位离开 Fullscreen（退出全屏/配置变竖屏）即清锁（规格 §3.9）
+        val locked = current.locked && decision.phase == PlayerPhase.Fullscreen
+        _state.value = current.copy(phase = decision.phase, manualPortraitHold = hold, locked = locked)
+        return decision
     }
 
     /** 任意交互：显示控制层（由页面重置自动隐藏计时）。 */
@@ -514,6 +632,15 @@ class PlayerController(
     /** 清除停止投屏后的提示（用户已操作或 UI 自动消失计时到点）。 */
     fun dismissCastStopHint() {
         _state.update { PlayerLogic.dismissCastStopHint(it) }
+    }
+
+    /**
+     * 打开投屏 Sheet（规格 §1.3 / §1.9 / §9.2）：所有 UI 入口共用。
+     * 先清空停止投屏轻提示，再让 [castController] 展开面板并发现设备。
+     */
+    fun openCastSheet() {
+        dismissCastStopHint()
+        castController.open()
     }
 
     // ---- 断点续播与播放记录（issue #34） ----
