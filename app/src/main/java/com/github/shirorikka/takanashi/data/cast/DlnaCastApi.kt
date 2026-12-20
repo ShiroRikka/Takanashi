@@ -46,4 +46,11 @@ interface DlnaCastApi {
 
     /** 停止当前投屏；无投屏时也安全。 */
     suspend fun stop(): Boolean
+
+    /**
+     * 释放协议栈资源进入空闲（释放组播锁与 Wi-Fi 锁、停止传输）。
+     *
+     * 未创建或未启用时安全、幂等；实现内不抛异常。
+     */
+    suspend fun idle()
 }

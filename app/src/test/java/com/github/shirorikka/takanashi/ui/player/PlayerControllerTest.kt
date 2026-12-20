@@ -71,6 +71,7 @@ class PlayerControllerTest {
                 override fun discover(timeoutMillis: Long) = flowOf(emptyList<CastDevice>())
                 override suspend fun cast(device: CastDevice, url: String, title: String?): Boolean = false
                 override suspend fun stop(): Boolean = true
+                override suspend fun idle() = Unit
             },
             relayProxy = object : RelayProxy {
                 override suspend fun proxyUrlFor(mediaUrl: String): String? = null
@@ -88,6 +89,7 @@ class PlayerControllerTest {
             override fun discover(timeoutMillis: Long) = flowOf(listOf(tv))
             override suspend fun cast(device: CastDevice, url: String, title: String?): Boolean = true
             override suspend fun stop(): Boolean = true
+            override suspend fun idle() = Unit
         },
         relayProxy = object : RelayProxy {
             override suspend fun proxyUrlFor(mediaUrl: String): String? = null

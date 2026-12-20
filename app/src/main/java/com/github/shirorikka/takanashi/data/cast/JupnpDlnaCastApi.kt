@@ -37,8 +37,15 @@ import org.jupnp.transport.Router
  * [DlnaCastApi] 的生产实现：jUPnP 4.0.0 控制点（Android 配置：Jetty 9.4 传输、
  * Android 路由器与网卡工厂）。
  *
- * 进程内单实例、懒创建：首次发现时才创建并启动 `UpnpService`，从不投屏的会话
- * 不创建协议栈、不占组播锁与 Wi-Fi 锁；Activity 旋转重建不影响它。
+ * 进程内单实例、懒创建：首次需要（发现或投屏）时才创建并启动 `UpnpService`，
+ * 从不投屏的会话不创建协议栈、不占组播锁与 Wi-Fi 锁；Activity 旋转重建不影响它。
+ *
+ * 协议栈生命周期只有两个显式动作（走 jUPnP 在网络切换时自己已在跑的同一对
+ * 转换，不关闭整栈、不重建对象图）：
+ * - [ensureEnabled]：路由器未启用则启用（幂等），在 [discover] 与 [cast] 入口调用；
+ * - [idle]：调用路由器 `disable()` 释放组播锁与 Wi-Fi 锁、停止传输、重置 Jetty
+ *   容器，保留 registry、线程池与连通性接收器；下次需要时 [ensureEnabled]
+ *   在同一实例上重新启用路由器。
  *
  * 发现只保留暴露 `AVTransport:1` 服务的设备（根设备或嵌入设备），按 UDN 去重。
  * 这一层是 spec Testing Decisions 里明确不做自动化测试的集成部分：SSDP 与 SOAP
@@ -51,15 +58,56 @@ class JupnpDlnaCastApi private constructor(context: Context) : DlnaCastApi {
 
     private val appContext: Context = context.applicationContext
     private val serviceLock = Any()
+    @Volatile
     private var service: UpnpService? = null
+
+    /** 串行化路由器 enable/disable 转换，避免并发的 ensureEnabled/idle 交错。 */
+    private val routerLock = Any()
 
     /** 最近一次投屏成功的目标设备 UDN；[stop] 据此向同一台电视发 Stop。 */
     private val targetLock = Any()
     private var castTargetUdn: UDN? = null
 
-    /** 首次发现时同步创建一次协议栈；创建失败不缓存半成品，下次再试。 */
+    /** 首次需要时同步创建一次协议栈；创建失败不缓存半成品，下次再试。 */
     private fun upnpService(): UpnpService = synchronized(serviceLock) {
         service ?: createService().also { service = it }
+    }
+
+    /**
+     * 确保协议栈已创建且路由器已启用（幂等）：首次使用时懒创建并启动
+     * `UpnpService`（`startup()` 内部会启用路由器），之后若 [idle] 曾禁用
+     * 路由器，则在同一实例上调用 `router.enable()` 恢复。
+     *
+     * 必须在 IO 线程调用（`enable()` 会启动传输并获取组播锁与 Wi-Fi 锁，可能阻塞）。
+     * 初始化或启用失败时返回 null，由调用方按未发现设备/投屏失败处理。
+     *
+     * 若 `startup()` 刚结束、路由器未启用（例如启动过程中网络断开），这里会尝试
+     * 启用；仍失败则按不可用处理，不缓存半成品。
+     */
+    private fun ensureEnabled(): UpnpService? {
+        val upnpService = try {
+            upnpService()
+        } catch (cause: Exception) {
+            Log.w(TAG, "jUPnP 协议栈初始化失败", cause)
+            return null
+        }
+        val router = upnpService.router ?: run {
+            Log.w(TAG, "jUPnP 路由器不可用")
+            return null
+        }
+        synchronized(routerLock) {
+            return try {
+                if (router.isEnabled) {
+                    upnpService
+                } else {
+                    router.enable()
+                    upnpService
+                }
+            } catch (cause: Exception) {
+                Log.w(TAG, "jUPnP 路由器启用失败", cause)
+                null
+            }
+        }
     }
 
     private fun createService(): UpnpService {
@@ -96,10 +144,8 @@ class JupnpDlnaCastApi private constructor(context: Context) : DlnaCastApi {
      * 收集被取消时完成；初始化或搜索失败时以空列表结束，按"未发现设备"处理。
      */
     override fun discover(timeoutMillis: Long): Flow<List<CastDevice>> = channelFlow {
-        val upnpService = try {
-            upnpService()
-        } catch (cause: Exception) {
-            Log.w(TAG, "jUPnP 协议栈初始化失败，按未发现设备处理", cause)
+        val upnpService = ensureEnabled() ?: run {
+            Log.w(TAG, "jUPnP 协议栈不可用，按未发现设备处理")
             send(emptyList())
             return@channelFlow
         }
@@ -177,10 +223,8 @@ class JupnpDlnaCastApi private constructor(context: Context) : DlnaCastApi {
      */
     override suspend fun cast(device: CastDevice, url: String, title: String?): Boolean =
         withContext(Dispatchers.IO) {
-            val upnpService = try {
-                upnpService()
-            } catch (cause: Exception) {
-                Log.w(TAG, "jUPnP 协议栈初始化失败，投屏按失败处理", cause)
+            val upnpService = ensureEnabled() ?: run {
+                Log.w(TAG, "jUPnP 协议栈不可用，投屏按失败处理")
                 return@withContext false
             }
             val registry = upnpService.registry ?: return@withContext false
@@ -287,6 +331,31 @@ class JupnpDlnaCastApi private constructor(context: Context) : DlnaCastApi {
                     complete(false)
                 }
             }
+        }
+    }
+
+    /**
+     * 释放协议栈资源进入空闲：调用路由器 `disable()`（释放组播锁与 Wi-Fi 锁、
+     * 停止传输、重置 Jetty 容器），不关闭整个 `UpnpService`（registry、线程池、
+     * 连通性接收器保留，不重建对象图）。
+     *
+     * 未创建或路由器未启用时安全、幂等返回；任何异常只记日志，不向调用方抛出
+     * （协程取消照常传播）。
+     *
+     * 不调用 `UpnpService.shutdown()` / `configuration.shutdown()`：registry、线程池、
+     * 连通性接收器保留，同一实例在下次 [ensureEnabled] 时重新启用路由器。
+     */
+    override suspend fun idle() = withContext(Dispatchers.IO) {
+        val upnpService = service ?: return@withContext
+        val router = upnpService.router ?: return@withContext
+        try {
+            synchronized(routerLock) {
+                if (router.isEnabled) router.disable()
+            }
+        } catch (cause: CancellationException) {
+            throw cause
+        } catch (cause: Exception) {
+            Log.w(TAG, "jUPnP 路由器进入空闲失败", cause)
         }
     }
 

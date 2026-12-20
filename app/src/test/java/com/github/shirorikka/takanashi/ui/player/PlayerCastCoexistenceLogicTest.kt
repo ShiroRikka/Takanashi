@@ -196,6 +196,8 @@ class PlayerCastCoexistenceLogicTest {
             stopCalls++
             return true
         }
+
+        override suspend fun idle() = Unit
     }
 
     private class FakeRelayProxy : RelayProxy {

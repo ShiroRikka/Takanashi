@@ -70,10 +70,11 @@ class CastController(
         }
     }
 
-    /** 收起面板：已投出的电视继续播放。 */
+    /** 收起面板：已投出的电视继续播放；没有已投出的电视时释放协议栈进入空闲。 */
     fun close() {
         discoverJob?.cancel()
         _state.update { CastLogic.close(it) }
+        if (!_state.value.castConnected) idleProtocolStack()
     }
 
     /** 用户切换投屏方式：直投或中转投屏，只影响下一次投屏。 */
@@ -170,6 +171,21 @@ class CastController(
                 throw cause
             } catch (cause: Exception) {
                 // 停止投屏失败不影响本地状态：电视可能已离线
+            }
+            // 停止投屏后释放协议栈资源进入空闲；idle 自身安全幂等且不抛异常
+            castApi.idle()
+        }
+    }
+
+    /** 释放协议栈资源进入空闲；在控制器协程内调用，异常不冒到 UI。 */
+    private fun idleProtocolStack() {
+        scope.launch {
+            try {
+                castApi.idle()
+            } catch (cause: CancellationException) {
+                throw cause
+            } catch (cause: Exception) {
+                // 空闲释放失败不影响本地状态
             }
         }
     }
