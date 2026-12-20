@@ -126,7 +126,7 @@ internal fun PlaybackErrorOverlay(
                 Button(onClick = onRetryAndSwitch) {
                     Text(stringResource(R.string.player_retry_switch_line))
                 }
-                Button(onClick = onRetryCurrent) { Text("重试当前集") }
+                Button(onClick = onRetryCurrent) { Text(stringResource(R.string.player_retry_current)) }
                 Button(onClick = onBack) { Text(stringResource(R.string.player_back)) }
             }
         }

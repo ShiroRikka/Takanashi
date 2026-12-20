@@ -81,6 +81,7 @@ import com.github.shirorikka.takanashi.ui.player.BackAction
 import com.github.shirorikka.takanashi.ui.player.CastStopHint
 import com.github.shirorikka.takanashi.ui.player.ChromeMode
 import com.github.shirorikka.takanashi.ui.player.OrientationRequest
+import com.github.shirorikka.takanashi.ui.player.PlayerChromePolicy
 import com.github.shirorikka.takanashi.ui.player.PlayerController
 import com.github.shirorikka.takanashi.ui.player.PlayerGestureHud
 import com.github.shirorikka.takanashi.ui.player.PlayerGestureLogic
@@ -327,6 +328,7 @@ fun PlayerScreen(
 
     // ---- 控制层局部 UI 状态 ----
     var speedMenuOpen by remember { mutableStateOf(false) }
+    var moreMenuOpen by remember { mutableStateOf(false) }
     var settingsVisible by remember { mutableStateOf(false) }
     var seekingPositionMs by remember { mutableStateOf<Long?>(null) }
     // 手势 HUD：拖动期间显示；松手后短暂停留再消失（换新交互时以 token 作废旧计时）
@@ -341,6 +343,46 @@ fun PlayerScreen(
         interactionTick++
         controller.onUserInteraction()
     }
+    // 顶/底栏溢出：按屏宽断点把倍速/选集/投屏/设置依次迁入「更多」（规格 §1.4 / §10）
+    val overflow = PlayerChromePolicy.resolveOverflow(configuration.screenWidthDp)
+
+    // 顶栏投屏入口：关闭其他浮层后展开投屏 Sheet，并清掉停止投屏轻提示
+    fun openCastPanel() {
+        touch()
+        controller.closePanel()
+        settingsVisible = false
+        speedMenuOpen = false
+        moreMenuOpen = false
+        castController.open()
+        controller.dismissCastStopHint()
+    }
+
+    // 顶栏设置入口：关闭投屏 Sheet / 倍速 / 更多 / 选集面板，切换设置面板
+    fun toggleSettingsPanel() {
+        touch()
+        controller.closePanel()
+        if (cast.sheetVisible) castController.close()
+        speedMenuOpen = false
+        moreMenuOpen = false
+        settingsVisible = !settingsVisible
+    }
+
+    // 底栏选集/换源入口：关闭其他浮层，切换选集面板
+    fun toggleEpisodePanel() {
+        touch()
+        speedMenuOpen = false
+        moreMenuOpen = false
+        settingsVisible = false
+        if (cast.sheetVisible) castController.close()
+        controller.togglePanel()
+    }
+
+    // 「更多」里的倍速行：关闭更多并打开倍速 Popup（锚定当前可见的倍速 chip 或更多键）
+    fun openSpeedPopup() {
+        touch()
+        moreMenuOpen = false
+        speedMenuOpen = true
+    }
 
     // 统一返回链（系统返回与手势返回共用）：投屏 Sheet → 设置/倍速/更多浮层 →
     // 选集换源面板 → 锁定提示（不穿透）→ 退出全屏 → 离开页面
@@ -348,7 +390,7 @@ fun PlayerScreen(
         val action = PlayerPresentationLogic.resolveBackAction(
             locked = state.locked,
             castSheetVisible = cast.visible && cast.sheetVisible,
-            floatingPanelVisible = settingsVisible || speedMenuOpen,
+            floatingPanelVisible = settingsVisible || speedMenuOpen || moreMenuOpen,
             episodePanelVisible = state.panelVisible,
             phase = state.phase,
         )
@@ -357,6 +399,7 @@ fun PlayerScreen(
             BackAction.CloseFloatingPanel -> {
                 settingsVisible = false
                 speedMenuOpen = false
+                moreMenuOpen = false
             }
             BackAction.CloseEpisodePanel -> controller.closePanel()
             BackAction.ShowUnlockHint -> {
@@ -376,8 +419,24 @@ fun PlayerScreen(
     LaunchedEffect(state.playbackEnded) {
         if (state.playbackEnded) {
             speedMenuOpen = false
+            moreMenuOpen = false
             settingsVisible = false
             seekingPositionMs = null
+        }
+    }
+
+    // 旋转/进出全屏后锚点位置变化：收起锚定 Popup
+    LaunchedEffect(state.phase) {
+        speedMenuOpen = false
+        moreMenuOpen = false
+    }
+
+    // 锁定或覆盖层出现时收起全部浮层（避免解锁/重试后残留）
+    LaunchedEffect(state.locked, state.showError, state.allLinesFailed, state.playbackEnded) {
+        if (state.locked || state.showError || state.allLinesFailed || state.playbackEnded) {
+            speedMenuOpen = false
+            moreMenuOpen = false
+            settingsVisible = false
         }
     }
 
@@ -386,6 +445,7 @@ fun PlayerScreen(
     val gesturesEnabled = PlayerGestureLogic.gesturesAllowed(state) &&
         !settingsVisible &&
         !speedMenuOpen &&
+        !moreMenuOpen &&
         !(cast.visible && cast.sheetVisible)
 
     // 任意禁用条件出现时清空 HUD（手势层卸载时 pointerInput 的 finally 也会兜底清空）
@@ -442,6 +502,7 @@ fun PlayerScreen(
     val overlayVisible = state.showError || state.allLinesFailed || state.playbackEnded
     val anyPanelOpen = settingsVisible ||
         speedMenuOpen ||
+        moreMenuOpen ||
         state.panelVisible ||
         (cast.visible && cast.sheetVisible)
     val autoHideInputs = AutoHideInputs(
@@ -474,6 +535,7 @@ fun PlayerScreen(
             return@LaunchedEffect
         }
         speedMenuOpen = false
+        moreMenuOpen = false
         seekingPositionMs = null
         controller.hideControls()
     }
@@ -635,6 +697,7 @@ fun PlayerScreen(
                                             // 未越过阈值松手 = 单击画面，切换控制层显隐
                                             if (!change.isConsumed) {
                                                 speedMenuOpen = false
+                                                moreMenuOpen = false
                                                 settingsVisible = false
                                                 interactionTick++
                                                 controller.toggleControls()
@@ -758,24 +821,15 @@ fun PlayerScreen(
             Box(modifier = Modifier.fillMaxSize()) {
                 PlayerTopBar(
                     state = state,
+                    castConnected = cast.castConnected,
+                    castDeviceName = cast.active?.device?.name,
+                    overflow = overflow,
                     onBack = {
                         touch()
                         handleBackAction()
                     },
-                    onCast = {
-                        touch()
-                        controller.closePanel()
-                        settingsVisible = false
-                        speedMenuOpen = false
-                        castController.open()
-                    },
-                    onSettings = {
-                        touch()
-                        controller.closePanel()
-                        if (cast.sheetVisible) castController.close()
-                        speedMenuOpen = false
-                        settingsVisible = !settingsVisible
-                    },
+                    onCast = { openCastPanel() },
+                    onSettings = { toggleSettingsPanel() },
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .fillMaxWidth()
@@ -785,7 +839,9 @@ fun PlayerScreen(
                 PlayerBottomBar(
                     state = state,
                     seekingPositionMs = seekingPositionMs,
+                    overflow = overflow,
                     speedMenuOpen = speedMenuOpen,
+                    moreMenuOpen = moreMenuOpen,
                     onTogglePlayPause = {
                         touch()
                         controller.togglePlayPause()
@@ -804,9 +860,10 @@ fun PlayerScreen(
                         seekingPositionMs = null
                         interactionTick++
                     },
-                    onSpeedMenuOpen = {
+                    onSpeedChipClick = {
                         touch()
-                        speedMenuOpen = true
+                        moreMenuOpen = false
+                        speedMenuOpen = !speedMenuOpen
                     },
                     onSpeedMenuDismiss = { speedMenuOpen = false },
                     onSpeedSelected = { speed ->
@@ -814,21 +871,30 @@ fun PlayerScreen(
                         speedMenuOpen = false
                         interactionTick++
                     },
-                    onOpenPanel = {
+                    onMoreClick = {
                         touch()
                         speedMenuOpen = false
-                        settingsVisible = false
-                        if (cast.sheetVisible) castController.close()
-                        controller.togglePanel()
+                        moreMenuOpen = !moreMenuOpen
                     },
+                    onMoreDismiss = { moreMenuOpen = false },
+                    onMoreSpeedClick = { openSpeedPopup() },
+                    onMoreEpisodesClick = {
+                        moreMenuOpen = false
+                        toggleEpisodePanel()
+                    },
+                    onMoreCastClick = {
+                        moreMenuOpen = false
+                        openCastPanel()
+                    },
+                    onMoreSettingsClick = {
+                        moreMenuOpen = false
+                        toggleSettingsPanel()
+                    },
+                    onOpenPanel = { toggleEpisodePanel() },
                     onToggleFullscreen = {
                         touch()
                         val decision = controller.onFullscreenKey(isInMultiWindowMode)
                         applyOrientationRequest(decision.request)
-                    },
-                    onLock = {
-                        touch()
-                        controller.toggleLock()
                     },
                     modifier = Modifier
                         .align(Alignment.BottomCenter)

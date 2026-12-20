@@ -8,7 +8,9 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -42,11 +44,23 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
 import com.github.shirorikka.takanashi.R
 import com.github.shirorikka.takanashi.data.cast.CastDevice
 import com.github.shirorikka.takanashi.data.user.UserData
@@ -54,7 +68,10 @@ import com.github.shirorikka.takanashi.ui.cast.ActiveCast
 import com.github.shirorikka.takanashi.ui.cast.CastMode
 import com.github.shirorikka.takanashi.ui.cast.CastUiState
 import com.github.shirorikka.takanashi.ui.player.CastStopHint
+import com.github.shirorikka.takanashi.ui.player.PlayerIcon
+import com.github.shirorikka.takanashi.ui.player.PlayerIconKind
 import com.github.shirorikka.takanashi.ui.player.PlayerLogic
+import com.github.shirorikka.takanashi.ui.player.PlayerOverflow
 import com.github.shirorikka.takanashi.ui.player.PlayerUiState
 
 /**
@@ -686,5 +703,246 @@ internal fun CastStopHintPill(
             textAlign = TextAlign.Center,
             modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
         )
+    }
+}
+
+// ---- 锚定 Popup（规格 §5.3 / §5.4） ----
+
+private const val POPUP_VIEWPORT_MARGIN_DP = 4
+private const val POPUP_ANCHOR_GAP_DP = 4
+private const val POPUP_ROW_HEIGHT_DP = 44
+private const val POPUP_MIN_WIDTH_DP = 132
+private const val POPUP_MAX_WIDTH_DP = 280
+
+private val POPUP_SHAPE = RoundedCornerShape(20.dp)
+private val POPUP_ITEM_SHAPE = RoundedCornerShape(12.dp)
+
+/**
+ * 锚定 Popup 几何（规格 §5.3 / §5.4）：
+ * 锚点上方右对齐；上方空间不足翻到下方；四周 4dp 视口边距且始终夹在视口内。
+ * 宽 132..280dp 由内容侧 `widthIn` 约束。
+ */
+private class PlayerAnchoredPopupPositionProvider(
+    private val density: Density,
+) : PopupPositionProvider {
+    override fun calculatePosition(
+        anchorBounds: IntRect,
+        windowSize: IntSize,
+        layoutDirection: LayoutDirection,
+        popupContentSize: IntSize,
+    ): IntOffset {
+        val margin = with(density) { POPUP_VIEWPORT_MARGIN_DP.dp.roundToPx() }
+        val gap = with(density) { POPUP_ANCHOR_GAP_DP.dp.roundToPx() }
+        val maxX = (windowSize.width - margin - popupContentSize.width).coerceAtLeast(margin)
+        val x = (anchorBounds.right - popupContentSize.width).coerceIn(margin, maxX)
+        val above = anchorBounds.top - popupContentSize.height - gap
+        val y = if (above >= margin) above else anchorBounds.bottom + gap
+        val maxY = (windowSize.height - margin - popupContentSize.height).coerceAtLeast(margin)
+        return IntOffset(x, y.coerceIn(margin, maxY))
+    }
+}
+
+/**
+ * 倍速 Popup（规格 §5.3）：无标题、7 档全留（[UserData.PLAYER_SPEED_OPTIONS] 原序）；
+ * 项高 44dp、水平 padding 12dp、左文字 speedLabel 13sp，仅选中行右侧 18dp 勾（装饰 CD null）；
+ * 选中行 `primaryContainer` 底 + `onPrimaryContainer` 字 + `selected` 语义；点击即生效并关闭。
+ */
+@Composable
+internal fun PlayerSpeedPopup(
+    currentSpeed: Float,
+    onSelect: (Float) -> Unit,
+    onDismissRequest: () -> Unit,
+) {
+    val density = LocalDensity.current
+    val positionProvider = remember(density) { PlayerAnchoredPopupPositionProvider(density) }
+    val normalizedCurrent = PlayerLogic.normalizeSpeed(currentSpeed)
+    Popup(
+        popupPositionProvider = positionProvider,
+        onDismissRequest = onDismissRequest,
+        properties = PopupProperties(focusable = true),
+    ) {
+        Surface(
+            shape = POPUP_SHAPE,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            tonalElevation = 0.dp,
+            shadowElevation = 0.dp,
+        ) {
+            Column(
+                modifier = Modifier
+                    .widthIn(min = POPUP_MIN_WIDTH_DP.dp, max = POPUP_MAX_WIDTH_DP.dp)
+                    .width(IntrinsicSize.Max)
+                    .padding(8.dp),
+            ) {
+                UserData.PLAYER_SPEED_OPTIONS.forEach { option ->
+                    SpeedPopupRow(
+                        label = PlayerLogic.speedLabel(option),
+                        isSelected = PlayerLogic.normalizeSpeed(option) == normalizedCurrent,
+                        onClick = { onSelect(option) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SpeedPopupRow(
+    label: String,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+) {
+    val contentColor = if (isSelected) {
+        MaterialTheme.colorScheme.onPrimaryContainer
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(POPUP_ROW_HEIGHT_DP.dp)
+            .clip(POPUP_ITEM_SHAPE)
+            .background(if (isSelected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+            .clickable(onClick = onClick)
+            .semantics { selected = isSelected }
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            modifier = Modifier.weight(1f),
+            fontSize = 13.sp,
+            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+            color = contentColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (isSelected) {
+            Spacer(modifier = Modifier.width(8.dp))
+            PlayerIcon(
+                kind = PlayerIconKind.Check,
+                size = 18.dp,
+                tint = contentColor,
+                contentDescription = null,
+            )
+        }
+    }
+}
+
+/**
+ * 「更多」Popup（规格 §5.4）：与倍速 Popup 同一几何；固定行序
+ * 倍速（`倍速 1X`）→ 选集/换源 → 投屏 → 设置，只列实际迁入项；
+ * 行 = 18dp 装饰图标（CD null）+ 文字 13sp + 可选选中勾；点击关闭并执行对应入口。
+ */
+@Composable
+internal fun PlayerMorePopup(
+    overflow: PlayerOverflow,
+    speedLabel: String,
+    onDismissRequest: () -> Unit,
+    onSpeedClick: () -> Unit,
+    onEpisodesClick: () -> Unit,
+    onCastClick: () -> Unit,
+    onSettingsClick: () -> Unit,
+) {
+    val density = LocalDensity.current
+    val positionProvider = remember(density) { PlayerAnchoredPopupPositionProvider(density) }
+    Popup(
+        popupPositionProvider = positionProvider,
+        onDismissRequest = onDismissRequest,
+        properties = PopupProperties(focusable = true),
+    ) {
+        Surface(
+            shape = POPUP_SHAPE,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            tonalElevation = 0.dp,
+            shadowElevation = 0.dp,
+        ) {
+            Column(
+                modifier = Modifier
+                    .widthIn(min = POPUP_MIN_WIDTH_DP.dp, max = POPUP_MAX_WIDTH_DP.dp)
+                    .width(IntrinsicSize.Max)
+                    .padding(8.dp),
+            ) {
+                if (overflow.speedInMore) {
+                    MorePopupRow(
+                        kind = PlayerIconKind.Speed,
+                        label = stringResource(R.string.player_speed, speedLabel),
+                        onClick = onSpeedClick,
+                    )
+                }
+                if (overflow.episodesInMore) {
+                    MorePopupRow(
+                        kind = PlayerIconKind.PlaylistPlay,
+                        label = stringResource(R.string.player_episode_panel),
+                        onClick = onEpisodesClick,
+                    )
+                }
+                if (overflow.castInMore) {
+                    MorePopupRow(
+                        kind = PlayerIconKind.Cast,
+                        label = stringResource(R.string.cast_title),
+                        onClick = onCastClick,
+                    )
+                }
+                if (overflow.settingsInMore) {
+                    MorePopupRow(
+                        kind = PlayerIconKind.Settings,
+                        label = stringResource(R.string.player_settings_title),
+                        onClick = onSettingsClick,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MorePopupRow(
+    kind: PlayerIconKind,
+    label: String,
+    isSelected: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val contentColor = if (isSelected) {
+        MaterialTheme.colorScheme.onPrimaryContainer
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(POPUP_ROW_HEIGHT_DP.dp)
+            .clip(POPUP_ITEM_SHAPE)
+            .background(if (isSelected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+            .clickable(onClick = onClick)
+            .semantics { selected = isSelected }
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        PlayerIcon(
+            kind = kind,
+            size = 18.dp,
+            tint = if (isSelected) contentColor else MaterialTheme.colorScheme.onSurfaceVariant,
+            contentDescription = null,
+        )
+        Text(
+            text = label,
+            modifier = Modifier.weight(1f),
+            fontSize = 13.sp,
+            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+            color = contentColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (isSelected) {
+            PlayerIcon(
+                kind = PlayerIconKind.Check,
+                size = 18.dp,
+                tint = contentColor,
+                contentDescription = null,
+            )
+        }
     }
 }
