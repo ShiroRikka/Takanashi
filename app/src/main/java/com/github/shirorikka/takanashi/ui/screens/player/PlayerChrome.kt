@@ -1,5 +1,7 @@
 package com.github.shirorikka.takanashi.ui.screens.player
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,8 +20,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -30,6 +34,45 @@ import com.github.shirorikka.takanashi.ui.player.PlayerGestureHud
 import com.github.shirorikka.takanashi.ui.player.PlayerLogic
 import com.github.shirorikka.takanashi.ui.player.PlayerPhase
 import com.github.shirorikka.takanashi.ui.player.PlayerUiState
+import com.github.shirorikka.takanashi.ui.theme.LocalReduceMotion
+
+/** 控制层淡入时长（规格 §3.8 / §1.11）。 */
+internal const val PLAYER_CHROME_FADE_IN_MILLIS = 200
+
+/** 控制层淡出时长（规格 §3.8 / §1.11）。 */
+internal const val PLAYER_CHROME_FADE_OUT_MILLIS = 300
+
+/**
+ * 控制层显隐淡入淡出容器：淡入 200ms / 淡出 300ms；
+ * 系统「减少动画」（[LocalReduceMotion]）为真时 0ms 直接切换。
+ * 完全隐藏后不保留内容，避免透明控件拦截触摸。
+ */
+@Composable
+internal fun PlayerChromeFade(
+    visible: Boolean,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    val reduceMotion = LocalReduceMotion.current
+    val alpha by animateFloatAsState(
+        targetValue = if (visible) 1f else 0f,
+        animationSpec = tween(
+            durationMillis = if (reduceMotion) {
+                0
+            } else if (visible) {
+                PLAYER_CHROME_FADE_IN_MILLIS
+            } else {
+                PLAYER_CHROME_FADE_OUT_MILLIS
+            },
+        ),
+        label = "PlayerChromeFade",
+    )
+    if (visible || alpha > 0f) {
+        Box(modifier = modifier.alpha(alpha)) {
+            content()
+        }
+    }
+}
 
 @Composable
 internal fun PlayerTopBar(
