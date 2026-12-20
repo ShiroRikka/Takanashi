@@ -14,7 +14,8 @@ room = "2.8.5"
 media3 = "1.11.1"
 navigationCompose = "2.10.2"
 coil = "2.7.0"
-upnpcast = "v1.3.0"
+jupnp = "4.0.0"
+slf4jAndroid = "2.0.20-0"
 materialSymbols = "2.2.1"
 
 [libraries]
@@ -43,8 +44,11 @@ androidx-media3-exoplayer = { group = "androidx.media3", name = "media3-exoplaye
 androidx-media3-exoplayer-hls = { group = "androidx.media3", name = "media3-exoplayer-hls", version.ref = "media3" }
 androidx-media3-ui = { group = "androidx.media3", name = "media3-ui", version.ref = "media3" }
 coil-compose = { group = "io.coil-kt", name = "coil-compose", version.ref = "coil" }
-# DLNA 控制点（直投）：Maven Central 只到 1.1.2 且无 getPlaybackState，故走 JitPack
-upnpcast = { group = "com.github.yinnho", name = "UPnPCast", version.ref = "upnpcast" }
+# DLNA 控制点（直投）：jUPnP Android bundle + support（DIDL 模型与 AVTransport 回调不在 bundle 的传递依赖里）
+jupnp-android = { group = "org.jupnp", name = "org.jupnp.android", version.ref = "jupnp" }
+jupnp-support = { group = "org.jupnp", name = "org.jupnp.support", version.ref = "jupnp" }
+# jUPnP 只用 slf4j-api；Android 侧需要绑定到 android.util.Log 的运行时实现
+slf4j-android = { group = "uk.uuid.slf4j", name = "slf4j-android", version.ref = "slf4jAndroid" }
 # 播放页图标（Material Symbols Rounded Filled，Compose Multiplatform 变体，锁版本 2.2.1）
 icons-material-symbols-rounded-filled-cmp = { group = "com.composables", name = "icons-material-symbols-rounded-filled-cmp", version.ref = "materialSymbols" }
 

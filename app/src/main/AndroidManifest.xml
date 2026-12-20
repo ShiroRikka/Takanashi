@@ -2,12 +2,18 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <!-- 投屏（直投）的 DLNA 控制点用 jUPnP，以下权限是 UPnP/SSDP 发现与保持
+         投屏连接所必需，显式声明并写明用途，避免库变更后静默失效 -->
+    <!-- 拉取设备描述与发送 SOAP 控制请求 -->
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- 投屏（直投）需要局域网发现与组播：DLNA 控制点库会合并声明同样的权限，
-         这里显式声明以免库变更后静默失效 -->
+    <!-- 读取当前网络状态（Wi-Fi / 蜂窝），路由器据此决定是否启用传输 -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- 获取 WifiManager 以申请组播锁与高性能 Wi-Fi 锁 -->
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <!-- 接收 SSDP 组播响应需要持有 WifiManager.MulticastLock -->
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <!-- AndroidRouter 会申请 WIFI_MODE_FULL_HIGH_PERF 的 WifiLock 保持投屏期间 Wi-Fi 唤醒 -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <!-- 中转投屏期间以前台服务保活本机代理，避免灭屏/切后台被系统回收 -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
