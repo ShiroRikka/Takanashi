@@ -1,6 +1,7 @@
 package com.github.shirorikka.takanashi.ui.update
 
 import com.github.shirorikka.takanashi.data.update.AppUpdateCheck
+import com.github.shirorikka.takanashi.data.update.AppUpdateDownloadState
 import com.github.shirorikka.takanashi.data.update.AppUpdateCheckResult
 import com.github.shirorikka.takanashi.data.update.AppUpdateFailureReason
 import com.github.shirorikka.takanashi.data.update.AppUpdateStore
@@ -148,6 +149,10 @@ class AppUpdateControllerTest {
             }
             override suspend fun loadSkippedVersion(): String? = null
             override suspend fun saveSkippedVersion(version: String?) {
+                throw IllegalStateException("disk full")
+            }
+            override suspend fun loadDownloadState(): AppUpdateDownloadState = AppUpdateDownloadState.Idle
+            override suspend fun saveDownloadState(state: AppUpdateDownloadState) {
                 throw IllegalStateException("disk full")
             }
         }
@@ -640,6 +645,10 @@ class AppUpdateControllerTest {
             override suspend fun saveAutoCheckEnabled(enabled: Boolean) = Unit
             override suspend fun loadSkippedVersion(): String? = null
             override suspend fun saveSkippedVersion(version: String?) {
+                throw IllegalStateException("disk full")
+            }
+            override suspend fun loadDownloadState(): AppUpdateDownloadState = AppUpdateDownloadState.Idle
+            override suspend fun saveDownloadState(state: AppUpdateDownloadState) {
                 throw IllegalStateException("disk full")
             }
         }

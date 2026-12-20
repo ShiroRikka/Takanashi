@@ -3,8 +3,16 @@ package com.github.shirorikka.takanashi.ui.update
 import com.github.shirorikka.takanashi.data.update.AppUpdateCheck
 import com.github.shirorikka.takanashi.data.update.AppUpdateCheckResult
 import com.github.shirorikka.takanashi.data.update.AppUpdateChecker
+import com.github.shirorikka.takanashi.data.update.AppUpdateDownloadState
+import com.github.shirorikka.takanashi.data.update.AppUpdateDownloader
 import com.github.shirorikka.takanashi.data.update.AppUpdateFailureReason
+import com.github.shirorikka.takanashi.data.update.AppUpdateInstaller
 import com.github.shirorikka.takanashi.data.update.AppUpdateStore
+import com.github.shirorikka.takanashi.data.update.DownloadEvent
+import com.github.shirorikka.takanashi.data.update.DownloadPlanner
+import com.github.shirorikka.takanashi.data.update.DownloadRequest
+import com.github.shirorikka.takanashi.data.update.DownloadStatePolicy
+import com.github.shirorikka.takanashi.data.update.InstallStartResult
 import com.github.shirorikka.takanashi.data.update.ReleaseAsset
 import com.github.shirorikka.takanashi.data.update.ReleaseInfo
 import com.github.shirorikka.takanashi.data.update.ReleaseVersionPolicy
@@ -85,6 +93,7 @@ data class AppUpdateUiState(
     val checking: Boolean = false,
     val feedback: AppUpdateCheckResult? = null,
     val prompt: AppUpdatePrompt? = null,
+    val download: AppUpdateDownloadState = AppUpdateDownloadState.Idle,
 )
 
 /**
@@ -99,6 +108,8 @@ class AppUpdateController(
     private val currentVersionName: () -> String,
     private val isOnboardingInProgress: () -> Boolean = { false },
     private val autoCheckGate: AutoCheckGate = AutoCheckGate.processDefault,
+    private val downloader: AppUpdateDownloader = AppUpdateDownloader.NoOp,
+    private val installer: AppUpdateInstaller = AppUpdateInstaller.NoOp,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
 ) {
     private val _state = MutableStateFlow(
@@ -114,11 +125,81 @@ class AppUpdateController(
     private var loaded = false
     private var autoCheckTouched = false
     private var skippedTouched = false
+    private var downloadTouched = false
 
     fun start() {
         if (started) return
         started = true
-        scope.launch { ensureLoaded() }
+        scope.launch {
+            ensureLoaded()
+            reconcileBackgroundDownload()
+        }
+        scope.launch {
+            // 后台任务观察流异常（如 WorkManager 未初始化）不应拖垮控制器
+            try {
+                downloader.events.collect { event -> onDownloadEvent(event) }
+            } catch (cause: CancellationException) {
+                throw cause
+            } catch (_: Exception) {
+                // 忽略：下载事件流不可用时仅失去实时进度
+            }
+        }
+    }
+
+    /**
+     * 冷启动对账：
+     * - 已完成下载对应的版本不高于当前应用版本（已安装）时清理过期记录；
+     * - 没有对应后台任务的进行中状态视为已中断，转为失败可重试。
+     */
+    private suspend fun reconcileBackgroundDownload() {
+        val current = _state.value.download
+        if (current is AppUpdateDownloadState.Completed) {
+            val alreadyInstalled = !ReleaseVersionPolicy.isRemoteNewer(
+                localVersion = currentVersionName(),
+                remoteVersion = current.versionName,
+            )
+            if (alreadyInstalled) {
+                downloadTouched = true
+                _state.update { it.copy(download = AppUpdateDownloadState.Idle) }
+                persistDownloadState(AppUpdateDownloadState.Idle)
+            }
+            return
+        }
+        if (current !is AppUpdateDownloadState.Downloading) return
+        val hasWork = try {
+            downloader.hasPendingWork()
+        } catch (cause: CancellationException) {
+            throw cause
+        } catch (_: Exception) {
+            false
+        }
+        if (hasWork) return
+        val interrupted = DownloadStatePolicy.failed(current.versionName, MESSAGE_DOWNLOAD_INTERRUPTED)
+        downloadTouched = true
+        _state.update { it.copy(download = interrupted) }
+        persistDownloadState(interrupted)
+    }
+
+    private suspend fun onDownloadEvent(event: DownloadEvent) {
+        ensureLoaded()
+        val current = _state.value.download
+        val updated = DownloadStatePolicy.applyEvent(current, event)
+        if (updated == current) return
+        downloadTouched = true
+        _state.update { it.copy(download = updated) }
+        persistDownloadState(updated)
+    }
+
+    private fun persistDownloadState(state: AppUpdateDownloadState) {
+        scope.launch {
+            try {
+                store.saveDownloadState(state)
+            } catch (cause: CancellationException) {
+                throw cause
+            } catch (_: Exception) {
+                // 持久化失败不撤销本次会话已生效的状态
+            }
+        }
     }
 
     /** 切换「自动检查更新」并持久化。 */
@@ -195,6 +276,67 @@ class AppUpdateController(
             } catch (_: Exception) {
                 // 持久化失败不撤销本次会话已生效的选择
             }
+        }
+    }
+
+    /** 开始（或重试）下载当前弹窗中的新版本：清除 **跳过版本** 记录并入队后台任务。 */
+    fun startDownload() {
+        val prompt = _state.value.prompt ?: return
+        val asset = prompt.asset ?: return
+        val plan = DownloadPlanner.plan(asset, prompt.expectedSha256) ?: return
+        onDownloadStarted()
+        val version = prompt.release.versionName.trim()
+        val downloading = DownloadStatePolicy.started(version, plan.fileName, plan.expectedBytes)
+        downloadTouched = true
+        _state.update { it.copy(download = downloading) }
+        persistDownloadState(downloading)
+        downloader.enqueue(
+            DownloadRequest(
+                versionName = version,
+                candidateUrls = plan.candidateUrls,
+                expectedSha256 = plan.expectedSha256,
+                fileName = plan.fileName,
+                expectedBytes = plan.expectedBytes,
+            ),
+        )
+    }
+
+    /** 重试失败的下载。 */
+    fun retryDownload() {
+        val current = _state.value.download
+        if (current is AppUpdateDownloadState.Downloading || current is AppUpdateDownloadState.Completed) return
+        startDownload()
+    }
+
+    /** 取消正在进行的下载：取消后台任务并转为已取消状态（可重新下载）。 */
+    fun cancelDownload() {
+        val current = _state.value.download as? AppUpdateDownloadState.Downloading ?: return
+        downloader.cancel()
+        val cancelled = DownloadStatePolicy.cancelled(current.versionName)
+        downloadTouched = true
+        _state.update { it.copy(download = cancelled) }
+        persistDownloadState(cancelled)
+    }
+
+    /**
+     * 安装已下载完成的安装包：按权限与文件存在性决定拉起系统安装器或跳转
+     * 「安装未知来源应用」设置页。已完成状态保留（用户取消系统安装器后仍可再次安装，
+     * 升级到新版本后由冷启动对账清理）；文件丢失或无法拉起时转为失败提示重新下载。
+     */
+    fun installDownloaded() {
+        val completed = _state.value.download as? AppUpdateDownloadState.Completed ?: return
+        val failureMessage = when (installer.startInstall(completed.filePath, completed.versionName)) {
+            InstallStartResult.StartedInstaller,
+            InstallStartResult.OpenedUnknownSourcesSettings,
+            -> null
+            InstallStartResult.MissingFile -> MESSAGE_DOWNLOAD_FILE_MISSING
+            InstallStartResult.LaunchFailed -> MESSAGE_INSTALL_LAUNCH_FAILED
+        }
+        if (failureMessage != null) {
+            val failed = DownloadStatePolicy.failed(completed.versionName, failureMessage)
+            downloadTouched = true
+            _state.update { it.copy(download = failed) }
+            persistDownloadState(failed)
         }
     }
 
@@ -294,11 +436,19 @@ class AppUpdateController(
             } catch (_: Exception) {
                 null
             }
+            val download = try {
+                store.loadDownloadState()
+            } catch (cause: CancellationException) {
+                throw cause
+            } catch (_: Exception) {
+                AppUpdateDownloadState.Idle
+            }
             _state.update { current ->
                 current.copy(
                     loaded = true,
                     autoCheckEnabled = if (autoCheckTouched) current.autoCheckEnabled else autoCheck,
                     skippedVersion = if (skippedTouched) current.skippedVersion else skipped,
+                    download = if (downloadTouched) current.download else download,
                 )
             }
             loaded = true
@@ -308,5 +458,9 @@ class AppUpdateController(
     companion object {
         /** 冷启动后自动检查的默认延迟。 */
         const val AUTO_CHECK_DELAY_MILLIS = 2_000L
+
+        const val MESSAGE_DOWNLOAD_INTERRUPTED = "下载已中断，请重试"
+        const val MESSAGE_DOWNLOAD_FILE_MISSING = "安装包文件已丢失，请重新下载"
+        const val MESSAGE_INSTALL_LAUNCH_FAILED = "无法拉起系统安装器"
     }
 }

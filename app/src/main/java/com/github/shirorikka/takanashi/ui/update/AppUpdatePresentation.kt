@@ -1,6 +1,8 @@
 package com.github.shirorikka.takanashi.ui.update
 
 import com.github.shirorikka.takanashi.data.update.AppUpdateCheckResult
+import com.github.shirorikka.takanashi.data.update.AppUpdateDownloadState
+import com.github.shirorikka.takanashi.data.update.DownloadStatePolicy
 import com.github.shirorikka.takanashi.data.update.ReleaseNotesBlock
 import com.github.shirorikka.takanashi.data.update.ReleaseNotesParser
 import com.github.shirorikka.takanashi.data.update.ReleaseVersionPolicy
@@ -20,14 +22,36 @@ data class UpdateDialogState(
     val notes: List<ReleaseNotesBlock>,
     val availabilityHint: String?,
     val showDownloadButton: Boolean,
+    val primaryAction: UpdatePrimaryAction? = null,
+    val progressPercent: Int? = null,
+    val downloadError: String? = null,
 )
 
-/** 由控制器给出的 [AppUpdatePrompt] 推导弹窗展示状态；[prompt] 为 null 时返回 null（不显示弹窗）。 */
-fun updateDialogState(prompt: AppUpdatePrompt?): UpdateDialogState? =
-    prompt?.let(::buildUpdateDialogState)
+/** 弹窗主按钮的动作：下载中显示「取消」，完成后「安装更新」，失败后「重试」。 */
+enum class UpdatePrimaryAction(val label: String) {
+    Download("下载更新"),
+    Cancel("取消"),
+    Install("安装更新"),
+    Retry("重试");
 
-/** 由 [AppUpdatePrompt] 推导弹窗展示状态：标题、版本过渡、解析后的更新说明与下载按钮可见性。 */
-fun buildUpdateDialogState(prompt: AppUpdatePrompt): UpdateDialogState {
+    val enabled: Boolean get() = true
+}
+
+/** 由控制器给出的 [AppUpdatePrompt] 与下载状态推导弹窗展示状态；[prompt] 为 null 时返回 null。 */
+fun updateDialogState(
+    prompt: AppUpdatePrompt?,
+    downloadState: AppUpdateDownloadState = AppUpdateDownloadState.Idle,
+): UpdateDialogState? = prompt?.let { buildUpdateDialogState(it, downloadState) }
+
+/**
+ * 由 [AppUpdatePrompt] 与当前下载状态推导弹窗展示状态：标题、版本过渡、解析后的更新说明、
+ * 主按钮动作与进度/错误提示。不可下载时主按钮为 null（不显示下载入口）；
+ * 下载状态仅在其版本与弹窗版本一致时生效。
+ */
+fun buildUpdateDialogState(
+    prompt: AppUpdatePrompt,
+    downloadState: AppUpdateDownloadState = AppUpdateDownloadState.Idle,
+): UpdateDialogState {
     val newVersion = displayVersion(prompt.release.versionName)
     val currentVersion = displayVersion(prompt.currentVersionName)
     val transition = if (currentVersion.isEmpty()) {
@@ -40,13 +64,53 @@ fun buildUpdateDialogState(prompt: AppUpdatePrompt): UpdateDialogState {
         AppUpdatePromptAvailability.NoApkAsset -> prompt.message
         AppUpdatePromptAvailability.MissingDigest -> prompt.message
     }
+    if (!prompt.canDownload) {
+        return UpdateDialogState(
+            title = "发现新版本 $newVersion",
+            versionTransition = transition,
+            notes = ReleaseNotesParser.parse(prompt.release.releaseNotes),
+            availabilityHint = hint,
+            showDownloadButton = false,
+            primaryAction = null,
+            progressPercent = null,
+            downloadError = null,
+        )
+    }
+    val effective = downloadState.takeIf { state ->
+        state.versionName == prompt.release.versionName.trim()
+    } ?: AppUpdateDownloadState.Idle
+    val primaryAction = when (effective) {
+        AppUpdateDownloadState.Idle, is AppUpdateDownloadState.Cancelled -> UpdatePrimaryAction.Download
+        is AppUpdateDownloadState.Downloading -> UpdatePrimaryAction.Cancel
+        is AppUpdateDownloadState.Completed -> UpdatePrimaryAction.Install
+        is AppUpdateDownloadState.Failed -> UpdatePrimaryAction.Retry
+    }
+    val progressPercent = (effective as? AppUpdateDownloadState.Downloading)?.let { downloading ->
+        DownloadStatePolicy.progressPercent(downloading.bytesDownloaded, downloading.totalBytes)
+    }
+    val downloadError = (effective as? AppUpdateDownloadState.Failed)?.message
     return UpdateDialogState(
         title = "发现新版本 $newVersion",
         versionTransition = transition,
         notes = ReleaseNotesParser.parse(prompt.release.releaseNotes),
         availabilityHint = hint,
-        showDownloadButton = prompt.canDownload,
+        showDownloadButton = true,
+        primaryAction = primaryAction,
+        progressPercent = progressPercent,
+        downloadError = downloadError,
     )
+}
+
+/** 下载状态的一行摘要文案（下载进度 / 下载完成 / 下载失败 / 已取消）；空闲返回 null。 */
+fun updateDownloadSummary(state: AppUpdateDownloadState): String? = when (state) {
+    AppUpdateDownloadState.Idle -> null
+    is AppUpdateDownloadState.Downloading -> {
+        val percent = DownloadStatePolicy.progressPercent(state.bytesDownloaded, state.totalBytes)
+        if (percent != null) "正在下载 $percent%" else "正在下载…"
+    }
+    is AppUpdateDownloadState.Completed -> "下载完成，可安装"
+    is AppUpdateDownloadState.Failed -> "下载失败：${state.message}"
+    is AppUpdateDownloadState.Cancelled -> "已取消下载"
 }
 
 /** 更新说明的渲染行：标题 / 无序列表项 / 有序列表项（带从 1 起的序号）/ 分隔线 / 段落。 */

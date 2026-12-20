@@ -11,6 +11,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -22,13 +23,13 @@ import com.github.shirorikka.takanashi.data.update.ReleaseNotesBlock
 
 /**
  * 应用更新弹窗：标题“发现新版本 vX.Y.Z”，正文显示当前版本 → 新版本与解析后的更新说明；
- * 动作有主按钮「下载更新」、次按钮「跳过此版本」与关闭，不提供“前往 Release”按钮。
- * 无 APK 资产或无直连 digest 时只显示提示，不显示下载按钮。
+ * 动作有主按钮（下载更新 / 取消 / 安装更新 / 重试）、次按钮「跳过此版本」与关闭，
+ * 不提供“前往 Release”按钮。无 APK 资产或无直连 digest 时只显示提示，不显示下载按钮。
  */
 @Composable
 fun AppUpdateDialog(
     state: UpdateDialogState,
-    onDownload: () -> Unit,
+    onPrimaryAction: () -> Unit,
     onSkip: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -65,6 +66,28 @@ fun AppUpdateDialog(
                         modifier = Modifier.padding(top = 4.dp),
                     )
                 }
+                if (state.progressPercent != null) {
+                    LinearProgressIndicator(
+                        progress = { state.progressPercent / 100f },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp),
+                    )
+                } else if (state.primaryAction == UpdatePrimaryAction.Cancel) {
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp),
+                    )
+                }
+                state.downloadError?.let { error ->
+                    Text(
+                        text = error,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
             }
         },
         confirmButton = {
@@ -72,9 +95,12 @@ fun AppUpdateDialog(
                 TextButton(onClick = onSkip) {
                     Text("跳过此版本")
                 }
-                if (state.showDownloadButton) {
-                    Button(onClick = onDownload) {
-                        Text("下载更新")
+                state.primaryAction?.let { action ->
+                    Button(
+                        onClick = onPrimaryAction,
+                        enabled = action.enabled,
+                    ) {
+                        Text(action.label)
                     }
                 }
             }

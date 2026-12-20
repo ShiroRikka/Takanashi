@@ -14,8 +14,10 @@ import com.github.shirorikka.takanashi.data.rule.RuleRepositoryClient
 import com.github.shirorikka.takanashi.data.rule.SharedPrefsRuleStore
 import com.github.shirorikka.takanashi.data.search.SearchRepository
 import com.github.shirorikka.takanashi.data.source.OkHttpSourceApi
+import com.github.shirorikka.takanashi.data.update.AndroidAppUpdateInstaller
 import com.github.shirorikka.takanashi.data.update.AppUpdateChecker
 import com.github.shirorikka.takanashi.data.update.SharedPrefsAppUpdateStore
+import com.github.shirorikka.takanashi.data.update.WorkManagerAppUpdateDownloader
 import com.github.shirorikka.takanashi.data.user.SharedPrefsUserDataStore
 import com.github.shirorikka.takanashi.ui.cast.CastController
 import com.github.shirorikka.takanashi.ui.detail.DetailController
@@ -115,7 +117,7 @@ class MainActivity : ComponentActivity() {
         settingsController.start()
         val appInfo = loadAppInfo(this)
 
-        // 应用更新偏好：takanashi_update；自动检查闸门为进程级，Activity 重建后每进程仍只自动检查一次
+        // 应用更新偏好与下载状态：takanashi_update；自动检查闸门为进程级，Activity 重建后每进程仍只自动检查一次
         val appUpdateController = AppUpdateController(
             checker = AppUpdateChecker(sourceApi),
             store = SharedPrefsAppUpdateStore(
@@ -130,6 +132,8 @@ class MainActivity : ComponentActivity() {
                 )
             },
             autoCheckGate = AutoCheckGate.processDefault,
+            downloader = WorkManagerAppUpdateDownloader(applicationContext),
+            installer = AndroidAppUpdateInstaller(applicationContext),
         )
         appUpdateController.start()
         appUpdateController.onColdStart()
