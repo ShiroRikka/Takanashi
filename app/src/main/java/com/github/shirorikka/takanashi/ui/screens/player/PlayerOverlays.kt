@@ -52,11 +52,11 @@ import com.github.shirorikka.takanashi.R
 import com.github.shirorikka.takanashi.ui.player.CastStopHint
 import com.github.shirorikka.takanashi.ui.player.EndedHintCopy
 import com.github.shirorikka.takanashi.ui.player.EndedTitleCopy
-import com.github.shirorikka.takanashi.ui.player.PlayerChromePolicy
 import com.github.shirorikka.takanashi.ui.player.PlayerGestureHud
 import com.github.shirorikka.takanashi.ui.player.PlayerIcon
 import com.github.shirorikka.takanashi.ui.player.PlayerIconKind
 import com.github.shirorikka.takanashi.ui.player.PlayerLogic
+import com.github.shirorikka.takanashi.ui.player.resolveEndedCopy
 import com.github.shirorikka.takanashi.ui.theme.LocalReduceMotion
 import kotlin.math.abs
 
@@ -76,6 +76,10 @@ private val OVERLAY_BUTTON_ICON_GAP = 8.dp
 
 /** 覆盖层动作按钮样式（规格 §5.7：filled / tonal / text）。 */
 private enum class OverlayButtonStyle { Filled, Tonal, Text }
+
+/** 覆盖层内容淡入 / 淡出时长（规格 §1.11：控件淡入 200ms / 淡出 300ms）。 */
+private const val OVERLAY_FADE_IN_MILLIS = 200
+private const val OVERLAY_FADE_OUT_MILLIS = 300
 
 /**
  * 三态覆盖层统一外壳（规格 §5.7）：黑 72% 全屏遮罩吞掉下层点击与手势，
@@ -241,7 +245,7 @@ internal fun AllLinesFailedOverlay(onBack: () -> Unit) {
 /**
  * 播放结束覆盖层（规格 §5.7）：本集播完且没有自动切到下一集时展示。
  * `replay` 徽标（`primaryContainer` 圆底）；标题与三态 hint 由
- * [PlayerChromePolicy.resolveEndedCopy] 决定；动作固定「重播」（filled + replay）与「返回」（tonal）。
+ * [resolveEndedCopy] 决定；动作固定「重播」（filled + replay）与「返回」（tonal）。
  */
 @Composable
 internal fun PlaybackEndedOverlay(
@@ -250,7 +254,7 @@ internal fun PlaybackEndedOverlay(
     onReplay: () -> Unit,
     onBack: () -> Unit,
 ) {
-    val copy = PlayerChromePolicy.resolveEndedCopy(isLastEpisode, autoNextEpisode)
+    val copy = resolveEndedCopy(isLastEpisode, autoNextEpisode)
     val titleRes = when (copy.title) {
         EndedTitleCopy.Normal -> R.string.player_ended_title
         EndedTitleCopy.LastEpisode -> R.string.player_ended_last_title
@@ -283,12 +287,80 @@ internal fun PlaybackEndedOverlay(
     }
 }
 
+/** 覆盖层宿主的三态（优先级：全部线路失败 > 单线路失败 > 播放结束）。 */
+private enum class PlayerOverlayKind { AllLinesFailed, Error, Ended }
+
 /**
- * 锁定态专用全屏 tap 层（规格 §3.9 / §6.2）：只在 locked 时挂载。
- * 只识别未消费单击 → 唤出锁键 2s（不显示 chrome）；不识别拖动、也不消费拖动事件。
+ * 三态覆盖层宿主（规格 §5.7 / §7 / §1.11）：位于最上层；
+ * 淡入 200ms / 淡出 300ms（保留最后内容直到淡出结束），减少动画 0ms。
+ * 覆盖层出现时调用方已清空 HUD 与轻提示胶囊。
  */
 @Composable
-internal fun PlayerLockedTapLayer(
+internal fun PlayerOverlayHost(
+    allLinesFailed: Boolean,
+    showError: Boolean,
+    playbackEnded: Boolean,
+    isLastEpisode: Boolean,
+    autoNextEpisode: Boolean,
+    onRetryAndSwitch: () -> Unit,
+    onRetryCurrent: () -> Unit,
+    onReplay: () -> Unit,
+    onBack: () -> Unit,
+) {
+    val reduceMotion = LocalReduceMotion.current
+    val currentKind = when {
+        allLinesFailed -> PlayerOverlayKind.AllLinesFailed
+        showError -> PlayerOverlayKind.Error
+        playbackEnded -> PlayerOverlayKind.Ended
+        else -> null
+    }
+    var retainedKind by remember { mutableStateOf(currentKind) }
+    SideEffect {
+        if (currentKind != null) retainedKind = currentKind
+    }
+    val alpha by animateFloatAsState(
+        targetValue = if (currentKind != null) 1f else 0f,
+        animationSpec = tween(
+            durationMillis = if (reduceMotion) {
+                0
+            } else if (currentKind != null) {
+                OVERLAY_FADE_IN_MILLIS
+            } else {
+                OVERLAY_FADE_OUT_MILLIS
+            },
+        ),
+        label = "PlayerOverlayFade",
+    )
+    val contentKind = currentKind ?: retainedKind
+    if (contentKind == null || (currentKind == null && alpha <= 0f)) return
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .alpha(alpha),
+    ) {
+        when (contentKind) {
+            PlayerOverlayKind.AllLinesFailed -> AllLinesFailedOverlay(onBack = onBack)
+            PlayerOverlayKind.Error -> PlaybackErrorOverlay(
+                onRetryAndSwitch = onRetryAndSwitch,
+                onRetryCurrent = onRetryCurrent,
+                onBack = onBack,
+            )
+            PlayerOverlayKind.Ended -> PlaybackEndedOverlay(
+                isLastEpisode = isLastEpisode,
+                autoNextEpisode = autoNextEpisode,
+                onReplay = onReplay,
+                onBack = onBack,
+            )
+        }
+    }
+}
+
+/**
+ * 全屏 tap-only 层（规格 §3.9 / §6.2 / §6.3）：只识别未消费的单击并消费，
+ * 不识别拖动、不消费拖动事件；供锁定态唤出锁键与投屏中唤出/隐藏 chrome 共用。
+ */
+@Composable
+private fun PlayerTapOnlyLayer(
     onTap: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -318,6 +390,18 @@ internal fun PlayerLockedTapLayer(
 }
 
 /**
+ * 锁定态专用全屏 tap 层（规格 §3.9 / §6.2）：只在 locked 时挂载。
+ * 只识别未消费单击 → 唤出锁键 2s（不显示 chrome）；不识别拖动、也不消费拖动事件。
+ */
+@Composable
+internal fun PlayerLockedTapLayer(
+    onTap: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    PlayerTapOnlyLayer(onTap = onTap, modifier = modifier)
+}
+
+/**
  * 投屏中专用全屏 tap 层（规格 §6.3）：投屏时三种拖动全禁（手势层卸载），
  * 但保留单击唤出/隐藏 chrome。只识别未消费单击并消费，拖动不做任何处理。
  */
@@ -326,29 +410,7 @@ internal fun PlayerCastTapLayer(
     onTap: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val currentOnTap by rememberUpdatedState(onTap)
-    Box(
-        modifier = modifier.pointerInput(Unit) {
-            awaitEachGesture {
-                val down = awaitFirstDown(requireUnconsumed = true)
-                val slop = viewConfiguration.touchSlop
-                var moved = false
-                while (true) {
-                    val event = awaitPointerEvent()
-                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                    if (change.isConsumed) break
-                    if (!change.pressed) {
-                        if (!moved) {
-                            change.consume()
-                            currentOnTap()
-                        }
-                        break
-                    }
-                    if ((change.position - down.position).getDistance() > slop) moved = true
-                }
-            }
-        },
-    )
+    PlayerTapOnlyLayer(onTap = onTap, modifier = modifier)
 }
 
 /** SeekBubble 气泡底色（规格 §1.2 / §1.10：黑 90%）。 */
@@ -429,15 +491,10 @@ internal fun PlayerScrubSeekBubble(
 
 /** 亮度 / 音量居中胶囊（规格 §1.10）：圆角 50、12sp 白、水平 16dp / 垂直 8dp、无图标。 */
 @Composable
-private fun PlayerAdjustHudPill(
-    hud: PlayerGestureHud,
+private fun PlayerAdjustHudCapsule(
+    text: String,
     modifier: Modifier = Modifier,
 ) {
-    val text = when (hud) {
-        is PlayerGestureHud.Brightness -> stringResource(R.string.player_gesture_brightness, hud.percent)
-        is PlayerGestureHud.Volume -> stringResource(R.string.player_gesture_volume, hud.percent)
-        is PlayerGestureHud.Seek -> PlayerLogic.formatTime(hud.targetMs)
-    }
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(50))
@@ -467,8 +524,14 @@ internal fun PlayerGestureHudContent(
             deltaMs = hud.deltaMs,
             modifier = modifier,
         )
-        is PlayerGestureHud.Brightness, is PlayerGestureHud.Volume ->
-            PlayerAdjustHudPill(hud = hud, modifier = modifier)
+        is PlayerGestureHud.Brightness -> PlayerAdjustHudCapsule(
+            text = stringResource(R.string.player_gesture_brightness, hud.percent),
+            modifier = modifier,
+        )
+        is PlayerGestureHud.Volume -> PlayerAdjustHudCapsule(
+            text = stringResource(R.string.player_gesture_volume, hud.percent),
+            modifier = modifier,
+        )
     }
 }
 
@@ -520,10 +583,10 @@ private const val CAST_STOP_HINT_FADE_OUT_MILLIS = 300
  * - 文案 `cast_stopped_resumed`（已恢复播放）/ `cast_stopped_can_resume`（可继续播放），
  *   不区分主动停止与连接断开（有意简化）；
  * - `hint` 置为 [CastStopHint.None] 后保留最后内容淡出；显隐/清空时机由调用方按
- *   [com.github.shirorikka.takanashi.ui.player.PlayerChromePolicy.shouldShowCastStopHint] 与覆盖层/锁定规则控制。
+ *   [com.github.shirorikka.takanashi.ui.player.shouldShowCastStopHint] 与覆盖层/锁定规则控制。
  */
 @Composable
-internal fun PlayerCastStopHintPill(
+internal fun PlayerCastStopHintCapsule(
     hint: CastStopHint,
     modifier: Modifier = Modifier,
 ) {

@@ -102,8 +102,9 @@ private val PANEL_DRAG_HANDLE_HEIGHT = 4.dp
  * 设置 / 选集换源 / 投屏三件套共用的浮层外壳（规格 §5.1，自建，不用 M3 `ModalBottomSheet`）：
  * - 竖屏：底部 Sheet，顶圆角 28dp、拖把 32×4dp、高 ≤ `resolvePanelMaxHeightDp`、宽 ≤ 400dp，
  *   全屏 `0x99000000` 遮罩可点关闭，内容超出内部滚动；
- * - 横屏全屏（[sidebar]）：右侧栏，宽 `min(屏宽/2, 360dp)`、左圆角 28dp、满高、不遮罩，
- *   点画面区域关闭；
+ * - 横屏全屏（[sidebar]）：右侧栏，宽 `min(屏宽/2, 360dp)`、左圆角 28dp、满高、不遮罩；
+ *   点画面区域关闭由调用方在控制层之下渲染 [PlayerSidebarBackdrop] 承担，
+ *   保证侧栏展开时顶/底栏仍可点击（规格 §5.1）；
  * - 标题行 44dp：标题 15sp/600 + 右侧 34dp 圆键（18dp `close`，CD 由调用方传入）；
  * - 表面 `surfaceContainerHigh`、elevation 0、内边距 16dp；进出 250ms / 200ms，减少动画 0ms。
  *
@@ -138,18 +139,7 @@ internal fun PlayerPanelScaffold(
         val availableHeightDp = maxHeight.value.roundToInt()
         val panelWidthDp = resolvePanelWidthDp(screenWidthDp, sidebar)
         val panelMaxHeightDp = resolvePanelMaxHeightDp(availableHeightDp)
-        if (sidebar) {
-            // 右侧栏不遮罩：透明全屏点击区只负责点画面关闭
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = onClose,
-                    ),
-            )
-        } else {
+        if (!sidebar) {
             // 竖屏底部 Sheet：全屏深色遮罩，点遮罩关闭
             Box(
                 modifier = Modifier
@@ -271,6 +261,25 @@ internal fun PlayerPanelScaffold(
             }
         }
     }
+}
+
+/**
+ * 横屏右侧栏的透明关闭命中层（规格 §5.1）：不遮罩，只负责点画面关闭。
+ * 由调用方渲染在顶/底栏与中央键之下、scrim 之上：侧栏展开期间顶/底栏仍可点击，
+ * 点侧栏外的画面关闭侧栏。仅横屏右侧栏形态使用；竖屏 Sheet 的遮罩在 [PlayerPanelScaffold] 内。
+ */
+@Composable
+internal fun PlayerSidebarBackdrop(
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier.clickable(
+            interactionSource = remember { MutableInteractionSource() },
+            indication = null,
+            onClick = onClose,
+        ),
+    )
 }
 
 /**
@@ -637,7 +646,7 @@ private fun CastSheetContent(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
-                CastModeBadge(mode = active.mode)
+                PlayerCastModeBadge(text = stringResource(active.mode.labelRes()))
             }
         }
 
@@ -759,25 +768,6 @@ private fun CastSheetContent(
                 }
             }
         }
-    }
-}
-
-/** 投屏方式徽标（规格 §1.8 / §5.6）：圆角 50、内边距 6×2dp、10sp/700。 */
-@Composable
-private fun CastModeBadge(mode: CastMode) {
-    Surface(
-        shape = RoundedCornerShape(50),
-        color = MaterialTheme.colorScheme.primaryContainer,
-        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-        tonalElevation = 0.dp,
-        shadowElevation = 0.dp,
-    ) {
-        Text(
-            text = stringResource(mode.labelRes()),
-            fontSize = 10.sp,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-        )
     }
 }
 
@@ -938,56 +928,13 @@ internal fun PlayerSpeedPopup(
                     .padding(8.dp),
             ) {
                 UserData.PLAYER_SPEED_OPTIONS.forEach { option ->
-                    SpeedPopupRow(
+                    PlayerPopupRow(
                         label = PlayerLogic.speedLabel(option),
                         isSelected = PlayerLogic.normalizeSpeed(option) == normalizedCurrent,
                         onClick = { onSelect(option) },
                     )
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun SpeedPopupRow(
-    label: String,
-    isSelected: Boolean,
-    onClick: () -> Unit,
-) {
-    val contentColor = if (isSelected) {
-        MaterialTheme.colorScheme.onPrimaryContainer
-    } else {
-        MaterialTheme.colorScheme.onSurface
-    }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(POPUP_ROW_HEIGHT_DP.dp)
-            .clip(POPUP_ITEM_SHAPE)
-            .background(if (isSelected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
-            .clickable(onClick = onClick)
-            .semantics { selected = isSelected }
-            .padding(horizontal = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = label,
-            modifier = Modifier.weight(1f),
-            fontSize = 13.sp,
-            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-            color = contentColor,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        if (isSelected) {
-            Spacer(modifier = Modifier.width(8.dp))
-            PlayerIcon(
-                kind = PlayerIconKind.Check,
-                size = 18.dp,
-                tint = contentColor,
-                contentDescription = null,
-            )
         }
     }
 }
@@ -1028,30 +975,30 @@ internal fun PlayerMorePopup(
                     .padding(8.dp),
             ) {
                 if (overflow.speedInMore) {
-                    MorePopupRow(
-                        kind = PlayerIconKind.Speed,
+                    PlayerPopupRow(
                         label = stringResource(R.string.player_speed, speedLabel),
+                        leadingIcon = PlayerIconKind.Speed,
                         onClick = onSpeedClick,
                     )
                 }
                 if (overflow.episodesInMore) {
-                    MorePopupRow(
-                        kind = PlayerIconKind.PlaylistPlay,
+                    PlayerPopupRow(
                         label = stringResource(R.string.player_episode_panel),
+                        leadingIcon = PlayerIconKind.PlaylistPlay,
                         onClick = onEpisodesClick,
                     )
                 }
                 if (overflow.castInMore) {
-                    MorePopupRow(
-                        kind = PlayerIconKind.Cast,
+                    PlayerPopupRow(
                         label = stringResource(R.string.cast_title),
+                        leadingIcon = PlayerIconKind.Cast,
                         onClick = onCastClick,
                     )
                 }
                 if (overflow.settingsInMore) {
-                    MorePopupRow(
-                        kind = PlayerIconKind.Settings,
+                    PlayerPopupRow(
                         label = stringResource(R.string.player_settings_title),
+                        leadingIcon = PlayerIconKind.Settings,
                         onClick = onSettingsClick,
                     )
                 }
@@ -1060,46 +1007,70 @@ internal fun PlayerMorePopup(
     }
 }
 
+/**
+ * 倍速 / 更多 Popup 共用行（规格 §5.3 / §5.4）：项高 44dp、水平 padding 12dp、文字 13sp。
+ * - 倍速行传 [isSelected]（true/false）：选中行 `primaryContainer` 底 + `onPrimaryContainer` 字 +
+ *   右侧 18dp 勾，并带 `selected` 语义；
+ * - 「更多」行传 [leadingIcon]（18dp 装饰图标，CD null），不可选中（[isSelected] 为 null，无选中语义）。
+ */
 @Composable
-private fun MorePopupRow(
-    kind: PlayerIconKind,
+private fun PlayerPopupRow(
     label: String,
-    isSelected: Boolean = false,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    leadingIcon: PlayerIconKind? = null,
+    isSelected: Boolean? = null,
 ) {
-    val contentColor = if (isSelected) {
+    val highlighted = isSelected == true
+    val selectedState = isSelected
+    val contentColor = if (highlighted) {
         MaterialTheme.colorScheme.onPrimaryContainer
     } else {
         MaterialTheme.colorScheme.onSurface
     }
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .height(POPUP_ROW_HEIGHT_DP.dp)
             .clip(POPUP_ITEM_SHAPE)
-            .background(if (isSelected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+            .background(
+                if (highlighted) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+            )
             .clickable(onClick = onClick)
-            .semantics { selected = isSelected }
+            .then(
+                if (selectedState != null) {
+                    Modifier.semantics { selected = selectedState }
+                } else {
+                    Modifier
+                },
+            )
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = if (leadingIcon != null) {
+            Arrangement.spacedBy(10.dp)
+        } else {
+            Arrangement.Start
+        },
     ) {
-        PlayerIcon(
-            kind = kind,
-            size = 18.dp,
-            tint = if (isSelected) contentColor else MaterialTheme.colorScheme.onSurfaceVariant,
-            contentDescription = null,
-        )
+        if (leadingIcon != null) {
+            PlayerIcon(
+                kind = leadingIcon,
+                size = 18.dp,
+                tint = if (highlighted) contentColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                contentDescription = null,
+            )
+        }
         Text(
             text = label,
             modifier = Modifier.weight(1f),
             fontSize = 13.sp,
-            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+            fontWeight = if (highlighted) FontWeight.Bold else FontWeight.Medium,
             color = contentColor,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        if (isSelected) {
+        if (highlighted) {
+            Spacer(modifier = Modifier.width(8.dp))
             PlayerIcon(
                 kind = PlayerIconKind.Check,
                 size = 18.dp,

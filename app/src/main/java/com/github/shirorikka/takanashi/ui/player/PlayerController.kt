@@ -29,7 +29,7 @@ import kotlinx.coroutines.launch
  * 同时承担自定义控制层的全部动作：播放/暂停、拖动进度、倍速切换（即时生效并
  * 经 [UserDataStore] 持久化，下次进入播放页恢复）、锁定/解锁、控制层显隐、
  * 全屏/方向相位（[onFullscreenKey]、[exitFullscreen]、[onOrientationChanged]，
- * 状态见 [PlayerUiState.phase]，转移见 [PlayerPresentationLogic]），
+ * 状态见 [PlayerUiState.phase]，转移见 [reduce]），
  * 以及选集/换源底部面板的显隐与线路/集切换（[selectLine]、[selectEpisode]）。
  *
  * 播放结束（STATE_ENDED）交给 [PlayerLogic.onPlaybackEnded] 状态机：自动下一集
@@ -541,14 +541,14 @@ class PlayerController(
     ): PresentationDecision {
         lastKnownIsMultiWindow = isMultiWindow
         val current = _state.value
-        var decision = PlayerPresentationLogic.reduce(current.phase, event)
+        var decision = reduce(current.phase, event)
         if (decision.request != OrientationRequest.None && isMultiWindow) {
-            decision = PlayerPresentationLogic.reduce(
+            decision = reduce(
                 decision.phase,
                 PlayerPresentationEvent.OrientationChanged(decision.request == OrientationRequest.Landscape),
             )
             if (decision.phase == PlayerPhase.Collapsing) {
-                decision = PlayerPresentationLogic.reduce(
+                decision = reduce(
                     decision.phase,
                     PlayerPresentationEvent.CollapseFinished,
                 )
