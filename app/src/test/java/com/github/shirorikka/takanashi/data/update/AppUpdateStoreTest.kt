@@ -73,6 +73,29 @@ class AppUpdateStoreTest {
     }
 
     @Test
+    fun readsAndWritesRunOffTheCallerThread() = runTest {
+        val fake = FakeSharedPreferences()
+        val store = SharedPrefsAppUpdateStore(fake)
+        val callerThread = Thread.currentThread().name
+
+        store.saveAutoCheckEnabled(false)
+        store.saveSkippedVersion("2.0.0")
+        store.loadAutoCheckEnabled()
+        store.loadSkippedVersion()
+
+        assertTrue(fake.readThreads.isNotEmpty())
+        assertTrue(fake.commitThreads.isNotEmpty())
+        assertTrue(
+            "reads ran on caller thread: ${fake.readThreads}",
+            fake.readThreads.none { it == callerThread },
+        )
+        assertTrue(
+            "writes ran on caller thread: ${fake.commitThreads}",
+            fake.commitThreads.none { it == callerThread },
+        )
+    }
+
+    @Test
     fun inMemoryStoreWorksForTestsAndNormalizesSkippedVersion() = runTest {
         val store = InMemoryAppUpdateStore()
 
