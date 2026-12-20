@@ -2,6 +2,7 @@ package com.github.shirorikka.takanashi.ui.screens
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -11,8 +12,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -28,6 +31,8 @@ import com.github.shirorikka.takanashi.ui.settings.AppInfo
 import com.github.shirorikka.takanashi.ui.settings.CacheClearResult
 import com.github.shirorikka.takanashi.ui.settings.SettingsController
 import com.github.shirorikka.takanashi.ui.theme.TakanashiTokens
+import com.github.shirorikka.takanashi.ui.update.AppUpdateController
+import com.github.shirorikka.takanashi.ui.update.updateCheckFeedback
 
 /**
  * “我的”页：观看足迹 + 规则管理 hero 瓦片 + 外观 / 播放 / 投屏 / 缓存 / 关于分组。
@@ -37,6 +42,7 @@ import com.github.shirorikka.takanashi.ui.theme.TakanashiTokens
 fun MineScreen(
     ruleController: RuleManagementController,
     settingsController: SettingsController,
+    appUpdateController: AppUpdateController,
     appInfo: AppInfo,
     favoriteCount: Int = 0,
     historyCount: Int = 0,
@@ -46,6 +52,8 @@ fun MineScreen(
     val ruleState by ruleController.state.collectAsState()
     val appearance by settingsController.appearance.collectAsState()
     val cacheResult by settingsController.cacheClearResult.collectAsState()
+    val updateState by appUpdateController.state.collectAsState()
+    val checkFeedback = updateCheckFeedback(updateState.checking, updateState.feedback)
 
     LazyColumn(
         modifier = Modifier
@@ -128,33 +136,55 @@ fun MineScreen(
         }
         item {
             MineGroup(title = stringResource(R.string.mine_about_section)) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Text(
-                        text = appInfo.name,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = stringResource(R.string.mine_about_description),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    if (appInfo.versionName.isNotBlank()) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
                         Text(
-                            text = stringResource(
-                                R.string.mine_about_version,
-                                appInfo.versionName,
-                                appInfo.versionCode,
-                            ),
+                            text = appInfo.name,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = stringResource(R.string.mine_about_description),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        if (appInfo.versionName.isNotBlank()) {
+                            Text(
+                                text = stringResource(
+                                    R.string.mine_about_version,
+                                    appInfo.versionName,
+                                    appInfo.versionCode,
+                                ),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
+                    HorizontalDivider()
+                    MineRow(
+                        title = stringResource(R.string.mine_update_check),
+                        subtitle = checkFeedback?.text ?: stringResource(R.string.mine_update_check_hint),
+                        subtitleColor = checkFeedback?.takeIf { it.isError }?.let { MaterialTheme.colorScheme.error },
+                        onClick = {
+                            if (!updateState.checking) appUpdateController.checkManually()
+                        },
+                    )
+                    HorizontalDivider()
+                    MineRow(
+                        title = stringResource(R.string.mine_update_auto_check),
+                        subtitle = stringResource(R.string.mine_update_auto_check_hint),
+                        trailing = {
+                            Switch(
+                                checked = updateState.autoCheckEnabled,
+                                onCheckedChange = appUpdateController::setAutoCheckEnabled,
+                            )
+                        },
+                    )
                 }
             }
         }
@@ -261,6 +291,8 @@ private fun MineRow(
     title: String,
     subtitle: String,
     onClick: (() -> Unit)? = null,
+    subtitleColor: Color? = null,
+    trailing: (@Composable () -> Unit)? = null,
 ) {
     Row(
         modifier = Modifier
@@ -282,8 +314,13 @@ private fun MineRow(
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = subtitleColor ?: MaterialTheme.colorScheme.onSurfaceVariant,
             )
+        }
+        trailing?.let { content ->
+            Box(modifier = Modifier.padding(start = 12.dp)) {
+                content()
+            }
         }
     }
 }

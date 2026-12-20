@@ -47,6 +47,10 @@
     <string name="mine_about_section">关于</string>
     <string name="mine_about_version">版本 %1$s (%2$d)</string>
     <string name="mine_about_description">规则仓库驱动的 Android 影视聚合播放器：不内置任何规则与播放源，由用户从独立规则仓库安装规则后搜索与播放。</string>
+    <string name="mine_update_check">检查更新</string>
+    <string name="mine_update_check_hint">检查是否有新版本</string>
+    <string name="mine_update_auto_check">自动检查更新</string>
+    <string name="mine_update_auto_check_hint">冷启动后自动检查新版本，失败时不打扰</string>
 
     <string name="config_url_label">配置 URL</string>
     <string name="config_save_url">保存并生效</string>
