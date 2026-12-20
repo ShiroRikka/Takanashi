@@ -32,6 +32,10 @@ object UpdateAssetPolicy {
     /**
      * 解析下载完成后应校验的 SHA-256 小写十六进制。
      *
+     * 注意：[AppUpdateChecker] 出于信任边界考虑**故意不调用**本方法，只使用直连 GitHub API
+     * 返回的 `digest` 字段；来自镜像 / Release 资产的 `build-metadata.json` 回退值不可作为
+     * 下载依据。本方法保留给需要离线解析构建元数据的场景。
+     *
      * @param buildMetadata Release 的 `build-metadata.json` 解析结果（可为 null）
      */
     fun resolveExpectedSha256(asset: ReleaseAsset, buildMetadata: ReleaseBuildMetadata?): String? {

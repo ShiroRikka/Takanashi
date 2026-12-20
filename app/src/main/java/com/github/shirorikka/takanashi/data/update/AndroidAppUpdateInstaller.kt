@@ -24,11 +24,9 @@ class AndroidAppUpdateInstaller(
     override fun startInstall(filePath: String, versionName: String): InstallStartResult {
         val file = File(filePath)
         val sdkInt = Build.VERSION.SDK_INT
-        val canRequestPackageInstalls = if (sdkInt >= 26) {
-            appContext.packageManager.canRequestPackageInstalls()
-        } else {
-            true
-        }
+        // minSdk 为 35，canRequestPackageInstalls() 始终可调用；是否检查该权限统一由
+        // InstallActionPolicy.decide（SDK 26+ 判定）决定，这里不再重复 sdkInt 分支。
+        val canRequestPackageInstalls = appContext.packageManager.canRequestPackageInstalls()
         return when (
             InstallLaunchPolicy.decide(
                 sdkInt = sdkInt,
@@ -50,15 +48,16 @@ class AndroidAppUpdateInstaller(
                 }
             }
             InstallLaunch.StartInstaller -> {
-                val authority = InstallLaunchPolicy.fileProviderAuthority(appContext.packageName)
-                val uri = FileProvider.getUriForFile(appContext, authority, file)
-                val intent = Intent(Intent.ACTION_VIEW)
-                    .setDataAndType(uri, InstallLaunchPolicy.APK_MIME_TYPE)
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
                 try {
+                    val authority = InstallLaunchPolicy.fileProviderAuthority(appContext.packageName)
+                    val uri = FileProvider.getUriForFile(appContext, authority, file)
+                    val intent = Intent(Intent.ACTION_VIEW)
+                        .setDataAndType(uri, InstallLaunchPolicy.APK_MIME_TYPE)
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
                     appContext.startActivity(intent)
                     InstallStartResult.StartedInstaller
                 } catch (_: Exception) {
+                    // FileProvider 路径非法或无法拉起安装器时按拉起失败处理，不让控制器崩溃
                     InstallStartResult.LaunchFailed
                 }
             }

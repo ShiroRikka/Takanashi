@@ -20,12 +20,7 @@ object SkippedVersionPolicy {
         if (normalizedSkipped == normalizedRemote) return true
         val skippedParts = ReleaseVersionPolicy.parseVersionParts(normalizedSkipped) ?: return false
         val remoteParts = ReleaseVersionPolicy.parseVersionParts(normalizedRemote) ?: return false
-        val size = maxOf(skippedParts.size, remoteParts.size)
-        for (index in 0 until size) {
-            val skippedPart = skippedParts.getOrElse(index) { 0 }
-            val remotePart = remoteParts.getOrElse(index) { 0 }
-            if (remotePart != skippedPart) return remotePart < skippedPart
-        }
-        return true
+        // 远端不高于跳过版本即抑制（相等也抑制），只有严格更高的版本才重新提示
+        return ReleaseVersionPolicy.compareVersionParts(remoteParts, skippedParts) <= 0
     }
 }

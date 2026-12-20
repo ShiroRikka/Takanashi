@@ -508,11 +508,13 @@ class AppUpdateControllerTest {
     @Test
     fun startingDownloadClearsSkippedVersionRecord() = runTest {
         val store = InMemoryAppUpdateStore(initialSkippedVersion = "2.0.0")
-        val controller = controller(store = store)
+        val controller = controller(store = store, checker = ScriptedChecker(updateAvailable("2.0.0")))
         controller.start()
         advanceUntilIdle()
+        controller.checkManually()
+        advanceUntilIdle()
 
-        controller.onDownloadStarted()
+        controller.startDownload()
         advanceUntilIdle()
 
         assertNull(controller.state.value.skippedVersion)
@@ -652,7 +654,10 @@ class AppUpdateControllerTest {
                 throw IllegalStateException("disk full")
             }
         }
-        val controller = controller(store = failingStore, checker = ScriptedChecker(updateAvailable("2.0.0")))
+        val controller = controller(
+            store = failingStore,
+            checker = ScriptedChecker(updateAvailable("2.0.0"), updateAvailable("2.0.0")),
+        )
         controller.start()
         advanceUntilIdle()
         controller.checkManually()
@@ -663,7 +668,10 @@ class AppUpdateControllerTest {
         assertEquals("2.0.0", controller.state.value.skippedVersion)
         assertNull(controller.state.value.prompt)
 
-        controller.onDownloadStarted()
+        // 重新检查拿到弹窗后再开始下载：清除跳过记录同样不因持久化失败而崩溃或回滚
+        controller.checkManually()
+        advanceUntilIdle()
+        controller.startDownload()
         advanceUntilIdle()
         assertNull(controller.state.value.skippedVersion)
     }

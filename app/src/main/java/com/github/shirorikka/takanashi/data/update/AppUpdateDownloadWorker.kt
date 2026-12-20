@@ -201,7 +201,7 @@ class AppUpdateDownloadWorker(
             expectedSha256 = expectedSha256,
             expectedBytes = expectedBytes,
         )
-        if (error != null) return failedResult(versionName, error)
+        if (error != null) return failedResult(versionName, error.message)
 
         return Result.success(
             Data.Builder()
@@ -213,7 +213,16 @@ class AppUpdateDownloadWorker(
         )
     }
 
-    /** 依次尝试候选地址；返回 null 表示下载并校验成功，否则返回最终错误文案。 */
+    /**
+     * 下载失败信息：用户可读文案 + 是否永久失败（永久失败不再尝试后续候选地址，
+     * 由校验策略的 [DownloadVerificationPolicy.Rejection] 判定，不依赖文案字符串比较）。
+     */
+    private data class DownloadFailure(
+        val message: String,
+        val permanent: Boolean = false,
+    )
+
+    /** 依次尝试候选地址；返回 null 表示下载并校验成功，否则返回最终错误。 */
     private suspend fun downloadWithFallback(
         versionName: String,
         candidateUrls: List<String>,
@@ -222,19 +231,19 @@ class AppUpdateDownloadWorker(
         targetFile: File,
         expectedSha256: String,
         expectedBytes: Long,
-    ): String? {
-        var lastError = "下载失败，请重试"
+    ): DownloadFailure? {
+        var lastError = DownloadFailure("下载失败，请重试")
         for (url in candidateUrls) {
             val error = try {
                 downloadFrom(url, versionName, fileName, partFile, targetFile, expectedSha256, expectedBytes)
             } catch (cause: CancellationException) {
                 throw cause
             } catch (_: Exception) {
-                "下载失败，请重试"
+                DownloadFailure("下载失败，请重试")
             }
             if (error == null) return null
             lastError = error
-            if (isPermanentError(error)) return error
+            if (error.permanent) return error
         }
         return lastError
     }
@@ -247,7 +256,7 @@ class AppUpdateDownloadWorker(
         targetFile: File,
         expectedSha256: String,
         expectedBytes: Long,
-    ): String? {
+    ): DownloadFailure? {
         val client = DownloadHttpClient.client
         val existingBytes = if (partFile.exists()) partFile.length() else 0L
         val builder = Request.Builder().url(url)
@@ -260,20 +269,20 @@ class AppUpdateDownloadWorker(
                 contentRangeStart = DownloadResumePolicy.parseContentRangeStart(result.header("Content-Range")),
             )
             if (disposition == DownloadResumePolicy.ResponseDisposition.FAIL) {
-                return "下载失败，请重试"
+                return DownloadFailure("下载失败，请重试")
             }
             val total = DownloadResumePolicy.parseContentRangeTotal(result.header("Content-Range"))
                 ?: result.body?.contentLength()?.takeIf { it > 0L }
             DownloadVerificationPolicy.checkTotalSize(total)?.let { reason ->
                 partFile.delete()
-                return DownloadVerificationPolicy.messageFor(reason)
+                return failureFor(reason)
             }
             if (disposition == DownloadResumePolicy.ResponseDisposition.RESTART_FROM_ZERO) {
                 partFile.delete()
             }
             val append = disposition == DownloadResumePolicy.ResponseDisposition.APPEND_FROM_EXISTING &&
                 partFile.exists()
-            val body = result.body ?: return "下载失败，请重试"
+            val body = result.body ?: return DownloadFailure("下载失败，请重试")
             var written = if (append) partFile.length() else 0L
             var lastReported = -1L
             var lastPercent: Int? = null
@@ -302,7 +311,7 @@ class AppUpdateDownloadWorker(
             }
             if (oversized) {
                 partFile.delete()
-                return DownloadVerificationPolicy.messageFor(DownloadVerificationPolicy.Rejection.SizeCapExceeded)
+                return failureFor(DownloadVerificationPolicy.Rejection.SizeCapExceeded)
             }
             val totalForProgress = total ?: expectedBytes
             reportProgress(versionName, fileName, written, totalForProgress, lastPercent)
@@ -316,7 +325,7 @@ class AppUpdateDownloadWorker(
         )
         if (verification is DownloadVerificationPolicy.Result.Rejected) {
             partFile.delete()
-            return verification.message
+            return failureFor(verification.reason)
         }
         if (targetFile.exists()) targetFile.delete()
         if (!partFile.renameTo(targetFile)) {
@@ -355,10 +364,20 @@ class AppUpdateDownloadWorker(
         return percent
     }
 
-    private fun isPermanentError(message: String): Boolean =
-        message == DownloadVerificationPolicy.messageFor(DownloadVerificationPolicy.Rejection.SizeCapExceeded) ||
-            message == DownloadVerificationPolicy.messageFor(DownloadVerificationPolicy.Rejection.Sha256Mismatch) ||
-            message == DownloadVerificationPolicy.messageFor(DownloadVerificationPolicy.Rejection.SizeMismatch)
+    /** 按结构化拒绝原因映射失败信息；大小/完整性类拒绝为永久失败，不重试其它候选地址。 */
+    private fun failureFor(reason: DownloadVerificationPolicy.Rejection): DownloadFailure {
+        val permanent = when (reason) {
+            DownloadVerificationPolicy.Rejection.SizeCapExceeded,
+            DownloadVerificationPolicy.Rejection.Sha256Mismatch,
+            DownloadVerificationPolicy.Rejection.SizeMismatch,
+            -> true
+            DownloadVerificationPolicy.Rejection.MissingDigest -> false
+        }
+        return DownloadFailure(
+            message = DownloadVerificationPolicy.messageFor(reason),
+            permanent = permanent,
+        )
+    }
 
     private fun failedResult(versionName: String, message: String): Result = Result.failure(
         Data.Builder()

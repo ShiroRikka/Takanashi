@@ -31,17 +31,25 @@ object ReleaseVersionPolicy {
         return parts.takeIf { it.isNotEmpty() }
     }
 
+    /**
+     * 比较两个版本数值段（缺段补零）：[left] 大于 [right] 返回正数，小于返回负数，相等返回 0。
+     * 供本策略与 [SkippedVersionPolicy] 共用。
+     */
+    internal fun compareVersionParts(left: List<Int>, right: List<Int>): Int {
+        val size = maxOf(left.size, right.size)
+        for (index in 0 until size) {
+            val leftPart = left.getOrElse(index) { 0 }
+            val rightPart = right.getOrElse(index) { 0 }
+            if (leftPart != rightPart) return leftPart.compareTo(rightPart)
+        }
+        return 0
+    }
+
     /** 远端 `versionName` 是否严格高于本地 `versionName`（`x.y.z` 数值比较，缺段补零）。 */
     fun isRemoteNewer(localVersion: String, remoteVersion: String): Boolean {
         val local = parseVersionParts(localVersion) ?: return false
         val remote = parseVersionParts(remoteVersion) ?: return false
-        val size = maxOf(local.size, remote.size)
-        for (index in 0 until size) {
-            val localPart = local.getOrElse(index) { 0 }
-            val remotePart = remote.getOrElse(index) { 0 }
-            if (localPart != remotePart) return remotePart > localPart
-        }
-        return false
+        return compareVersionParts(remote, local) > 0
     }
 
     /**
