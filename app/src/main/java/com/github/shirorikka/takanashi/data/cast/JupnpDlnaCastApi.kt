@@ -4,8 +4,12 @@ import android.content.Context
 import android.util.Log
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.launch
 import org.jupnp.UpnpService
 import org.jupnp.UpnpServiceImpl
 import org.jupnp.android.AndroidRouter
@@ -71,26 +75,42 @@ class JupnpDlnaCastApi private constructor(context: Context) : DlnaCastApi {
         }
     }
 
-    override suspend fun discover(timeoutMillis: Long): List<CastDevice> = withContext(Dispatchers.IO) {
+    /**
+     * 发现窗口内每次设备加入或移除都发射最新累积列表，[timeoutMillis] 到期或
+     * 收集被取消时完成；初始化或搜索失败时以空列表结束，按"未发现设备"处理。
+     */
+    override fun discover(timeoutMillis: Long): Flow<List<CastDevice>> = channelFlow {
         val upnpService = try {
             upnpService()
         } catch (cause: Exception) {
             Log.w(TAG, "jUPnP 协议栈初始化失败，按未发现设备处理", cause)
-            return@withContext emptyList()
+            send(emptyList())
+            return@channelFlow
         }
-        val registry = upnpService.registry ?: return@withContext emptyList()
+        val registry = upnpService.registry
+        if (registry == null) {
+            send(emptyList())
+            return@channelFlow
+        }
         val collector = DiscoveryCollector()
+        /** 回调在 jUPnP 线程上触发；非阻塞投递，合并积压时只保留最新快照。 */
+        fun offerSnapshot() {
+            trySend(collector.snapshot())
+        }
         val listener = object : RegistryListener {
             override fun remoteDeviceAdded(registry: Registry, device: RemoteDevice) {
                 collector.add(device)
+                offerSnapshot()
             }
 
             override fun remoteDeviceUpdated(registry: Registry, device: RemoteDevice) {
                 collector.add(device)
+                offerSnapshot()
             }
 
             override fun remoteDeviceRemoved(registry: Registry, device: RemoteDevice) {
                 collector.remove(device)
+                offerSnapshot()
             }
 
             override fun remoteDeviceDiscoveryStarted(registry: Registry, device: RemoteDevice) = Unit
@@ -113,18 +133,23 @@ class JupnpDlnaCastApi private constructor(context: Context) : DlnaCastApi {
         try {
             // 上一个发现窗口已注册、仍在线的设备不会再次触发 added：先补收当前快照
             registry.remoteDevices.forEach(collector::add)
+            send(collector.snapshot())
             upnpService.controlPoint.search()
-            delay(timeoutMillis)
+            launch {
+                delay(timeoutMillis)
+                close()
+            }
+            // 挂起直到窗口到期（close）或收集被取消；之后由 finally 移除监听
+            awaitClose()
         } catch (cause: CancellationException) {
             throw cause
         } catch (cause: Exception) {
             Log.w(TAG, "jUPnP 设备发现失败，按未发现设备处理", cause)
-            return@withContext emptyList()
+            send(emptyList())
         } finally {
             registry.removeListener(listener)
         }
-        collector.snapshot()
-    }
+    }.flowOn(Dispatchers.IO)
 
     /**
      * AVTransport 推送编排（SetAVTransportURI + Play）由后续票实现；在此之前

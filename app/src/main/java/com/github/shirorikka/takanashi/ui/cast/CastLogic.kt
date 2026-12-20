@@ -33,7 +33,7 @@ data class ActiveCast(
  *
  * @param sheetVisible 投屏面板是否展开（设备选择列表）。
  * @param discovering 正在搜索局域网内的投屏设备。
- * @param devices 已发现的投屏设备，电视优先。
+ * @param devices 已发现的投屏设备，按设备名稳定排序。
  * @param noDevicesFound 搜索已完成但一台设备都没发现——UI 显示明确提示而非空白。
  * @param mode 用户在投屏入口选择的投屏方式；默认直投，选择在本次会话内保留。
  * @param casting 正在把地址推给某台设备。
@@ -111,18 +111,26 @@ object CastLogic {
     }
 
     /**
-     * 发现完成：电视优先；有电视时只列电视——路由器、媒体服务器等非渲染器
-     * 设备也会被 SSDP 搜出来，列出来只会让用户点到必然失败的条目。
-     * 一台电视都没有时退回全部设备，避免误判"未发现设备"。
+     * 发现窗口内设备列表累积更新：更新 [CastUiState.devices]（按设备名排序），
+     * 保持"发现中"——是否"未发现设备"要等窗口结束由 [discovered] 判定。
+     * 设备准入由协议层按 AVTransport 服务负责，这里不再按设备类型过滤。
+     */
+    fun discoveryUpdated(state: CastUiState, devices: List<CastDevice>): CastUiState =
+        state.copy(
+            devices = devices.sortedWith(DEVICE_ORDER),
+            noDevicesFound = false,
+        )
+
+    /**
+     * 发现窗口结束：停止"发现中"，列表按设备名稳定排序；一台设备都没有时
+     * 才置 [CastUiState.noDevicesFound]，提示用户检查局域网。
      */
     fun discovered(state: CastUiState, devices: List<CastDevice>): CastUiState {
         val ordered = devices.sortedWith(DEVICE_ORDER)
-        val renderers = ordered.filter { it.isTv }
-        val shown = renderers.ifEmpty { ordered }
         return state.copy(
             discovering = false,
-            devices = shown,
-            noDevicesFound = shown.isEmpty(),
+            devices = ordered,
+            noDevicesFound = ordered.isEmpty(),
         )
     }
 
@@ -201,7 +209,7 @@ object CastLogic {
         relayUnavailable = false,
     )
 
-    /** 电视优先，其次按设备名；避免每次发现顺序抖动导致列表跳动。 */
+    /** 按设备名排序，同名再按 UDN；避免每次发现顺序抖动导致列表跳动。 */
     private val DEVICE_ORDER: Comparator<CastDevice> =
-        compareByDescending<CastDevice> { it.isTv }.thenBy { it.name }
+        compareBy<CastDevice> { it.name }.thenBy { it.id }
 }
