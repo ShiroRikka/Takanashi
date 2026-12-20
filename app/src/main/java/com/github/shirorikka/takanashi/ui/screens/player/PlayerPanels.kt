@@ -50,6 +50,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -58,6 +59,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
@@ -91,6 +93,7 @@ private val PANEL_CORNER = 28.dp
 private val PANEL_SCRIM_COLOR = Color(0x99000000)
 private val PANEL_TITLE_ROW_HEIGHT = 44.dp
 private val PANEL_CLOSE_BUTTON_SIZE = 34.dp
+private val PANEL_CLOSE_TOUCH_SIZE = 48.dp
 private val PANEL_CLOSE_ICON_SIZE = 18.dp
 private val PANEL_DRAG_HANDLE_WIDTH = 32.dp
 private val PANEL_DRAG_HANDLE_HEIGHT = 4.dp
@@ -240,9 +243,18 @@ internal fun PlayerPanelScaffold(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    // 视觉 34dp 圆键，命中区 48dp 居中溢出（规格 §1.2）；布局占位仍为 34dp 不撑高 44dp 标题行
                     Box(
                         modifier = Modifier
-                            .size(PANEL_CLOSE_BUTTON_SIZE)
+                            .layout { measurable, constraints ->
+                                val touchPx = PANEL_CLOSE_TOUCH_SIZE.roundToPx()
+                                val visualPx = PANEL_CLOSE_BUTTON_SIZE.roundToPx()
+                                val placeable = measurable.measure(Constraints.fixed(touchPx, touchPx))
+                                layout(visualPx, visualPx) {
+                                    val offset = -(touchPx - visualPx) / 2
+                                    placeable.place(offset, offset)
+                                }
+                            }
                             .clip(CircleShape)
                             .clickable(onClick = onClose),
                         contentAlignment = Alignment.Center,

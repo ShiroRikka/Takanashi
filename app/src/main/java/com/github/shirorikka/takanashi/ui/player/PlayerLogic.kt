@@ -376,8 +376,8 @@ object PlayerLogic {
         if (state.playbackEnded || state.endHandled) return PlaybackEndOutcome.Ignore(state)
         val line = state.currentLine
         val episodeIndex = state.episodeIndex
-        val hasCurrent = line != null && episodeIndex != null && line.episodeAt(episodeIndex) != null
-        if (autoNext && hasCurrent && line != null && episodeIndex != null &&
+        if (autoNext && line != null && episodeIndex != null &&
+            line.episodeAt(episodeIndex) != null &&
             episodeIndex + 1 < line.episodes.size
         ) {
             return PlaybackEndOutcome.AutoAdvance(
