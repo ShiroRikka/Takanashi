@@ -20,10 +20,10 @@ Takanashi 是一款 Android 影视聚合播放器：通过用户导入的 **规�
 
 ## 安装
 
-1. 前往 [GitHub Releases](https://github.com/ShiroRikka/Takanashi/releases/tag/latest-build) 的滚动预发布 `latest-build`。
-2. 下载 `Takanashi-debug.apk` 并安装。
+1. 前往 [GitHub Releases](https://github.com/ShiroRikka/Takanashi/releases) 下载最新正式版 `Takanashi-<版本号>.apk` 并安装（release keystore 签名，可在应用内检查并安装更新）。
+2. 开发构建可前往滚动预发布 [`latest-build`](https://github.com/ShiroRikka/Takanashi/releases/tag/latest-build) 下载 `Takanashi-latest.apk`（与正式版同一 release keystore 签名，可覆盖安装，但滚动替换、不作为应用内更新源）。
 
-说明：这是 debug 签名的开发构建；包名为 `com.github.shirorikka.takanashi`，如曾安装旧版 FreeTV，请先卸载旧版再安装（数据不继承、不迁移）。
+说明：包名为 `com.github.shirorikka.takanashi`，如曾安装旧版 FreeTV，请先卸载旧版再安装（数据不继承、不迁移）；此前装过 debug 签名 `latest-build` 的设备需卸载重装一次。
 
 ## 首次使用与规则仓库
 

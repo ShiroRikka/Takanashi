@@ -110,6 +110,12 @@ class MainActivity : ComponentActivity() {
         settingsController.start()
         val appInfo = loadAppInfo(this)
 
+        // 应用更新控制器为进程级单例（持有于 TakanashiApplication）：Activity 旋转/重建不会
+        // 重复构造控制器或重复订阅 WorkManager 下载事件流；start()/onColdStart() 均幂等。
+        val appUpdateController = (application as TakanashiApplication).appUpdateController
+        appUpdateController.start()
+        appUpdateController.onColdStart()
+
         setContent {
             val appearance by settingsController.appearance.collectAsState()
             TakanashiTheme(
@@ -132,6 +138,7 @@ class MainActivity : ComponentActivity() {
                     playerController = playerController,
                     castController = castController,
                     settingsController = settingsController,
+                    appUpdateController = appUpdateController,
                     appInfo = appInfo,
                 )
             }
