@@ -537,6 +537,32 @@ class AppUpdateControllerTest {
     }
 
     @Test
+    fun manualCheckUpToDateClosesStalePromptButFailureKeepsIt() = runTest {
+        val checker = ScriptedChecker(
+            updateAvailable("2.0.0"),
+            AppUpdateCheckResult.Failure(AppUpdateFailureReason.Network),
+            AppUpdateCheckResult.UpToDate(UpToDateReason.AlreadyLatest),
+        )
+        val controller = controller(checker = checker)
+        controller.start()
+        advanceUntilIdle()
+
+        controller.checkManually()
+        advanceUntilIdle()
+        assertEquals("2.0.0", controller.state.value.prompt?.release?.versionName)
+
+        controller.checkManually()
+        advanceUntilIdle()
+        assertEquals("2.0.0", controller.state.value.prompt?.release?.versionName)
+        assertTrue(controller.state.value.feedback is AppUpdateCheckResult.Failure)
+
+        controller.checkManually()
+        advanceUntilIdle()
+        assertNull(controller.state.value.prompt)
+        assertTrue(controller.state.value.feedback is AppUpdateCheckResult.UpToDate)
+    }
+
+    @Test
     fun manualCheckDoesNotConsumeAutoCheckGate() = runTest {
         val checker = ScriptedChecker(
             updateAvailable("2.0.0"),

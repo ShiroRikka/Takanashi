@@ -72,17 +72,18 @@ class SharedPrefsAppUpdateStore(
         }
     }
 
-    private fun normalizeSkippedVersion(raw: String?): String? {
-        val trimmed = raw?.trim().orEmpty()
-        if (trimmed.isEmpty()) return null
-        return ReleaseVersionPolicy.normalizeVersion(trimmed).takeIf(String::isNotEmpty)
-    }
-
     companion object {
         const val KEY_AUTO_CHECK_ENABLED = "auto_check_enabled"
         const val KEY_SKIPPED_VERSION = "skipped_version"
         const val DEFAULT_AUTO_CHECK_ENABLED = true
     }
+}
+
+/** 归一化跳过版本：去空白与 `v` 前缀，空串视为未跳过（null）。 */
+private fun normalizeSkippedVersion(raw: String?): String? {
+    val trimmed = raw?.trim().orEmpty()
+    if (trimmed.isEmpty()) return null
+    return ReleaseVersionPolicy.normalizeVersion(trimmed).takeIf(String::isNotEmpty)
 }
 
 /** 测试与预览用的内存实现。 */
@@ -104,11 +105,5 @@ class InMemoryAppUpdateStore(
 
     override suspend fun saveSkippedVersion(version: String?) {
         skippedVersion = normalizeSkippedVersion(version)
-    }
-
-    private fun normalizeSkippedVersion(raw: String?): String? {
-        val trimmed = raw?.trim().orEmpty()
-        if (trimmed.isEmpty()) return null
-        return ReleaseVersionPolicy.normalizeVersion(trimmed).takeIf(String::isNotEmpty)
     }
 }

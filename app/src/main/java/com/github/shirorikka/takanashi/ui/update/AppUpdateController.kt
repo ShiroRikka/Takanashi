@@ -225,7 +225,8 @@ class AppUpdateController(
             current.copy(
                 checking = false,
                 feedback = result,
-                prompt = promptFor(result, current),
+                // 已是最新时关闭过期弹窗；失败时保留已有弹窗（避免一次网络抖动关掉可下载的新版本）
+                prompt = promptFor(result, current) ?: if (result is AppUpdateCheckResult.UpToDate) null else current.prompt,
             )
         }
     }
