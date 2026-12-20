@@ -10,16 +10,24 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -42,14 +50,198 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.github.shirorikka.takanashi.R
 import com.github.shirorikka.takanashi.ui.player.CastStopHint
+import com.github.shirorikka.takanashi.ui.player.EndedHintCopy
+import com.github.shirorikka.takanashi.ui.player.EndedTitleCopy
+import com.github.shirorikka.takanashi.ui.player.PlayerChromePolicy
 import com.github.shirorikka.takanashi.ui.player.PlayerGestureHud
+import com.github.shirorikka.takanashi.ui.player.PlayerIcon
+import com.github.shirorikka.takanashi.ui.player.PlayerIconKind
 import com.github.shirorikka.takanashi.ui.player.PlayerLogic
 import com.github.shirorikka.takanashi.ui.theme.LocalReduceMotion
 import kotlin.math.abs
 
+/** 三态覆盖层统一遮罩（规格 §1.2 / §5.7：黑 72%）。 */
+private val OVERLAY_SCRIM_COLOR = Color(0xB8000000)
+
+/** 覆盖层卡片几何与徽标 / 按钮尺寸（规格 §1.2 / §5.7）。 */
+private val OVERLAY_CARD_MAX_WIDTH = 320.dp
+private val OVERLAY_CARD_SIDE_MARGIN = 24.dp
+private val OVERLAY_CARD_CORNER_RADIUS = 28.dp
+private val OVERLAY_CARD_PADDING = 20.dp
+private val OVERLAY_CARD_SPACING = 12.dp
+private val OVERLAY_BADGE_SIZE = 40.dp
+private val OVERLAY_BADGE_ICON_SIZE = 26.dp
+private val OVERLAY_BUTTON_ICON_SIZE = 18.dp
+private val OVERLAY_BUTTON_ICON_GAP = 8.dp
+
+/** 覆盖层动作按钮样式（规格 §5.7：filled / tonal / text）。 */
+private enum class OverlayButtonStyle { Filled, Tonal, Text }
+
 /**
- * 播放结束覆盖层：本集播完且没有自动切到下一集（已到最后一集或关闭“自动下一集”）时展示。
- * 全屏遮罩吞掉下层点击与手势，只提供“重播”（从头播放本集）与“返回”。
+ * 三态覆盖层统一外壳（规格 §5.7）：黑 72% 全屏遮罩吞掉下层点击与手势，
+ * 居中卡片（圆角 28dp、`surfaceContainerHigh`、elevation 0、内边距 20dp、
+ * 行距 12dp、宽 `min(屏宽 − 48dp, 320dp)`）承载徽标、标题、说明与动作按钮。
+ */
+@Composable
+private fun PlayerOverlayCard(
+    badgeKind: PlayerIconKind,
+    badgeBackground: Color,
+    badgeTint: Color,
+    title: String,
+    hint: String,
+    actions: @Composable ColumnScope.() -> Unit,
+) {
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(OVERLAY_SCRIM_COLOR)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {},
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        val cardWidth = (maxWidth - OVERLAY_CARD_SIDE_MARGIN * 2)
+            .coerceIn(0.dp, OVERLAY_CARD_MAX_WIDTH)
+        Surface(
+            modifier = Modifier.width(cardWidth),
+            shape = RoundedCornerShape(OVERLAY_CARD_CORNER_RADIUS),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            tonalElevation = 0.dp,
+            shadowElevation = 0.dp,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(OVERLAY_CARD_PADDING),
+                verticalArrangement = Arrangement.spacedBy(OVERLAY_CARD_SPACING),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(OVERLAY_BADGE_SIZE)
+                        .background(badgeBackground, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    PlayerIcon(
+                        kind = badgeKind,
+                        size = OVERLAY_BADGE_ICON_SIZE,
+                        tint = badgeTint,
+                        contentDescription = null,
+                    )
+                }
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    textAlign = TextAlign.Center,
+                )
+                Text(
+                    text = hint,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+                actions()
+            }
+        }
+    }
+}
+
+/** 覆盖层动作按钮（规格 §5.7）：带文字的按钮，前置图标 18dp 装饰（CD null）。 */
+@Composable
+private fun OverlayActionButton(
+    text: String,
+    onClick: () -> Unit,
+    style: OverlayButtonStyle,
+    modifier: Modifier = Modifier,
+    icon: PlayerIconKind? = null,
+) {
+    val content: @Composable RowScope.() -> Unit = {
+        if (icon != null) {
+            PlayerIcon(
+                kind = icon,
+                size = OVERLAY_BUTTON_ICON_SIZE,
+                contentDescription = null,
+            )
+            Spacer(modifier = Modifier.width(OVERLAY_BUTTON_ICON_GAP))
+        }
+        Text(text = text)
+    }
+    when (style) {
+        OverlayButtonStyle.Filled -> Button(onClick = onClick, modifier = modifier, content = content)
+        OverlayButtonStyle.Tonal -> FilledTonalButton(onClick = onClick, modifier = modifier, content = content)
+        OverlayButtonStyle.Text -> TextButton(onClick = onClick, modifier = modifier, content = content)
+    }
+}
+
+/**
+ * 单线路播放失败覆盖层（规格 §5.7）：`error` 徽标 + 标题/说明 + 固定顺序三键：
+ * 重试并切换线路（filled + refresh）、重试当前集（tonal + refresh）、返回（text）。
+ */
+@Composable
+internal fun PlaybackErrorOverlay(
+    onRetryAndSwitch: () -> Unit,
+    onRetryCurrent: () -> Unit,
+    onBack: () -> Unit,
+) {
+    PlayerOverlayCard(
+        badgeKind = PlayerIconKind.Error,
+        badgeBackground = MaterialTheme.colorScheme.errorContainer,
+        badgeTint = MaterialTheme.colorScheme.onErrorContainer,
+        title = stringResource(R.string.player_error_title),
+        hint = stringResource(R.string.player_error_hint),
+    ) {
+        OverlayActionButton(
+            text = stringResource(R.string.player_retry_switch_line),
+            onClick = onRetryAndSwitch,
+            style = OverlayButtonStyle.Filled,
+            icon = PlayerIconKind.Refresh,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OverlayActionButton(
+            text = stringResource(R.string.player_retry_current),
+            onClick = onRetryCurrent,
+            style = OverlayButtonStyle.Tonal,
+            icon = PlayerIconKind.Refresh,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OverlayActionButton(
+            text = stringResource(R.string.player_back),
+            onClick = onBack,
+            style = OverlayButtonStyle.Text,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+
+/**
+ * 全部线路失败覆盖层（规格 §5.7）：`error` 徽标 + 标题/说明 + 唯一动作「返回」（filled），
+ * 不再提供切换线路。
+ */
+@Composable
+internal fun AllLinesFailedOverlay(onBack: () -> Unit) {
+    PlayerOverlayCard(
+        badgeKind = PlayerIconKind.Error,
+        badgeBackground = MaterialTheme.colorScheme.errorContainer,
+        badgeTint = MaterialTheme.colorScheme.onErrorContainer,
+        title = stringResource(R.string.player_all_lines_failed_title),
+        hint = stringResource(R.string.player_all_lines_failed_hint),
+    ) {
+        OverlayActionButton(
+            text = stringResource(R.string.player_back),
+            onClick = onBack,
+            style = OverlayButtonStyle.Filled,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+
+/**
+ * 播放结束覆盖层（规格 §5.7）：本集播完且没有自动切到下一集时展示。
+ * `replay` 徽标（`primaryContainer` 圆底）；标题与三态 hint 由
+ * [PlayerChromePolicy.resolveEndedCopy] 决定；动作固定「重播」（filled + replay）与「返回」（tonal）。
  */
 @Composable
 internal fun PlaybackEndedOverlay(
@@ -58,126 +250,36 @@ internal fun PlaybackEndedOverlay(
     onReplay: () -> Unit,
     onBack: () -> Unit,
 ) {
-    val hintRes = when {
-        isLastEpisode -> R.string.player_ended_last_hint
-        !autoNextEpisode -> R.string.player_ended_auto_next_off_hint
-        else -> R.string.player_ended_hint
+    val copy = PlayerChromePolicy.resolveEndedCopy(isLastEpisode, autoNextEpisode)
+    val titleRes = when (copy.title) {
+        EndedTitleCopy.Normal -> R.string.player_ended_title
+        EndedTitleCopy.LastEpisode -> R.string.player_ended_last_title
     }
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(0xCC000000))
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = {},
-            ),
-        contentAlignment = Alignment.Center,
-    ) {
-        Column(
-            modifier = Modifier
-                .padding(24.dp)
-                .widthIn(max = 420.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(OVERLAY_PANEL_COLOR)
-                .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Text(
-                text = stringResource(
-                    if (isLastEpisode) R.string.player_ended_last_title
-                    else R.string.player_ended_title,
-                ),
-                style = MaterialTheme.typography.titleMedium,
-                color = Color.White,
-                textAlign = TextAlign.Center,
-            )
-            Text(
-                text = stringResource(hintRes),
-                style = MaterialTheme.typography.bodySmall,
-                color = Color.LightGray,
-                textAlign = TextAlign.Center,
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = onReplay) {
-                    Text(stringResource(R.string.player_replay))
-                }
-                Button(onClick = onBack) {
-                    Text(stringResource(R.string.player_back))
-                }
-            }
-        }
+    val hintRes = when (copy.hint) {
+        EndedHintCopy.Normal -> R.string.player_ended_hint
+        EndedHintCopy.LastEpisode -> R.string.player_ended_last_hint
+        EndedHintCopy.AutoNextOff -> R.string.player_ended_auto_next_off_hint
     }
-}
-
-@Composable
-internal fun PlaybackErrorOverlay(
-    onRetryAndSwitch: () -> Unit,
-    onRetryCurrent: () -> Unit,
-    onBack: () -> Unit,
-) {
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(16.dp),
-        contentAlignment = Alignment.BottomCenter,
+    PlayerOverlayCard(
+        badgeKind = PlayerIconKind.Replay,
+        badgeBackground = MaterialTheme.colorScheme.primaryContainer,
+        badgeTint = MaterialTheme.colorScheme.onPrimaryContainer,
+        title = stringResource(titleRes),
+        hint = stringResource(hintRes),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(8.dp))
-                .background(Color(0xCC000000))
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(
-                text = stringResource(R.string.player_error_title),
-                style = MaterialTheme.typography.titleMedium,
-                color = Color.White,
-            )
-            Text(
-                text = stringResource(R.string.player_error_hint),
-                style = MaterialTheme.typography.bodySmall,
-                color = Color.LightGray,
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = onRetryAndSwitch) {
-                    Text(stringResource(R.string.player_retry_switch_line))
-                }
-                Button(onClick = onRetryCurrent) { Text(stringResource(R.string.player_retry_current)) }
-                Button(onClick = onBack) { Text(stringResource(R.string.player_back)) }
-            }
-        }
-    }
-}
-
-@Composable
-internal fun AllLinesFailedOverlay(onBack: () -> Unit) {
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(0xEE000000)),
-        contentAlignment = Alignment.Center,
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.padding(24.dp),
-        ) {
-            Text(
-                text = stringResource(R.string.player_all_lines_failed_title),
-                style = MaterialTheme.typography.titleMedium,
-                color = Color.White,
-            )
-            Text(
-                text = stringResource(R.string.player_all_lines_failed_hint),
-                style = MaterialTheme.typography.bodySmall,
-                color = Color.LightGray,
-                textAlign = TextAlign.Center,
-            )
-            Button(onClick = onBack) { Text(stringResource(R.string.player_back)) }
-        }
+        OverlayActionButton(
+            text = stringResource(R.string.player_replay),
+            onClick = onReplay,
+            style = OverlayButtonStyle.Filled,
+            icon = PlayerIconKind.Replay,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OverlayActionButton(
+            text = stringResource(R.string.player_back),
+            onClick = onBack,
+            style = OverlayButtonStyle.Tonal,
+            modifier = Modifier.fillMaxWidth(),
+        )
     }
 }
 

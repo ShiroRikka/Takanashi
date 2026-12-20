@@ -549,9 +549,13 @@ fun PlayerScreen(
     // 播放中或投屏中（castActive）才隐藏；暂停、scrub、手势 HUD、任意浮层、控件获焦、
     // 触摸探索、失焦/非 RESUMED、覆盖层均不隐藏；缓冲不延长计时。
     val overlayVisible = state.showError || state.allLinesFailed || state.playbackEnded
-    // 覆盖层出现立即清空停止投屏轻提示（规格 §1.9 / §5.7：覆盖层出现即清空）
+    // 覆盖层出现立即清空手势 HUD 与停止投屏轻提示（规格 §1.9 / §5.7 / §7）
     LaunchedEffect(overlayVisible) {
-        if (overlayVisible) controller.dismissCastStopHint()
+        if (overlayVisible) {
+            gestureHudToken++
+            gestureHud = null
+            controller.dismissCastStopHint()
+        }
     }
     // 中央播放键 / 缓冲指示 / 侧边锁键显隐（规格 §1.6 / §1.7 / §4 唯一真源）
     val showCentralPlayKey = shouldShowCentralPlayKey(
@@ -1242,17 +1246,18 @@ fun PlayerScreen(
         }
 
         // 手势 HUD：seek 用 SeekBubble（目标时间 + ±差值），亮度/音量用居中胶囊；
-        // 拖动时实时更新，松手后停留 600ms 再淡出（锁定时不显示）
+        // 拖动时实时更新，松手后停留 600ms 再淡出（锁定或覆盖层出现时不显示）
         PlayerGestureHudHost(
-            hud = if (state.locked) null else gestureHud,
+            hud = if (state.locked || overlayVisible) null else gestureHud,
             modifier = Modifier.align(Alignment.Center),
         )
 
-        // 播放失败/全部线路失败的覆盖层始终位于最上层，按钮可点击且文案与既有行为一致
+        // 三态覆盖层统一外壳（规格 §5.7）：全部线路失败 > 单线路失败 > 播放结束，
+        // 始终位于最上层；统一黑 72% 遮罩 + 居中卡片，文案与动作分支见各组件。
         when {
-            // 全部线路失败：明确失败提示，用户不会困在错误页
-            state.allLinesFailed -> AllLinesFailedOverlay(onBack)
-            // 单条线路失败：错误 + 一键"重试并切换线路"
+            // 全部线路失败：明确失败提示，仅「返回」一键
+            state.allLinesFailed -> AllLinesFailedOverlay(onBack = onBack)
+            // 单线路失败：错误徽标 + 标题/说明 + 固定顺序三键
             state.showError -> PlaybackErrorOverlay(
                 onRetryAndSwitch = {
                     interactionTick++
@@ -1264,12 +1269,8 @@ fun PlayerScreen(
                 },
                 onBack = onBack,
             )
-        }
-
-        // 播放结束覆盖层：自动下一集未触发（已到最后一集或自动下一集关闭）时展示；
-        // 不自动循环，只提供"重播"与"返回"，并拦截下层控制层/手势的点击
-        if (!state.allLinesFailed && !state.showError && state.playbackEnded) {
-            PlaybackEndedOverlay(
+            // 播放结束：自动下一集未触发（最后一集或自动下一集关闭）时展示「重播」与「返回」
+            state.playbackEnded -> PlaybackEndedOverlay(
                 isLastEpisode = state.isLastEpisode,
                 autoNextEpisode = state.autoNextEpisode,
                 onReplay = {
