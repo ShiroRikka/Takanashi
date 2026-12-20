@@ -15,6 +15,7 @@ media3 = "1.11.1"
 navigationCompose = "2.10.2"
 coil = "2.7.0"
 upnpcast = "v1.3.0"
+materialSymbols = "2.2.1"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -44,6 +45,8 @@ androidx-media3-ui = { group = "androidx.media3", name = "media3-ui", version.re
 coil-compose = { group = "io.coil-kt", name = "coil-compose", version.ref = "coil" }
 # DLNA 控制点（直投）：Maven Central 只到 1.1.2 且无 getPlaybackState，故走 JitPack
 upnpcast = { group = "com.github.yinnho", name = "UPnPCast", version.ref = "upnpcast" }
+# 播放页图标（Material Symbols Rounded Filled，Compose Multiplatform 变体，锁版本 2.2.1）
+icons-material-symbols-rounded-filled-cmp = { group = "com.composables", name = "icons-material-symbols-rounded-filled-cmp", version.ref = "materialSymbols" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
