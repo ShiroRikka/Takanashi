@@ -59,6 +59,11 @@
             android:name=".data.cast.RelayCastService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+        <!-- WorkManager 前台任务（应用更新下载）使用 dataSync 类型前台服务 -->
+        <service
+            android:name="androidx.work.impl.foreground.SystemForegroundService"
+            android:foregroundServiceType="dataSync"
+            tools:node="merge" />
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
