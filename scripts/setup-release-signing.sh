@@ -17,26 +17,32 @@
 # (authenticated with admin rights on the repository). It does not use Gradle
 # or anything else from the build environment.
 #
-# What it does:
-#   1. Checks prerequisites (gh auth, keytool, base64) and shows the target
-#      repository, keystore path and alias.
-#   2. Lists the four repository secrets the release workflows expect:
+# What it does (5 stages):
+#   1. Prerequisites: checks gh auth, keytool, base64, tr and cmp, and shows
+#      the target repository, keystore path and alias.
+#   2. Existing secrets: lists which of the four repository secrets the
+#      release workflows expect are already configured:
 #      RELEASE_KEYSTORE_BASE64, RELEASE_STORE_PASSWORD, RELEASE_KEY_ALIAS,
-#      RELEASE_KEY_PASSWORD, so you know what is already configured.
-#   3. Generates the release keystore (RSA 4096, PKCS12) if needed. Passwords
-#      are typed hidden and handed to keytool through the environment, never
-#      on a command line or in shell history. Keep a backup of the keystore
-#      and passwords: losing them breaks in-place updates for installed apps.
-#   4. Uploads the four secrets with `gh secret set` (values piped on stdin).
-#   5. Verifies with `gh secret list` that all four secrets are visible.
+#      RELEASE_KEY_PASSWORD.
+#   3. Release keystore: generates the release keystore (RSA 4096, PKCS12)
+#      if needed, or unlocks the existing one. Passwords are typed hidden and
+#      handed to keytool through the environment, never on a command line or
+#      in shell history. Keep a backup of the keystore and passwords: losing
+#      them breaks in-place updates for installed apps.
+#   4. Set GitHub secrets: base64-encodes the keystore (with a round-trip
+#      check) and uploads the four secrets with `gh secret set` (values piped
+#      on stdin).
+#   5. Verify secrets: confirms with `gh secret list` that all four secrets
+#      are visible.
 #
 # Re-running is safe: existing secrets and an existing keystore are kept
-# unless you confirm replacing them.
+# unless you confirm replacing them. The wizard writes no files other than
+# the keystore itself.
 
 set -euo pipefail
 
 # ──────────────────────────────────────────────────────────────────────────
-# Wizard library: delightful, consistent UX, identical across every wizard.
+# Wizard helpers: terminal styling and prompt primitives used by run_wizard.
 # ──────────────────────────────────────────────────────────────────────────
 
 if [[ -t 1 ]] && command -v tput >/dev/null 2>&1 && [[ "$(tput colors 2>/dev/null || echo 0)" -ge 8 ]]; then
@@ -46,12 +52,8 @@ else
   BOLD=""; DIM=""; RESET=""; BLUE=""; GREEN=""; YELLOW=""
 fi
 
-# Author sets this at the top of the stages section.
 TOTAL_STAGES=0
-
 _STAGE_INDEX=0
-ENV_FILE="${ENV_FILE:-.env}"
-WRITTEN_ENV=()    # KEYs written to ENV_FILE this run
 WRITTEN_SECRET=() # secret NAMEs set this run
 SKIPPED=()        # things we couldn't do (e.g. gh missing)
 
@@ -85,24 +87,12 @@ stage() {
 
 # say "..." prints a plain instruction line.
 say()  { printf '  %s\n' "$1"; }
-# step "..." is a numbered-feeling action the human takes in the browser.
+# step "..." is an action the wizard takes (or a status fact it found).
 step() { printf '  %s•%s %s\n' "$BLUE" "$RESET" "$1"; }
 note() { printf '  %s%s%s\n' "$DIM" "$1" "$RESET"; }
 warn() { printf '  %s⚠ %s%s\n' "$YELLOW" "$1" "$RESET"; }
 
-# open_url URL opens it in the human's browser, cross-platform incl. WSL.
-open_url() {
-  local url="$1"
-  printf '  %s↗ opening%s %s\n' "$GREEN" "$RESET" "$url"
-  { if   command -v wslview     >/dev/null 2>&1; then wslview "$url"
-    elif command -v explorer.exe >/dev/null 2>&1; then explorer.exe "$url"
-    elif command -v xdg-open    >/dev/null 2>&1; then xdg-open "$url"
-    elif command -v open        >/dev/null 2>&1; then open "$url"
-    else false; fi
-  } >/dev/null 2>&1 || warn "couldn't open a browser, so visit it manually: $url"
-}
-
-# pause "msg" waits for the human to confirm they've done the manual part.
+# pause "msg" waits for the human to confirm they've read the output.
 pause() {
   printf '  %s%s%s ' "$DIM" "${1:-Press Enter to continue}" "$RESET"
   read -r _ || true
@@ -114,79 +104,6 @@ confirm() {
   printf '  %s? %s [y/N] ' "$YELLOW" "$1"
   read -r reply || true
   [[ "$reply" =~ ^[Yy] ]]
-}
-
-# _existing KEY: current value of KEY in ENV_FILE, if any, with write_env's single
-# quotes or a plain dotenv double-quoted value undone. Returns 1 when KEY isn't
-# saved, and 2 when it's saved but can't be decoded, so the caller asks again.
-_existing() {
-  [[ -f "$ENV_FILE" ]] || return 1
-  local line value sq="'\\''"; line=$(grep -E "^${1}=" "$ENV_FILE" | tail -n1) || return 1
-  value="${line#*=}"
-  if [[ "$value" == \'*\' ]]; then value="${value:1:${#value}-2}"; value="${value//"$sq"/\'}"
-  elif [[ "$value" == \"*\" ]]; then
-    value="${value:1:${#value}-2}"
-    [[ "$value" == *[\\\$\"]* ]] && return 2   # escapes, $ or ": can't decode safely; ask again
-  fi
-  printf '%s' "$value"
-}
-
-# ask KEY "Prompt" reads a value into $KEY. Offers the existing .env value as
-# a default on re-runs (Enter keeps it). Visible input (non-secret), edited
-# with Readline. Fails at EOF with no input. A saved value it can't decode must
-# be typed again: a bare Enter re-prompts.
-ask() {
-  local key="$1" prompt="$2" current input s=$'\001' e=$'\002' p rc=0 existing_rc=0
-  current=$(_existing "$key") || existing_rc=$?
-  # Readline needs the colour codes wrapped in \001..\002 to place the cursor.
-  p="  $s$BOLD$e$prompt$s$RESET$e "
-  [[ -n "$current" ]] && p+="$s$DIM$e[Enter keeps current]$s$RESET$e "
-  while :; do
-    input=""
-    read -e -r -p "$p" input || rc=1
-    (( existing_rc == 2 && !rc )) && [[ -z "$input" ]] || break
-    warn "couldn't read the saved $key in $ENV_FILE, so enter it again"
-  done
-  if (( rc )) && [[ -z "$input" ]]; then return 1; fi
-  [[ -z "$input" && -n "$current" ]] && input="$current"
-  printf -v "$key" '%s' "$input"
-}
-
-# ask_secret KEY "Prompt" is like ask, but input is hidden.
-ask_secret() {
-  local key="$1" prompt="$2" current input rc=0 existing_rc=0
-  current=$(_existing "$key") || existing_rc=$?
-  while :; do
-    if [[ -n "$current" ]]; then
-      printf '  %s%s%s %s[Enter keeps current]%s ' "$BOLD" "$prompt" "$RESET" "$DIM" "$RESET"
-    else
-      printf '  %s%s%s ' "$BOLD" "$prompt" "$RESET"
-    fi
-    input=""
-    read -rs input || rc=1
-    printf '\n'
-    (( existing_rc == 2 && !rc )) && [[ -z "$input" ]] || break
-    warn "couldn't read the saved $key in $ENV_FILE, so enter it again"
-  done
-  if (( rc )) && [[ -z "$input" ]]; then return 1; fi
-  [[ -z "$input" && -n "$current" ]] && input="$current"
-  printf -v "$key" '%s' "$input"
-}
-
-# write_env KEY VALUE upserts KEY='VALUE' into ENV_FILE (replaces any existing
-# line) and sets $KEY. Idempotent. Creates ENV_FILE at mode 0600; writes through
-# a symlink and keeps an existing file's mode.
-write_env() {
-  local key="$1" value="$2" tmp sq="'\\''"
-  [[ -e "$ENV_FILE" ]] || (umask 077 && : > "$ENV_FILE")
-  tmp=$(mktemp)
-  grep -vE "^${key}=" "$ENV_FILE" > "$tmp" || true
-  printf "%s='%s'\n" "$key" "${value//\'/$sq}" >> "$tmp"
-  cat "$tmp" > "$ENV_FILE"
-  rm -f "$tmp"
-  printf -v "$key" '%s' "$value"
-  WRITTEN_ENV+=("$key")
-  printf '  %s✓ wrote%s %s → %s\n' "$GREEN" "$RESET" "$key" "$ENV_FILE"
 }
 
 # set_secret NAME VALUE sets a GitHub Actions repo secret via gh. Falls back
@@ -204,24 +121,10 @@ set_secret() {
   warn "skipped GitHub secret $name: gh not ready; set it later"
 }
 
-# set_var NAME VALUE sets a GitHub Actions repo variable (non-secret).
-set_var() {
-  local name="$1" value="$2"
-  if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
-    if gh variable set "$name" --body "$value" >/dev/null 2>&1; then
-      printf '  %s✓ set%s GitHub variable %s\n' "$GREEN" "$RESET" "$name"
-      return
-    fi
-  fi
-  SKIPPED+=("GitHub variable $name")
-  warn "skipped GitHub variable $name, gh not ready; set it later"
-}
-
 # finish clears, then shows a closing summary of everything configured.
 finish() {
   _clear
   printf '\n%s%s  ✓ Setup complete%s\n' "$BOLD" "$GREEN" "$RESET"
-  (( ${#WRITTEN_ENV[@]} ))    && note "wrote ${#WRITTEN_ENV[@]} value(s) to $ENV_FILE: ${WRITTEN_ENV[*]}"
   (( ${#WRITTEN_SECRET[@]} )) && note "set ${#WRITTEN_SECRET[@]} GitHub secret(s): ${WRITTEN_SECRET[*]}"
   if (( ${#SKIPPED[@]} )); then
     printf '\n'; warn "still to do by hand:"
@@ -326,8 +229,8 @@ run_wizard() {
     return 2
   fi
 
-  # --repo is passed to gh through GH_REPO so every gh call in the library and
-  # in the stages targets the same repository.
+  # --repo is passed to gh through GH_REPO so every gh call targets the
+  # same repository.
   if [[ -n "$repo_arg" ]]; then
     export GH_REPO="$repo_arg"
   fi

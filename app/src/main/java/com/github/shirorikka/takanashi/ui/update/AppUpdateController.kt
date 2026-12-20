@@ -61,7 +61,7 @@ enum class AppUpdatePromptAvailability {
     MissingDigest,
 }
 
-/** 更新弹窗内容（#109 渲染用）。 */
+/** 更新弹窗内容。 */
 data class AppUpdatePrompt(
     val release: ReleaseInfo,
     val asset: ReleaseAsset? = null,
@@ -99,7 +99,8 @@ data class AppUpdateUiState(
 /**
  * 应用更新控制器：持有自动检查开关、**跳过版本** 与更新提示状态。
  *
- * 生产接线由 `MainActivity` 构造并触发冷启动自动检查；UI 在 #109 接入。
+ * 生产接线在 `TakanashiApplication` 中构造为进程级单例，由 `MainActivity` 触发
+ * 冷启动自动检查。
  */
 class AppUpdateController(
     private val checker: AppUpdateCheck,
@@ -251,26 +252,22 @@ class AppUpdateController(
         val version = _state.value.prompt?.release?.versionName?.trim().orEmpty()
         if (version.isEmpty()) return
         val normalized = ReleaseVersionPolicy.normalizeVersion(version).takeIf(String::isNotEmpty) ?: return
-        skippedTouched = true
+        persistSkippedVersion(normalized)
         _state.update { it.copy(skippedVersion = normalized, prompt = null) }
-        scope.launch {
-            try {
-                store.saveSkippedVersion(normalized)
-            } catch (cause: CancellationException) {
-                throw cause
-            } catch (_: Exception) {
-                // 持久化失败不撤销本次会话已生效的选择
-            }
-        }
     }
 
     /** 开始下载新版本：清除 **跳过版本** 记录。 */
-    fun onDownloadStarted() {
-        skippedTouched = true
+    private fun onDownloadStarted() {
+        persistSkippedVersion(null)
         _state.update { it.copy(skippedVersion = null) }
+    }
+
+    /** 更新内存中的 **跳过版本** 标记并异步持久化；持久化失败不撤销本次会话已生效的选择。 */
+    private fun persistSkippedVersion(value: String?) {
+        skippedTouched = true
         scope.launch {
             try {
-                store.saveSkippedVersion(null)
+                store.saveSkippedVersion(value)
             } catch (cause: CancellationException) {
                 throw cause
             } catch (_: Exception) {

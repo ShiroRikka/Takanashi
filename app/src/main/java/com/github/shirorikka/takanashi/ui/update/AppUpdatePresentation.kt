@@ -14,14 +14,13 @@ import com.github.shirorikka.takanashi.data.update.ReleaseVersionPolicy
  * @property versionTransition 版本过渡文案，如“当前版本 v1.0.0 → 新版本 v2.0.0”
  * @property notes 解析后的更新说明块；空表示 Release 没有更新说明
  * @property availabilityHint 不可下载时的提示（无 APK 资产 / 无直连 digest），可下载时为 null
- * @property showDownloadButton 是否显示主按钮「下载更新」
+ * @property primaryAction 主按钮动作；为 null 表示不可下载、不显示主按钮
  */
 data class UpdateDialogState(
     val title: String,
     val versionTransition: String,
     val notes: List<ReleaseNotesBlock>,
     val availabilityHint: String?,
-    val showDownloadButton: Boolean,
     val primaryAction: UpdatePrimaryAction? = null,
     val progressPercent: Int? = null,
     val downloadError: String? = null,
@@ -32,9 +31,7 @@ enum class UpdatePrimaryAction(val label: String) {
     Download("下载更新"),
     Cancel("取消"),
     Install("安装更新"),
-    Retry("重试");
-
-    val enabled: Boolean get() = true
+    Retry("重试"),
 }
 
 /** 由控制器给出的 [AppUpdatePrompt] 与下载状态推导弹窗展示状态；[prompt] 为 null 时返回 null。 */
@@ -64,26 +61,20 @@ fun buildUpdateDialogState(
         AppUpdatePromptAvailability.NoApkAsset -> prompt.message
         AppUpdatePromptAvailability.MissingDigest -> prompt.message
     }
-    if (!prompt.canDownload) {
-        return UpdateDialogState(
-            title = "发现新版本 $newVersion",
-            versionTransition = transition,
-            notes = ReleaseNotesParser.parse(prompt.release.releaseNotes),
-            availabilityHint = hint,
-            showDownloadButton = false,
-            primaryAction = null,
-            progressPercent = null,
-            downloadError = null,
-        )
+    val effective = if (prompt.canDownload) {
+        downloadState.takeIf { state ->
+            state.versionName == prompt.release.versionName.trim()
+        } ?: AppUpdateDownloadState.Idle
+    } else {
+        null
     }
-    val effective = downloadState.takeIf { state ->
-        state.versionName == prompt.release.versionName.trim()
-    } ?: AppUpdateDownloadState.Idle
-    val primaryAction = when (effective) {
-        AppUpdateDownloadState.Idle, is AppUpdateDownloadState.Cancelled -> UpdatePrimaryAction.Download
-        is AppUpdateDownloadState.Downloading -> UpdatePrimaryAction.Cancel
-        is AppUpdateDownloadState.Completed -> UpdatePrimaryAction.Install
-        is AppUpdateDownloadState.Failed -> UpdatePrimaryAction.Retry
+    val primaryAction = effective?.let { state ->
+        when (state) {
+            AppUpdateDownloadState.Idle, is AppUpdateDownloadState.Cancelled -> UpdatePrimaryAction.Download
+            is AppUpdateDownloadState.Downloading -> UpdatePrimaryAction.Cancel
+            is AppUpdateDownloadState.Completed -> UpdatePrimaryAction.Install
+            is AppUpdateDownloadState.Failed -> UpdatePrimaryAction.Retry
+        }
     }
     val progressPercent = (effective as? AppUpdateDownloadState.Downloading)?.let { downloading ->
         DownloadStatePolicy.progressPercent(downloading.bytesDownloaded, downloading.totalBytes)
@@ -94,7 +85,6 @@ fun buildUpdateDialogState(
         versionTransition = transition,
         notes = ReleaseNotesParser.parse(prompt.release.releaseNotes),
         availabilityHint = hint,
-        showDownloadButton = true,
         primaryAction = primaryAction,
         progressPercent = progressPercent,
         downloadError = downloadError,

@@ -6,10 +6,7 @@ import com.github.shirorikka.takanashi.data.update.ReleaseAsset
 import com.github.shirorikka.takanashi.data.update.ReleaseInfo
 import com.github.shirorikka.takanashi.data.update.UpToDateReason
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -52,7 +49,6 @@ class UpdateDownloadPresentationTest {
 
         assertEquals(UpdatePrimaryAction.Download, state.primaryAction)
         assertEquals("下载更新", state.primaryAction?.label)
-        assertTrue(state.primaryAction?.enabled == true)
         assertNull(state.downloadError)
         assertNull(state.progressPercent)
     }
@@ -71,10 +67,8 @@ class UpdateDownloadPresentationTest {
 
         assertEquals(UpdatePrimaryAction.Cancel, state.primaryAction)
         assertEquals("取消", state.primaryAction?.label)
-        assertTrue(state.primaryAction?.enabled == true)
         assertEquals(50, state.progressPercent)
         assertNull(state.downloadError)
-        assertTrue(state.showDownloadButton)
     }
 
     @Test
@@ -97,7 +91,6 @@ class UpdateDownloadPresentationTest {
 
         assertEquals(UpdatePrimaryAction.Install, state.primaryAction)
         assertEquals("安装更新", state.primaryAction?.label)
-        assertTrue(state.primaryAction?.enabled == true)
         assertNull(state.downloadError)
         assertNull(state.progressPercent)
     }
@@ -111,7 +104,6 @@ class UpdateDownloadPresentationTest {
 
         assertEquals(UpdatePrimaryAction.Retry, state.primaryAction)
         assertEquals("重试", state.primaryAction?.label)
-        assertTrue(state.primaryAction?.enabled == true)
         assertEquals("安装包完整性校验失败", state.downloadError)
     }
 
@@ -158,7 +150,7 @@ class UpdateDownloadPresentationTest {
         )
 
         assertNull(state.primaryAction)
-        assertFalse(state.showDownloadButton)
+        assertNull(state.primaryAction)
         assertEquals("当前网络无法应用内更新", state.availabilityHint)
     }
 

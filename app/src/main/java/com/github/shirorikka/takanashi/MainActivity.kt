@@ -14,10 +14,6 @@ import com.github.shirorikka.takanashi.data.rule.RuleRepositoryClient
 import com.github.shirorikka.takanashi.data.rule.SharedPrefsRuleStore
 import com.github.shirorikka.takanashi.data.search.SearchRepository
 import com.github.shirorikka.takanashi.data.source.OkHttpSourceApi
-import com.github.shirorikka.takanashi.data.update.AndroidAppUpdateInstaller
-import com.github.shirorikka.takanashi.data.update.AppUpdateChecker
-import com.github.shirorikka.takanashi.data.update.SharedPrefsAppUpdateStore
-import com.github.shirorikka.takanashi.data.update.WorkManagerAppUpdateDownloader
 import com.github.shirorikka.takanashi.data.user.SharedPrefsUserDataStore
 import com.github.shirorikka.takanashi.ui.cast.CastController
 import com.github.shirorikka.takanashi.ui.detail.DetailController
@@ -30,14 +26,11 @@ import com.github.shirorikka.takanashi.ui.player.PlayerController
 import com.github.shirorikka.takanashi.ui.rules.OnboardingController
 import com.github.shirorikka.takanashi.ui.rules.RuleManagementController
 import com.github.shirorikka.takanashi.ui.rules.RuleRepositoryController
-import com.github.shirorikka.takanashi.ui.rules.shouldShowOnboarding
 import com.github.shirorikka.takanashi.ui.search.SearchController
 import com.github.shirorikka.takanashi.ui.settings.CoilImageCacheCleaner
 import com.github.shirorikka.takanashi.ui.settings.SettingsController
 import com.github.shirorikka.takanashi.ui.settings.loadAppInfo
 import com.github.shirorikka.takanashi.ui.theme.TakanashiTheme
-import com.github.shirorikka.takanashi.ui.update.AppUpdateController
-import com.github.shirorikka.takanashi.ui.update.AutoCheckGate
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -117,24 +110,9 @@ class MainActivity : ComponentActivity() {
         settingsController.start()
         val appInfo = loadAppInfo(this)
 
-        // 应用更新偏好与下载状态：takanashi_update；自动检查闸门为进程级，Activity 重建后每进程仍只自动检查一次
-        val appUpdateController = AppUpdateController(
-            checker = AppUpdateChecker(sourceApi),
-            store = SharedPrefsAppUpdateStore(
-                getSharedPreferences("takanashi_update", MODE_PRIVATE),
-            ),
-            currentVersionCode = { appInfo.versionCode },
-            currentVersionName = { appInfo.versionName },
-            isOnboardingInProgress = {
-                shouldShowOnboarding(
-                    ruleManagementController.state.value.installedCount,
-                    onboardingController.state.value.completed,
-                )
-            },
-            autoCheckGate = AutoCheckGate.processDefault,
-            downloader = WorkManagerAppUpdateDownloader(applicationContext),
-            installer = AndroidAppUpdateInstaller(applicationContext),
-        )
+        // 应用更新控制器为进程级单例（持有于 TakanashiApplication）：Activity 旋转/重建不会
+        // 重复构造控制器或重复订阅 WorkManager 下载事件流；start()/onColdStart() 均幂等。
+        val appUpdateController = (application as TakanashiApplication).appUpdateController
         appUpdateController.start()
         appUpdateController.onColdStart()
 

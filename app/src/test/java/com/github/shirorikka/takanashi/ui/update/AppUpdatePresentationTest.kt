@@ -73,7 +73,7 @@ class AppUpdatePresentationTest {
             state.notes,
         )
         assertNull(state.availabilityHint)
-        assertTrue(state.showDownloadButton)
+        assertEquals(UpdatePrimaryAction.Download, state.primaryAction)
     }
 
     @Test
@@ -88,7 +88,7 @@ class AppUpdatePresentationTest {
 
         assertEquals("发现新版本 v2.0.0", state.title)
         assertEquals("该版本暂无安装包", state.availabilityHint)
-        assertFalse(state.showDownloadButton)
+        assertNull(state.primaryAction)
         assertEquals(5, state.notes.size)
     }
 
@@ -102,7 +102,7 @@ class AppUpdatePresentationTest {
         )
 
         assertEquals("当前网络无法应用内更新", state.availabilityHint)
-        assertFalse(state.showDownloadButton)
+        assertNull(state.primaryAction)
     }
 
     @Test

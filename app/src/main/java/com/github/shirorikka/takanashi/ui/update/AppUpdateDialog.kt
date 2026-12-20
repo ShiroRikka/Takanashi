@@ -96,10 +96,7 @@ fun AppUpdateDialog(
                     Text("跳过此版本")
                 }
                 state.primaryAction?.let { action ->
-                    Button(
-                        onClick = onPrimaryAction,
-                        enabled = action.enabled,
-                    ) {
+                    Button(onClick = onPrimaryAction) {
                         Text(action.label)
                     }
                 }
