@@ -72,6 +72,7 @@ import androidx.media3.ui.PlayerView
 import com.github.shirorikka.takanashi.R
 import com.github.shirorikka.takanashi.ui.cast.CastController
 import com.github.shirorikka.takanashi.ui.cast.CastMode
+import com.github.shirorikka.takanashi.ui.cast.CastPermissions
 import com.github.shirorikka.takanashi.ui.player.AutoHideInputs
 import com.github.shirorikka.takanashi.ui.player.BackAction
 import com.github.shirorikka.takanashi.ui.player.CastStopHint
@@ -199,6 +200,22 @@ fun PlayerScreen(
     val notificationPermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { /* 拒绝通知权限不影响中转投屏本身 */ }
+    // 投屏发现需要「附近的设备」权限（Android 13+ NEARBY_WIFI_DEVICES；Android 17+
+    // ACCESS_LOCAL_NETWORK）。无论用户是否授权都展开面板：未授权时发现失败按
+    // 「未发现设备」提示，下次打开面板或重新搜索再请求。
+    val castPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { controller.openCastSheet() }
+    fun openCastSheetWithPermission() {
+        val missing = CastPermissions.required().filter {
+            ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED
+        }
+        if (missing.isEmpty()) {
+            controller.openCastSheet()
+        } else {
+            castPermission.launch(missing.toTypedArray())
+        }
+    }
     val player = remember { ExoPlayer.Builder(context).build() }
 
     // 播放器只在组合存续期间存在：离开页面解绑并释放，避免后台占用解码器
@@ -388,7 +405,7 @@ fun PlayerScreen(
         settingsVisible = false
         speedMenuOpen = false
         moreMenuOpen = false
-        controller.openCastSheet()
+        openCastSheetWithPermission()
     }
 
     // 顶栏设置入口：关闭投屏 Sheet / 倍速 / 更多 / 选集面板，切换设置面板
@@ -1293,7 +1310,7 @@ fun PlayerScreen(
                 castController.selectMode(mode)
             },
             onSelectDevice = castController::castTo,
-            onRediscover = { controller.openCastSheet() },
+            onRediscover = { openCastSheetWithPermission() },
             onRecast = { cast.active?.device?.let { device -> castController.castTo(device) } },
             onStop = castController::stop,
             onClose = onCastClose,

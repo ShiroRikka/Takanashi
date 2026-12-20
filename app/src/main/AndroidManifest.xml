@@ -14,6 +14,14 @@
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <!-- AndroidRouter 会申请 WIFI_MODE_FULL_HIGH_PERF 的 WifiLock 保持投屏期间 Wi-Fi 唤醒 -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Android 13+ 调用 Wi-Fi API（MulticastLock）需要「附近的设备」运行时权限；
+         neverForLocation 声明本应用不用于推导位置 -->
+    <uses-permission
+        android:name="android.permission.NEARBY_WIFI_DEVICES"
+        android:usesPermissionFlags="neverForLocation" />
+    <!-- Android 17（targetSdk 37）起本地网络保护要求 ACCESS_LOCAL_NETWORK（同属「附近的设备」
+         权限组）才能收发局域网 SSDP 组播与连接投屏设备 -->
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
 
     <!-- 中转投屏期间以前台服务保活本机代理，避免灭屏/切后台被系统回收 -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
