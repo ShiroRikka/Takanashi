@@ -239,4 +239,97 @@ class PlayerPresentationLogicTest {
             ),
         )
     }
+
+    private fun autoHideInputs() = AutoHideInputs(
+        controlsVisible = true,
+        isPlaying = true,
+        castActive = false,
+        locked = false,
+        scrubbing = false,
+        gestureHudVisible = false,
+        anyPanelOpen = false,
+        focused = false,
+        touchExploration = false,
+        windowFocused = true,
+        resumed = true,
+        overlayVisible = false,
+    )
+
+    @Test
+    fun autoHideHidesWhilePlayingOrCasting() {
+        // 播放中到点隐藏
+        assertTrue(PlayerPresentationLogic.shouldAutoHide(autoHideInputs()))
+        // 投屏中（castActive，即使本地已暂停）等价播放中：到点隐藏
+        assertTrue(
+            PlayerPresentationLogic.shouldAutoHide(
+                autoHideInputs().copy(isPlaying = false, castActive = true),
+            ),
+        )
+        // 顶层入口与 object 成员同规则
+        assertTrue(shouldAutoHide(autoHideInputs()))
+    }
+
+    @Test
+    fun autoHideDoesNotHideWhilePausedWithoutCast() {
+        assertFalse(PlayerPresentationLogic.shouldAutoHide(autoHideInputs().copy(isPlaying = false)))
+        assertFalse(
+            PlayerPresentationLogic.shouldAutoHide(
+                autoHideInputs().copy(isPlaying = false, castActive = false),
+            ),
+        )
+    }
+
+    @Test
+    fun autoHideDoesNotHideWhileScrubbingOrGestureHudVisible() {
+        // 拖动进度 / scrub 进行中
+        assertFalse(PlayerPresentationLogic.shouldAutoHide(autoHideInputs().copy(scrubbing = true)))
+        // 手势 HUD 可见（含松手 600ms 停留）
+        assertFalse(PlayerPresentationLogic.shouldAutoHide(autoHideInputs().copy(gestureHudVisible = true)))
+    }
+
+    @Test
+    fun autoHideDoesNotHideWhileAnyPanelOpen() {
+        // 设置 / 倍速 / 更多 / 选集换源 / 投屏 Sheet 任一浮层
+        assertFalse(PlayerPresentationLogic.shouldAutoHide(autoHideInputs().copy(anyPanelOpen = true)))
+    }
+
+    @Test
+    fun autoHideDoesNotHideWhileControlsFocusedOrTouchExploration() {
+        // 控件获焦（焦点组内）
+        assertFalse(PlayerPresentationLogic.shouldAutoHide(autoHideInputs().copy(focused = true)))
+        // 读屏 / 触摸探索开启
+        assertFalse(PlayerPresentationLogic.shouldAutoHide(autoHideInputs().copy(touchExploration = true)))
+    }
+
+    @Test
+    fun autoHideDoesNotHideWhenWindowUnfocusedOrNotResumed() {
+        assertFalse(PlayerPresentationLogic.shouldAutoHide(autoHideInputs().copy(windowFocused = false)))
+        assertFalse(PlayerPresentationLogic.shouldAutoHide(autoHideInputs().copy(resumed = false)))
+    }
+
+    @Test
+    fun autoHideNeverHidesWhileOverlayVisible() {
+        assertFalse(PlayerPresentationLogic.shouldAutoHide(autoHideInputs().copy(overlayVisible = true)))
+    }
+
+    @Test
+    fun autoHideDoesNotHideWhenLockedOrControlsAlreadyHidden() {
+        // 锁定态走锁键 2s 规则，不参与自动隐藏
+        assertFalse(PlayerPresentationLogic.shouldAutoHide(autoHideInputs().copy(locked = true)))
+        // 控制层已隐藏时不再触发隐藏
+        assertFalse(PlayerPresentationLogic.shouldAutoHide(autoHideInputs().copy(controlsVisible = false)))
+    }
+
+    @Test
+    fun autoHideTreatsBufferingAsNormalPlaybackAndDoesNotExtendTimeout() {
+        // AutoHideInputs 不含 buffering：缓冲与正常播放走同一判定（不额外延长）
+        val playing = autoHideInputs()
+        assertTrue(PlayerPresentationLogic.shouldAutoHide(playing))
+        // 暂停缓冲仍不隐藏（暂停不隐藏优先）
+        assertFalse(
+            PlayerPresentationLogic.shouldAutoHide(
+                playing.copy(isPlaying = false, castActive = false),
+            ),
+        )
+    }
 }

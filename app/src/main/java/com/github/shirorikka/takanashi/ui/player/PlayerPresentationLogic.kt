@@ -48,6 +48,32 @@ data class PresentationDecision(
 )
 
 /**
+ * 控制层 4 秒自动隐藏判定的输入（规格 §3.8）：
+ * - [controlsVisible] 控制层已隐藏时不再重复隐藏；
+ * - [locked] 锁定态走锁键 2 秒规则，不参与自动隐藏；
+ * - [scrubbing] / [gestureHudVisible] 拖动进度、手势 HUD（含松手 600ms 停留）期间不隐藏；
+ * - [anyPanelOpen] 设置/倍速/更多/选集换源/投屏 Sheet 任一浮层展开时不隐藏；
+ * - [focused] 控制层内控件获焦时不隐藏（无障碍/键盘导航友好）；
+ * - [touchExploration] 读屏/触摸探索开启时不隐藏；
+ * - [windowFocused] / [resumed] 窗口失焦或 Activity 低于 RESUMED 时不隐藏；
+ * - [overlayVisible] 错误/全部线路失败/播放结束覆盖层出现时永不隐藏。
+ */
+data class AutoHideInputs(
+    val controlsVisible: Boolean,
+    val isPlaying: Boolean,
+    val castActive: Boolean,
+    val locked: Boolean,
+    val scrubbing: Boolean,
+    val gestureHudVisible: Boolean,
+    val anyPanelOpen: Boolean,
+    val focused: Boolean,
+    val touchExploration: Boolean,
+    val windowFocused: Boolean,
+    val resumed: Boolean,
+    val overlayVisible: Boolean,
+)
+
+/**
  * 播放页全屏 / 方向 / 锁定 / 返回链的纯逻辑（规格 §3）：
  * 配置横屏 ⇔ [PlayerPhase.Fullscreen]，配置竖屏 ⇔ [PlayerPhase.Inline]；
  * `Awaiting*` 只是「已请求、配置还没到」的过渡，不是真源。
@@ -147,6 +173,25 @@ object PlayerPresentationLogic {
         phase != PlayerPhase.Inline -> BackAction.ExitFullscreen
         else -> BackAction.LeaveScreen
     }
+
+    /**
+     * 到点是否自动隐藏控制层（规格 §3.8）：
+     * 仅控制层可见、未锁定、播放中或投屏中（[AutoHideInputs.castActive] 等价播放中），
+     * 且不在 scrub / 手势 HUD / 任意浮层 / 控件获焦 / 触摸探索 / 失焦 / 非 RESUMED /
+     * 覆盖层任一状态时隐藏；缓冲不延长计时（照常隐藏）。
+     */
+    fun shouldAutoHide(inputs: AutoHideInputs): Boolean =
+        inputs.controlsVisible &&
+            !inputs.locked &&
+            (inputs.isPlaying || inputs.castActive) &&
+            !inputs.scrubbing &&
+            !inputs.gestureHudVisible &&
+            !inputs.anyPanelOpen &&
+            !inputs.focused &&
+            !inputs.touchExploration &&
+            inputs.windowFocused &&
+            inputs.resumed &&
+            !inputs.overlayVisible
 }
 
 // 规格 §3.1 列出的顶层纯函数签名（与 object 成员等价，便于按顶层函数引用/测试）。
@@ -177,3 +222,6 @@ fun resolveBackAction(
     episodePanelVisible = episodePanelVisible,
     phase = phase,
 )
+
+fun shouldAutoHide(inputs: AutoHideInputs): Boolean =
+    PlayerPresentationLogic.shouldAutoHide(inputs)

@@ -7,16 +7,19 @@ import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.os.Build
 import android.os.SystemClock
 import android.view.OrientationEventListener
 import android.view.ViewTreeObserver
 import android.view.WindowManager
+import android.view.accessibility.AccessibilityManager as AndroidAccessibilityManager
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
@@ -42,13 +45,16 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -70,6 +76,7 @@ import androidx.media3.ui.PlayerView
 import com.github.shirorikka.takanashi.R
 import com.github.shirorikka.takanashi.ui.cast.CastController
 import com.github.shirorikka.takanashi.ui.cast.CastMode
+import com.github.shirorikka.takanashi.ui.player.AutoHideInputs
 import com.github.shirorikka.takanashi.ui.player.BackAction
 import com.github.shirorikka.takanashi.ui.player.CastStopHint
 import com.github.shirorikka.takanashi.ui.player.ChromeMode
@@ -89,6 +96,7 @@ import com.github.shirorikka.takanashi.ui.screens.player.LockedControls
 import com.github.shirorikka.takanashi.ui.screens.player.PlaybackEndedOverlay
 import com.github.shirorikka.takanashi.ui.screens.player.PlaybackErrorOverlay
 import com.github.shirorikka.takanashi.ui.screens.player.PlayerBottomBar
+import com.github.shirorikka.takanashi.ui.screens.player.PlayerChromeFade
 import com.github.shirorikka.takanashi.ui.screens.player.PlayerGestureHudPill
 import com.github.shirorikka.takanashi.ui.screens.player.PlayerTopBar
 import com.github.shirorikka.takanashi.ui.screens.player.SettingsPanel
@@ -122,6 +130,43 @@ fun PlayerScreen(
     val state by controller.state.collectAsState()
     val cast by castController.state.collectAsState()
     val context = LocalContext.current
+    val composeAccessibilityManager = LocalAccessibilityManager.current
+    val touchExplorationManager = remember(context) {
+        context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AndroidAccessibilityManager
+    }
+    // 自动隐藏基准 4s + 系统无障碍推荐超时（图标/文字/控件均含），不低于基准
+    val autoHideTimeoutMillis = remember(composeAccessibilityManager) {
+        val recommended = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            composeAccessibilityManager?.calculateRecommendedTimeoutMillis(
+                CONTROLS_AUTO_HIDE_MILLIS,
+                containsIcons = true,
+                containsText = true,
+                containsControls = true,
+            ) ?: CONTROLS_AUTO_HIDE_MILLIS
+        } else {
+            CONTROLS_AUTO_HIDE_MILLIS
+        }
+        recommended.coerceAtLeast(CONTROLS_AUTO_HIDE_MILLIS)
+    }
+    var touchExplorationEnabled by remember(touchExplorationManager) {
+        mutableStateOf(touchExplorationManager?.isTouchExplorationEnabled == true)
+    }
+    DisposableEffect(touchExplorationManager) {
+        val manager = touchExplorationManager
+        if (manager == null) {
+            touchExplorationEnabled = false
+            onDispose { }
+        } else {
+            val listener = AndroidAccessibilityManager.TouchExplorationStateChangeListener { enabled ->
+                touchExplorationEnabled = enabled
+            }
+            manager.addTouchExplorationStateChangeListener(listener)
+            touchExplorationEnabled = manager.isTouchExplorationEnabled
+            onDispose {
+                manager.removeTouchExplorationStateChangeListener(listener)
+            }
+        }
+    }
     val configuration = LocalConfiguration.current
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
     val activity = context.findActivity()
@@ -290,6 +335,8 @@ fun PlayerScreen(
     val gestureScope = rememberCoroutineScope()
     // 每次交互递增：重置自动隐藏计时并显示控制层
     var interactionTick by remember { mutableIntStateOf(0) }
+    // 控制层内控件是否获焦（键盘/无障碍焦点导航期间不自动隐藏）
+    var chromeFocused by remember { mutableStateOf(false) }
     val touch: () -> Unit = {
         interactionTick++
         controller.onUserInteraction()
@@ -349,40 +396,6 @@ fun PlayerScreen(
         }
     }
 
-    // 3.5 秒无操作自动隐藏（仅播放中且未暂停、未出错、未锁定、未播完、选集面板未展开、
-    // 菜单未展开时）；面板展开期间计时暂停，面板收起后重新计时
-    LaunchedEffect(
-        state.controlsVisible,
-        state.isPlaying,
-        state.locked,
-        state.showError,
-        state.allLinesFailed,
-        state.playbackEnded,
-        state.panelVisible,
-        cast.sheetVisible,
-        speedMenuOpen,
-        settingsVisible,
-        interactionTick,
-        gestureHud,
-    ) {
-        val shouldAutoHide = state.controlsVisible &&
-            state.isPlaying &&
-            !state.locked &&
-            !state.showError &&
-            !state.allLinesFailed &&
-            !state.playbackEnded &&
-            !state.panelVisible &&
-            !cast.sheetVisible &&
-            !speedMenuOpen &&
-            !settingsVisible &&
-            gestureHud == null
-        if (!shouldAutoHide) return@LaunchedEffect
-        delay(CONTROLS_AUTO_HIDE_MILLIS)
-        speedMenuOpen = false
-        seekingPositionMs = null
-        controller.hideControls()
-    }
-
     // ---- 传感器监听（回正判定）：只在 Fullscreen 非多窗或 hold 期间观察 ----
     val lifecycleOwner = activity as? LifecycleOwner
     var windowFocused by remember { mutableStateOf(true) }
@@ -410,6 +423,59 @@ fun PlayerScreen(
             lifecycleResumed = owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
             onDispose { owner.lifecycle.removeObserver(observer) }
         }
+    }
+
+    // 控制层当前是否应当显示（未锁定、未出错/全失败/结束、且控制层可见）
+    val chromeVisible = !state.locked &&
+        state.controlsVisible &&
+        !state.showError &&
+        !state.allLinesFailed &&
+        !state.playbackEnded
+    val controlsFocused = chromeFocused && chromeVisible
+    LaunchedEffect(chromeVisible) {
+        if (!chromeVisible) chromeFocused = false
+    }
+
+    // 自动隐藏（规格 §3.8）：4 秒基准 + 系统无障碍推荐超时；任何触摸/状态变化重置计时。
+    // 播放中或投屏中（castActive）才隐藏；暂停、scrub、手势 HUD、任意浮层、控件获焦、
+    // 触摸探索、失焦/非 RESUMED、覆盖层均不隐藏；缓冲不延长计时。
+    val overlayVisible = state.showError || state.allLinesFailed || state.playbackEnded
+    val anyPanelOpen = settingsVisible ||
+        speedMenuOpen ||
+        state.panelVisible ||
+        (cast.visible && cast.sheetVisible)
+    val autoHideInputs = AutoHideInputs(
+        controlsVisible = state.controlsVisible,
+        isPlaying = state.isPlaying,
+        castActive = state.castActive,
+        locked = state.locked,
+        scrubbing = seekingPositionMs != null,
+        gestureHudVisible = gestureHud != null,
+        anyPanelOpen = anyPanelOpen,
+        focused = controlsFocused,
+        touchExploration = touchExplorationEnabled,
+        windowFocused = windowFocused,
+        resumed = lifecycleResumed,
+        overlayVisible = overlayVisible,
+    )
+    // 到点二次确认读取最新值（聚焦/触摸探索/窗口聚焦/活动已恢复任一不满足则不隐藏）
+    val latestControlsFocused by rememberUpdatedState(controlsFocused)
+    val latestTouchExploration by rememberUpdatedState(touchExplorationEnabled)
+    val latestWindowFocused by rememberUpdatedState(windowFocused)
+    val latestResumed by rememberUpdatedState(lifecycleResumed)
+    LaunchedEffect(autoHideInputs, interactionTick, autoHideTimeoutMillis) {
+        if (!PlayerPresentationLogic.shouldAutoHide(autoHideInputs)) return@LaunchedEffect
+        delay(autoHideTimeoutMillis)
+        if (latestControlsFocused ||
+            latestTouchExploration ||
+            !latestWindowFocused ||
+            !latestResumed
+        ) {
+            return@LaunchedEffect
+        }
+        speedMenuOpen = false
+        seekingPositionMs = null
+        controller.hideControls()
     }
 
     val orientationObservationActive =
@@ -680,6 +746,102 @@ fun PlayerScreen(
             )
         }
 
+        // 控制层（顶栏 + 底栏）：显隐 200ms 淡入 / 300ms 淡出（减少动画 0ms），
+        // 容器带焦点组以跟踪控件获焦（获焦期间不自动隐藏）。
+        PlayerChromeFade(
+            visible = chromeVisible,
+            modifier = Modifier
+                .fillMaxSize()
+                .focusGroup()
+                .onFocusChanged { focusState -> chromeFocused = focusState.hasFocus },
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                PlayerTopBar(
+                    state = state,
+                    onBack = {
+                        touch()
+                        handleBackAction()
+                    },
+                    onCast = {
+                        touch()
+                        controller.closePanel()
+                        settingsVisible = false
+                        speedMenuOpen = false
+                        castController.open()
+                    },
+                    onSettings = {
+                        touch()
+                        controller.closePanel()
+                        if (cast.sheetVisible) castController.close()
+                        speedMenuOpen = false
+                        settingsVisible = !settingsVisible
+                    },
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .padding(top = topBarInset, start = horizontalBarInset, end = horizontalBarInset),
+                )
+
+                PlayerBottomBar(
+                    state = state,
+                    seekingPositionMs = seekingPositionMs,
+                    speedMenuOpen = speedMenuOpen,
+                    onTogglePlayPause = {
+                        touch()
+                        controller.togglePlayPause()
+                    },
+                    onSeekChange = { fraction ->
+                        touch()
+                        val duration = state.durationMs
+                        seekingPositionMs = if (duration > 0L) {
+                            (duration * fraction).toLong().coerceIn(0L, duration)
+                        } else {
+                            0L
+                        }
+                    },
+                    onSeekFinished = {
+                        seekingPositionMs?.let { controller.seekTo(it) }
+                        seekingPositionMs = null
+                        interactionTick++
+                    },
+                    onSpeedMenuOpen = {
+                        touch()
+                        speedMenuOpen = true
+                    },
+                    onSpeedMenuDismiss = { speedMenuOpen = false },
+                    onSpeedSelected = { speed ->
+                        controller.setSpeed(speed)
+                        speedMenuOpen = false
+                        interactionTick++
+                    },
+                    onOpenPanel = {
+                        touch()
+                        speedMenuOpen = false
+                        settingsVisible = false
+                        if (cast.sheetVisible) castController.close()
+                        controller.togglePanel()
+                    },
+                    onToggleFullscreen = {
+                        touch()
+                        val decision = controller.onFullscreenKey(isInMultiWindowMode)
+                        applyOrientationRequest(decision.request)
+                    },
+                    onLock = {
+                        touch()
+                        controller.toggleLock()
+                    },
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .padding(
+                            start = horizontalBarInset,
+                            end = horizontalBarInset,
+                            bottom = bottomBarInset,
+                        ),
+                )
+            }
+        }
+
         // 锁定状态：只保留解锁与必要返回
         if (state.locked) {
             LockedControls(
@@ -692,90 +854,6 @@ fun PlayerScreen(
                     .align(Alignment.TopStart)
                     .statusBarsPadding()
                     .padding(16.dp),
-            )
-        } else if (state.controlsVisible && !state.showError && !state.allLinesFailed && !state.playbackEnded) {
-            PlayerTopBar(
-                state = state,
-                onBack = {
-                    touch()
-                    handleBackAction()
-                },
-                onCast = {
-                    touch()
-                    controller.closePanel()
-                    settingsVisible = false
-                    speedMenuOpen = false
-                    castController.open()
-                },
-                onSettings = {
-                    touch()
-                    controller.closePanel()
-                    if (cast.sheetVisible) castController.close()
-                    speedMenuOpen = false
-                    settingsVisible = !settingsVisible
-                },
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-                    .padding(top = topBarInset, start = horizontalBarInset, end = horizontalBarInset),
-            )
-
-            PlayerBottomBar(
-                state = state,
-                seekingPositionMs = seekingPositionMs,
-                speedMenuOpen = speedMenuOpen,
-                onTogglePlayPause = {
-                    touch()
-                    controller.togglePlayPause()
-                },
-                onSeekChange = { fraction ->
-                    touch()
-                    val duration = state.durationMs
-                    seekingPositionMs = if (duration > 0L) {
-                        (duration * fraction).toLong().coerceIn(0L, duration)
-                    } else {
-                        0L
-                    }
-                },
-                onSeekFinished = {
-                    seekingPositionMs?.let { controller.seekTo(it) }
-                    seekingPositionMs = null
-                    interactionTick++
-                },
-                onSpeedMenuOpen = {
-                    touch()
-                    speedMenuOpen = true
-                },
-                onSpeedMenuDismiss = { speedMenuOpen = false },
-                onSpeedSelected = { speed ->
-                    controller.setSpeed(speed)
-                    speedMenuOpen = false
-                    interactionTick++
-                },
-                onOpenPanel = {
-                    touch()
-                    speedMenuOpen = false
-                    settingsVisible = false
-                    if (cast.sheetVisible) castController.close()
-                    controller.togglePanel()
-                },
-                onToggleFullscreen = {
-                    touch()
-                    val decision = controller.onFullscreenKey(isInMultiWindowMode)
-                    applyOrientationRequest(decision.request)
-                },
-                onLock = {
-                    touch()
-                    controller.toggleLock()
-                },
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .padding(
-                        start = horizontalBarInset,
-                        end = horizontalBarInset,
-                        bottom = bottomBarInset,
-                    ),
             )
         }
 
@@ -936,8 +1014,8 @@ private const val GESTURE_HUD_LINGER_MILLIS = 600L
 /** 停止投屏后的提示展示时长，到点自动消失（用户操作也会提前清除）。 */
 private const val CAST_STOP_HINT_MILLIS = 3_000L
 
-/** 播放中无操作后自动隐藏控制层的等待时间。 */
-private const val CONTROLS_AUTO_HIDE_MILLIS = 3_500L
+/** 播放中无操作后自动隐藏控制层的基准等待时间（另计系统无障碍推荐超时）。 */
+private const val CONTROLS_AUTO_HIDE_MILLIS = 4_000L
 
 /** 进度刷新间隔：控制层显示当前播放位置的精度。 */
 private const val PROGRESS_REFRESH_MILLIS = 500L
