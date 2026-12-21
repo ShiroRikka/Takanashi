@@ -62,7 +62,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.stringResource
@@ -162,7 +162,7 @@ fun SearchScreen(
     var resumingKey by remember { mutableStateOf<String?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
-    val context = LocalContext.current
+    val resources = LocalResources.current
     val openDetailLabel = stringResource(R.string.continue_watching_open_detail)
     val canSearch = hasEnabledRules
     // 返回搜索首页：清空输入与搜索结果（保留搜索历史、精确匹配偏好与播放源列表）
@@ -275,7 +275,7 @@ fun SearchScreen(
                                 }
                                 val messageRes = outcome.messageRes ?: return@launch
                                 val snackbarResult = snackbarHostState.showSnackbar(
-                                    message = context.getString(messageRes),
+                                    message = resources.getString(messageRes),
                                     actionLabel = if (outcome.canOpenDetail) openDetailLabel else null,
                                     duration = if (outcome.canOpenDetail) SnackbarDuration.Long
                                     else SnackbarDuration.Short,
