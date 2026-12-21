@@ -22,7 +22,7 @@ class AndroidAppUpdateInstaller(
 
     override fun startInstall(filePath: String, versionName: String): InstallStartResult {
         val file = File(filePath)
-        // minSdk 为 35，canRequestPackageInstalls() 始终可调用；是否检查该权限统一由
+        // minSdk 为 31（高于 API 26），canRequestPackageInstalls() 始终可调用；是否检查该权限统一由
         // InstallActionPolicy.decide 决定。
         val canRequestPackageInstalls = appContext.packageManager.canRequestPackageInstalls()
         return when (
