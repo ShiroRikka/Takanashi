@@ -13,11 +13,11 @@ class InstallLaunchPolicyTest {
     fun missingApkFileAlwaysReportsMissingFile() {
         assertEquals(
             InstallLaunch.MissingFile,
-            InstallLaunchPolicy.decide(sdkInt = 35, canRequestPackageInstalls = true, fileExists = false),
+            InstallLaunchPolicy.decide(canRequestPackageInstalls = true, fileExists = false),
         )
         assertEquals(
             InstallLaunch.MissingFile,
-            InstallLaunchPolicy.decide(sdkInt = 35, canRequestPackageInstalls = false, fileExists = false),
+            InstallLaunchPolicy.decide(canRequestPackageInstalls = false, fileExists = false),
         )
     }
 
@@ -25,11 +25,7 @@ class InstallLaunchPolicyTest {
     fun existingFileWithoutUnknownSourcesPermissionOpensSettings() {
         assertEquals(
             InstallLaunch.OpenUnknownSourcesSettings,
-            InstallLaunchPolicy.decide(sdkInt = 35, canRequestPackageInstalls = false, fileExists = true),
-        )
-        assertEquals(
-            InstallLaunch.OpenUnknownSourcesSettings,
-            InstallLaunchPolicy.decide(sdkInt = 26, canRequestPackageInstalls = false, fileExists = true),
+            InstallLaunchPolicy.decide(canRequestPackageInstalls = false, fileExists = true),
         )
     }
 
@@ -37,15 +33,7 @@ class InstallLaunchPolicyTest {
     fun existingFileWithPermissionStartsInstaller() {
         assertEquals(
             InstallLaunch.StartInstaller,
-            InstallLaunchPolicy.decide(sdkInt = 35, canRequestPackageInstalls = true, fileExists = true),
-        )
-    }
-
-    @Test
-    fun preAndroidOStartsInstallerWithoutPermissionCheck() {
-        assertEquals(
-            InstallLaunch.StartInstaller,
-            InstallLaunchPolicy.decide(sdkInt = 25, canRequestPackageInstalls = false, fileExists = true),
+            InstallLaunchPolicy.decide(canRequestPackageInstalls = true, fileExists = true),
         )
     }
 

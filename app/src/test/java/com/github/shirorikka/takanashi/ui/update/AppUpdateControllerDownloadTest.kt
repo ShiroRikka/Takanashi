@@ -5,6 +5,8 @@ import com.github.shirorikka.takanashi.data.update.AppUpdateCheckResult
 import com.github.shirorikka.takanashi.data.update.AppUpdateDownloadState
 import com.github.shirorikka.takanashi.data.update.AppUpdateDownloader
 import com.github.shirorikka.takanashi.data.update.AppUpdateInstaller
+import com.github.shirorikka.takanashi.data.update.InstallLaunch
+import com.github.shirorikka.takanashi.data.update.InstallLaunchPolicy
 import com.github.shirorikka.takanashi.data.update.InstallStartResult
 import com.github.shirorikka.takanashi.data.update.AppUpdateStore
 import com.github.shirorikka.takanashi.data.update.DownloadEvent
@@ -95,20 +97,24 @@ class AppUpdateControllerDownloadTest {
     private class FakeInstaller : AppUpdateInstaller {
         val startedFiles = mutableListOf<String>()
         var permissionRequests = 0
-        var sdkInt = 35
         var canRequestPackageInstalls = true
         var fileExists = true
         val results = mutableListOf<InstallStartResult>()
 
         override fun startInstall(filePath: String, versionName: String): InstallStartResult {
             startedFiles += filePath
-            val result = when {
-                !fileExists -> InstallStartResult.MissingFile
-                sdkInt >= 26 && !canRequestPackageInstalls -> {
+            val result = when (
+                InstallLaunchPolicy.decide(
+                    canRequestPackageInstalls = canRequestPackageInstalls,
+                    fileExists = fileExists,
+                )
+            ) {
+                InstallLaunch.MissingFile -> InstallStartResult.MissingFile
+                InstallLaunch.OpenUnknownSourcesSettings -> {
                     permissionRequests += 1
                     InstallStartResult.OpenedUnknownSourcesSettings
                 }
-                else -> InstallStartResult.StartedInstaller
+                InstallLaunch.StartInstaller -> InstallStartResult.StartedInstaller
             }
             results += result
             return result

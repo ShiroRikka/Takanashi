@@ -20,12 +20,11 @@ object InstallLaunchPolicy {
     const val APK_MIME_TYPE = "application/vnd.android.package-archive"
 
     fun decide(
-        sdkInt: Int,
         canRequestPackageInstalls: Boolean,
         fileExists: Boolean,
     ): InstallLaunch {
         if (!fileExists) return InstallLaunch.MissingFile
-        return when (InstallActionPolicy.decide(sdkInt, canRequestPackageInstalls)) {
+        return when (InstallActionPolicy.decide(canRequestPackageInstalls)) {
             InstallAction.OPEN_UNKNOWN_SOURCES_SETTINGS -> InstallLaunch.OpenUnknownSourcesSettings
             InstallAction.START_INSTALL -> InstallLaunch.StartInstaller
         }

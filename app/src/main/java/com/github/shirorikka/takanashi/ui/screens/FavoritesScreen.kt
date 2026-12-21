@@ -49,7 +49,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -114,7 +114,7 @@ fun FavoritesScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val sourceMissingHint = stringResource(R.string.favorite_source_missing)
-    val context = LocalContext.current
+    val resources = LocalResources.current
 
     // 播放器在播放页直接写存储，不经过历史控制器：进入收藏页/切到历史分段时刷新
     LaunchedEffect(Unit) { playHistoryController.refresh() }
@@ -173,7 +173,7 @@ fun FavoritesScreen(
                                 }
                                 // 收藏页历史续播只需失败提示文案；成功（messageRes 为 null）直接进入播放页
                                 outcome.messageRes?.let { messageRes ->
-                                    snackbarHostState.showSnackbar(context.getString(messageRes))
+                                    snackbarHostState.showSnackbar(resources.getString(messageRes))
                                 }
                             }
                         }

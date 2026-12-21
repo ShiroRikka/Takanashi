@@ -7,7 +7,6 @@ import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
-import android.os.Build
 import android.os.SystemClock
 import android.view.OrientationEventListener
 import android.view.ViewTreeObserver
@@ -73,6 +72,7 @@ import com.github.shirorikka.takanashi.R
 import com.github.shirorikka.takanashi.ui.cast.CastController
 import com.github.shirorikka.takanashi.ui.cast.CastMode
 import com.github.shirorikka.takanashi.ui.cast.CastPermissions
+import com.github.shirorikka.takanashi.ui.cast.NotificationPermissionPolicy
 import com.github.shirorikka.takanashi.ui.player.AutoHideInputs
 import com.github.shirorikka.takanashi.ui.player.BackAction
 import com.github.shirorikka.takanashi.ui.player.CastStopHint
@@ -157,16 +157,12 @@ fun PlayerScreen(
     }
     // 自动隐藏基准 4s + 系统无障碍推荐超时（图标/文字/控件均含），不低于基准
     val autoHideTimeoutMillis = remember(composeAccessibilityManager) {
-        val recommended = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            composeAccessibilityManager?.calculateRecommendedTimeoutMillis(
-                CONTROLS_AUTO_HIDE_MILLIS,
-                containsIcons = true,
-                containsText = true,
-                containsControls = true,
-            ) ?: CONTROLS_AUTO_HIDE_MILLIS
-        } else {
-            CONTROLS_AUTO_HIDE_MILLIS
-        }
+        val recommended = composeAccessibilityManager?.calculateRecommendedTimeoutMillis(
+            CONTROLS_AUTO_HIDE_MILLIS,
+            containsIcons = true,
+            containsText = true,
+            containsControls = true,
+        ) ?: CONTROLS_AUTO_HIDE_MILLIS
         recommended.coerceAtLeast(CONTROLS_AUTO_HIDE_MILLIS)
     }
     var touchExplorationEnabled by remember(touchExplorationManager) {
@@ -1300,6 +1296,7 @@ fun PlayerScreen(
             cast = cast,
             onModeSelect = { mode ->
                 if (mode == CastMode.Relay &&
+                    NotificationPermissionPolicy.shouldRequest() &&
                     ContextCompat.checkSelfPermission(
                         context,
                         Manifest.permission.POST_NOTIFICATIONS,
