@@ -16,11 +16,10 @@ enum class OrientationRequest {
     Portrait,
 }
 
-/** 控制层呈现形态：内嵌竖屏 / 横屏全屏 / 竖屏全屏兜底。 */
+/** 控制层呈现形态：内嵌竖屏 / 横屏全屏。 */
 enum class ChromeMode {
     InlinePortrait,
     FullscreenLandscape,
-    FullscreenPortrait,
 }
 
 /** 系统返回 / 手势返回统一返回链的动作。 */
@@ -128,15 +127,12 @@ fun reduce(phase: PlayerPhase, event: PlayerPresentationEvent): PresentationDeci
     }
 }
 
-/** 系统栏是否隐藏：只有 [PlayerPhase.Inline] 显示两栏，其余全隐（含竖屏全屏兜底）。 */
+/** 系统栏是否隐藏：只有 [PlayerPhase.Inline] 显示两栏，其余全隐。 */
 fun barsHidden(phase: PlayerPhase): Boolean = phase != PlayerPhase.Inline
 
-/** 控制层呈现形态（规格 §1.1）：内嵌竖屏 / 横屏全屏 / 竖屏全屏兜底。 */
-fun chromeMode(phase: PlayerPhase, isLandscape: Boolean): ChromeMode = when {
-    phase == PlayerPhase.Inline -> ChromeMode.InlinePortrait
-    phase == PlayerPhase.Fullscreen && !isLandscape -> ChromeMode.FullscreenPortrait
-    else -> ChromeMode.FullscreenLandscape
-}
+/** 控制层呈现形态（规格 §1.1）：[PlayerPhase.Inline] → 竖屏内嵌，其余相位 → 横屏全屏。 */
+fun chromeMode(phase: PlayerPhase): ChromeMode =
+    if (phase == PlayerPhase.Inline) ChromeMode.InlinePortrait else ChromeMode.FullscreenLandscape
 
 /**
  * 系统返回与手势返回共用的唯一返回链（规格 §3.10，顺序固定）：

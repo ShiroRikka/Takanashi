@@ -128,7 +128,7 @@ import kotlin.math.roundToInt
  *   `Toggle`，方向请求由播放页展示纯逻辑（`PlayerPresentationLogic.kt`）决策、页面层落成
  *   `Activity.requestedOrientation`；进页即请求竖屏并停在 Inline 内嵌（横握进页也不自动进全屏）；
  * - 应用不注册方向传感器监听：退出全屏后请求竖屏并保持，直到离开播放页或再次点全屏键；
- *   多窗口/分屏只切系统栏、不请求方向，按竖屏全屏兜底呈现；
+ *   不检测多窗口/分屏/平板：方向请求在所有场景正常下发，不提供竖屏全屏兜底形态；
  * - 系统返回与手势返回共用 [resolveBackAction] 六级返回链；
  * - 系统栏按相位显隐（Inline 显式显示两栏，其余隐藏且可滑动临时唤出），
  *   刘海按形态取 cutout 安全区；浮层展开不恢复系统栏；
@@ -182,7 +182,6 @@ fun PlayerScreen(
     val configuration = LocalConfiguration.current
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
     val activity = context.findActivity()
-    val isInMultiWindowMode = activity?.isInMultiWindowMode == true
     val view = LocalView.current
     val density = LocalDensity.current
     val layoutDirection = LocalLayoutDirection.current
@@ -244,10 +243,9 @@ fun PlayerScreen(
         }
     }
 
-    // ---- 方向请求执行（Screen 层）：多窗口只切系统栏、不发方向请求 ----
+    // ---- 方向请求执行（Screen 层）：所有场景正常下发，不做多窗口跳过 ----
     fun applyOrientationRequest(request: OrientationRequest) {
         val act = activity ?: return
-        if (act.isInMultiWindowMode) return
         when (request) {
             OrientationRequest.Landscape ->
                 act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
@@ -266,19 +264,19 @@ fun PlayerScreen(
     // 配置方向变化（进页首个组合帧也发一次）：走 reducer，落到 Collapsing 时
     // 无折叠动画、同 handler 立即补发 CollapseFinished（两跳落到 Inline）；
     // Inline 下横屏配置只确认等待中的方向，不自动进全屏。
-    fun handleOrientationChanged(isLandscapeNow: Boolean, isMultiWindowNow: Boolean) {
-        val decision = controller.onOrientationChanged(isLandscapeNow, isMultiWindowNow)
+    fun handleOrientationChanged(isLandscapeNow: Boolean) {
+        val decision = controller.onOrientationChanged(isLandscapeNow)
         applyOrientationRequest(decision.request)
         if (controller.state.value.phase == PlayerPhase.Collapsing) {
             controller.onCollapseFinished()
         }
     }
 
-    LaunchedEffect(configuration.orientation, isInMultiWindowMode) {
-        handleOrientationChanged(isLandscape, isInMultiWindowMode)
+    LaunchedEffect(configuration.orientation) {
+        handleOrientationChanged(isLandscape)
     }
 
-    // 系统栏：Inline 显式显示两栏；其余相位（含竖屏全屏兜底）隐藏两栏并允许滑动临时唤出。
+    // 系统栏：Inline 显式显示两栏；其余相位隐藏两栏并允许滑动临时唤出。
     // 浮层/Sheet 展开不改变相位，因此不会恢复系统栏；离开播放页始终恢复。
     val systemBarsHidden = barsHidden(state.phase)
     DisposableEffect(activity, systemBarsHidden) {
@@ -457,7 +455,7 @@ fun PlayerScreen(
                 Toast.makeText(context, R.string.player_unlock, Toast.LENGTH_SHORT).show()
             }
             BackAction.ExitFullscreen -> {
-                val decision = controller.exitFullscreen(isInMultiWindowMode)
+                val decision = controller.exitFullscreen()
                 applyOrientationRequest(decision.request)
             }
             BackAction.LeaveScreen -> onBack()
@@ -634,27 +632,25 @@ fun PlayerScreen(
         controller.hideControls()
     }
 
-    // 刘海安全区：竖屏全屏顶 inset 用 displayCutout 顶边距替代状态栏 inset；
-    // 横屏全屏左右取 max(left, right) cutout 对称避让；内嵌用常规状态栏/导航栏 inset。
-    val chromeForm = chromeMode(state.phase, isLandscape)
+    // 刘海安全区：横屏全屏左右取 max(left, right) cutout 对称避让、底取 cutout 底边距；
+    // 内嵌竖屏用常规状态栏/导航栏 inset。
+    val chromeForm = chromeMode(state.phase)
     val statusBarTop = WindowInsets.statusBars.getTop(density)
     val navBarBottom = WindowInsets.navigationBars.getBottom(density)
     val cutout = WindowInsets.displayCutout
-    val cutoutTop = cutout.getTop(density)
     val cutoutBottom = cutout.getBottom(density)
     val cutoutLeft = cutout.getLeft(density, layoutDirection)
     val cutoutRight = cutout.getRight(density, layoutDirection)
     val topBarInset = with(density) {
         when (chromeForm) {
             ChromeMode.InlinePortrait -> statusBarTop
-            ChromeMode.FullscreenPortrait -> cutoutTop
             ChromeMode.FullscreenLandscape -> 0
         }.toDp()
     }
     val bottomBarInset = with(density) {
         when (chromeForm) {
             ChromeMode.InlinePortrait -> navBarBottom
-            ChromeMode.FullscreenPortrait, ChromeMode.FullscreenLandscape -> cutoutBottom
+            ChromeMode.FullscreenLandscape -> cutoutBottom
         }.toDp()
     }
     val horizontalBarInset = with(density) {
@@ -1129,7 +1125,7 @@ fun PlayerScreen(
                         onOpenPanel = { toggleEpisodePanel() },
                         onToggleFullscreen = {
                             touch()
-                            val decision = controller.onFullscreenKey(isInMultiWindowMode)
+                            val decision = controller.onFullscreenKey()
                             applyOrientationRequest(decision.request)
                         },
                         modifier = Modifier.fillMaxWidth(),
