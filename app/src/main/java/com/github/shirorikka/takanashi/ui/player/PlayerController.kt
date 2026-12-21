@@ -220,7 +220,7 @@ class PlayerController(
         player?.removeListener(playerListener)
         player = null
         lastMediaUrl = null
-        // 离开播放页清掉锁定态，下次进入回到跟随系统
+        // 离开播放页清掉锁定态；方向恢复由页面层 DisposableEffect 负责
         _state.update { it.copy(locked = false) }
     }
 
@@ -494,8 +494,7 @@ class PlayerController(
     }
 
     /**
-     * 把展示事件收口到 reducer 并落状态：方向请求在所有场景正常下发，不再有
-     * 多窗口相位收敛分支。
+     * 把展示事件收口到 reducer 并落状态：更新 phase，离开 Fullscreen 时清锁（规格 §3.9）。
      */
     private fun applyPresentationEvent(
         event: PlayerPresentationEvent,

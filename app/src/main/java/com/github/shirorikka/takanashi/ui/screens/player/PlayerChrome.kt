@@ -112,7 +112,7 @@ private val ROUND_KEY_ICON_SIZE = 20.dp
 /** 所有圆键/文字键的最小命中共区（规格 §1.2）。 */
 private val ROUND_KEY_TOUCH_SIZE = 48.dp
 
-/** 中央播放键直径：内嵌竖屏 56dp / 全屏（含竖屏兜底）72dp（规格 §1.2 / §1.6）。 */
+/** 中央播放键直径：内嵌竖屏 56dp / 全屏 72dp（规格 §1.2 / §1.6）。 */
 private val CENTRAL_PLAY_KEY_INLINE_SIZE = 56.dp
 private val CENTRAL_PLAY_KEY_FULLSCREEN_SIZE = 72.dp
 
@@ -799,7 +799,7 @@ internal fun PlayerPersistentProgressBar(
 
 /**
  * 中央播放键（规格 §1.6 / §2.2 #10）：
- * - 直径内嵌 56dp / 全屏（含竖屏兜底）72dp；
+ * - 直径内嵌 56dp / 全屏 72dp；
  * - 黑 38% 圆底 + 1dp 白 18% 描边，字形恒为 `play_arrow`（0.48 × 直径），不做形变；
  * - contentDescription = `player_play`，点击切换播放/暂停；
  * - 缓冲中且已渲染首帧时，右上角 (+6, −6) 挂 20dp 环形角标（白 25% 轨 + 白 100% 弧）。

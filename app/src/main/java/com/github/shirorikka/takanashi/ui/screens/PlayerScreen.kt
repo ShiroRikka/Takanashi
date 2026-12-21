@@ -128,7 +128,7 @@ import kotlin.math.roundToInt
  *   `Toggle`，方向请求由播放页展示纯逻辑（`PlayerPresentationLogic.kt`）决策、页面层落成
  *   `Activity.requestedOrientation`；进页即请求竖屏并停在 Inline 内嵌（横握进页也不自动进全屏）；
  * - 应用不注册方向传感器监听：退出全屏后请求竖屏并保持，直到离开播放页或再次点全屏键；
- *   不检测多窗口/分屏/平板：方向请求在所有场景正常下发，不提供竖屏全屏兜底形态；
+ *   仅内嵌竖屏与全屏横屏两种形态，方向请求在所有场景正常下发；
  * - 系统返回与手势返回共用 [resolveBackAction] 六级返回链；
  * - 系统栏按相位显隐（Inline 显式显示两栏，其余隐藏且可滑动临时唤出），
  *   刘海按形态取 cutout 安全区；浮层展开不恢复系统栏；
@@ -243,7 +243,7 @@ fun PlayerScreen(
         }
     }
 
-    // ---- 方向请求执行（Screen 层）：所有场景正常下发，不做多窗口跳过 ----
+    // ---- 方向请求执行（Screen 层）：把 PresentationDecision.request 落成 requestedOrientation ----
     fun applyOrientationRequest(request: OrientationRequest) {
         val act = activity ?: return
         when (request) {
@@ -1157,7 +1157,7 @@ fun PlayerScreen(
                 )
             }
 
-            // 6. 侧边锁键（规格 §1.7）：仅 Fullscreen 存在（含竖屏兜底），内嵌不提供锁定入口；
+            // 6. 侧边锁键（规格 §1.7）：仅 Fullscreen 存在，内嵌不提供锁定入口；
             // 未锁随 chrome 显隐；已锁只在唤出时显示 2s；点按切换锁定/解锁（与中央键同级，200/300）。
             if (state.phase == PlayerPhase.Fullscreen) {
                 PlayerChromeFade(
