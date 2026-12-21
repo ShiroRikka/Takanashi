@@ -18,6 +18,7 @@
 
 - 新增 WorkManager 依赖；manifest 新增 `REQUEST_INSTALL_PACKAGES` 权限与 FileProvider（缓存目录 `app_update/`）。
 - 发版前必须配置 release keystore 与密码到 GitHub Secrets（`RELEASE_KEYSTORE_BASE64`、`RELEASE_STORE_PASSWORD`、`RELEASE_KEY_ALIAS`、`RELEASE_KEY_PASSWORD`）；未配置时发布工作流与 `latest-build` 构建失败，避免产出签名不一致的包。
+- 滚动 `latest-build` 的标签只在首次构建时创建，之后只更新同一个 Release 的名称、正文与资产，不再随构建移动：移动标签会让每个本地克隆在 `git fetch` 时反复报标记冲突，且标签位置本来就与滚动包无关。
 - 首个正式版为 `v1.0.0`、`versionCode = 2`（现有 `versionCode = 1` 的 `latest-build` 为 debug 签名，切换后需卸载重装一次）。
 - 直连 GitHub API 不可达时不会弹出任何更新提示（镜像只能提示版本、无法下载），属于有意的可用性取舍。
 - 更新检查、版本比较、资产选择、校验判定、安装动作、更新说明解析与跳过版本逻辑均为纯函数并有 JVM 单测；下载与安装本身不做自动化测试。

@@ -85,11 +85,10 @@ jobs:
           path: release-assets/
           retention-days: 14
 
-      - name: Delete previous rolling release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release delete latest-build --yes --cleanup-tag || true
-
+      # 这个滚动标签只创建一次，之后绝不移动：本地克隆里存着它的位置，
+      # 一旦远端把标签改指到别的提交，每次 fetch/pull 都会报“标记冲突
+      # （tag conflict）”。这里不再删除 Release 与标签，而是按 tag_name
+      # 找到已有的那个 Release 就地更新正文并覆盖同名资产。
       - name: Publish rolling GitHub Release
         uses: softprops/action-gh-release@v2
         with:
