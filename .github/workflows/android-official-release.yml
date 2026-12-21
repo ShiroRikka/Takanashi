@@ -1,14 +1,30 @@
 name: Android Official Release
 
-# 推送 v* 标签触发正式版本发布：
-# 校验标签 == v + versionName、versionCode 大于上一正式 Release，
-# 用 release keystore 签名构建 APK，生成 checksums.txt 与 build-metadata.json，
-# 创建非预发布 GitHub Release（应用内更新的稳定通道来源）。
+# 两种触发方式，最终走同一套校验、构建与发布步骤：
+#
+# - workflow_dispatch（常规发版）：选 patch / minor / major，工作流算出下一个
+#   versionName 与 versionCode、改写 app/build.gradle.kts，跑单测与签名构建，
+#   全部成功后才把版本提交与 v* 标签推上 main 并发 Release。
+# - push: tags v*（手工补发）：版本号以仓库里的 app/build.gradle.kts 为准，
+#   校验标签等于 v + versionName 后直接构建发布，不改动仓库。
+#
+# 顺序是刻意的：构建失败时仓库里不留任何痕迹（提交与标签都在构建成功之后才
+# 推送），重跑 dispatch 会算出同一个版本号，等价于什么都没发生。
 
 on:
   push:
     tags:
       - 'v*'
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: '发版级别（major = 破坏性变更，minor = 新功能，patch = 修复）'
+        type: choice
+        options:
+          - patch
+          - minor
+          - major
+        default: patch
 
 permissions:
   contents: write
@@ -21,8 +37,12 @@ jobs:
   release:
     runs-on: ubuntu-latest
     steps:
+      # fetch-depth: 0 才能读到历史标签：版本号校验要找上一正式 Release，
+      # 发布说明要从上一正式标签 diff 到 HEAD。
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -45,20 +65,36 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Read app version
+      # bump 路径在这里就把新版本号写进 app/build.gradle.kts 的工作区副本；
+      # 下面的测试与构建都基于这个树，而提交/推送留到构建成功之后。
+      - name: Resolve release version
         id: version
-        run: bash scripts/ci/read-app-version.sh app/build.gradle.kts
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BUMP_LEVEL: ${{ inputs.bump }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            # 版本提交会推送到 main，从别的分支 dispatch 会把分支内容推上去。
+            if [ "$REF_NAME" != "main" ]; then
+              echo "::error::发版工作流必须在 main 分支上触发（当前：$REF_NAME）。" >&2
+              exit 1
+            fi
+            bash scripts/ci/resolve-release-version.sh --bump "$BUMP_LEVEL"
+          else
+            bash scripts/ci/resolve-release-version.sh --read
+          fi
 
       - name: Find previous official release
         id: previous
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bash scripts/ci/find-previous-release.sh "${{ github.ref_name }}"
+        run: bash scripts/ci/find-previous-release.sh "${{ steps.version.outputs.tag }}"
 
       - name: Validate release tag and version
         run: |
           bash scripts/ci/validate-release.sh \
-            --tag "${{ github.ref_name }}" \
+            --tag "${{ steps.version.outputs.tag }}" \
             --version-name "${{ steps.version.outputs.version_name }}" \
             --version-code "${{ steps.version.outputs.version_code }}" \
             --previous-tag "${{ steps.previous.outputs.previous_tag }}" \
@@ -85,11 +121,29 @@ jobs:
           RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: ./gradlew assembleRelease --console=plain
 
+      # 提交只落在 runner 本地，推送留到产物准备完之后，保证 Release 能正常
+      # 生成才动远端分支。
+      - name: Commit version bump
+        id: commit
+        if: steps.version.outputs.mode == 'bump'
+        env:
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          VERSION_CODE: ${{ steps.version.outputs.version_code }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add app/build.gradle.kts
+          git commit -m "chore(release): v${VERSION_NAME} (versionCode ${VERSION_CODE})"
+          echo "commit_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
       - name: Prepare release assets
         env:
           VERSION_CODE: ${{ steps.version.outputs.version_code }}
           VERSION_NAME: ${{ steps.version.outputs.version_name }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ steps.version.outputs.tag }}
+          # bump 路径下 APK 由带版本号的本地提交构建，元数据记这个提交；
+          # 手工补发路径没有新提交，记触发标签的提交。
+          GITHUB_SHA: ${{ steps.commit.outputs.commit_sha || github.sha }}
         run: |
           bash scripts/ci/prepare-release-assets.sh \
             --apk-source app/build/outputs/apk/release/app-release.apk \
@@ -100,33 +154,54 @@ jobs:
             --checksums \
             --print-checksums
 
+      # 用 GITHUB_TOKEN 推送的提交不会触发其它工作流（GitHub 的防递归规则），
+      # 所以构建与发布都留在这个工作流里完成，不依赖 tag 触发的二次接力。
+      - name: Push version commit and tag
+        if: steps.version.outputs.mode == 'bump'
+        env:
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          git push origin HEAD:main
+          git tag -a "$TAG" -m "Release v${VERSION_NAME}"
+          git push origin "$TAG"
+
+      - name: Write release notes
+        env:
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          VERSION_CODE: ${{ steps.version.outputs.version_code }}
+          PREVIOUS_TAG: ${{ steps.previous.outputs.previous_tag }}
+          COMMIT: ${{ steps.commit.outputs.commit_sha || github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          bash scripts/ci/write-release-notes.sh \
+            --output release-notes.md \
+            --version-name "$VERSION_NAME" \
+            --version-code "$VERSION_CODE" \
+            --previous-tag "$PREVIOUS_TAG" \
+            --commit "$COMMIT" \
+            --run-url "$RUN_URL"
+
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
         with:
           name: Takanashi-release-${{ steps.version.outputs.version_name }}-${{ github.run_number }}
-          path: release-assets/
+          path: |
+            release-assets/
+            release-notes.md
           retention-days: 14
 
       - name: Publish official GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
-          tag_name: ${{ github.ref_name }}
-          target_commitish: ${{ github.sha }}
+          tag_name: ${{ steps.version.outputs.tag }}
+          target_commitish: ${{ steps.commit.outputs.commit_sha || github.sha }}
           name: Takanashi ${{ steps.version.outputs.version_name }}
           prerelease: false
           fail_on_unmatched_files: true
+          body_path: release-notes.md
           files: |
             release-assets/Takanashi-${{ steps.version.outputs.version_name }}.apk
             release-assets/checksums.txt
             release-assets/build-metadata.json
-          body: |
-            Takanashi 正式版 v${{ steps.version.outputs.version_name }}（versionCode ${{ steps.version.outputs.version_code }}）。
-
-            - 提交：`${{ github.sha }}`
-            - 触发：`${{ github.event_name }}`（标签 `${{ github.ref_name }}`）
-            - 工作流运行：[${{ github.run_number }}](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})
-            - 安装包：`Takanashi-${{ steps.version.outputs.version_name }}.apk`（release keystore 签名）
-            - 校验与元数据：`checksums.txt`（SHA-256）、`build-metadata.json`
-
-            本 Release 为正式版本（非预发布），是应用内 **应用更新** 的稳定通道来源。

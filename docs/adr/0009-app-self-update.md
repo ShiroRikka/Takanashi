@@ -4,7 +4,7 @@
 
 镜像链 `gh-proxy.com → gh-proxy.org → 直连` 只做传输加速、不参与信任：**digest 只认直连 GitHub API 返回的值**，镜像 API 仅用于在直连失败时提示版本；拿不到直连 digest 时本次检查失败并静默，下次启动重试。仅当直连 digest 存在时才允许镜像下载（镜像失败回退直连）并在安装前校验 SHA-256；不存在时不提供任何下载入口。
 
-发布侧：`x.y.z` 语义化版本与单调递增的 `versionCode` 在 `app/build.gradle.kts` 中维护；`v*` 标签触发的发布工作流校验标签等于 `v` + `versionName` 且 `versionCode` 大于上一正式 Release，用 release keystore 签名构建，产出 APK、`checksums.txt` 与 `build-metadata.json` 并创建正式 Release。现有滚动 `latest-build` 构建改用同一 release keystore 签名，不再作为更新源。
+发布侧：`x.y.z` 语义化版本与单调递增的 `versionCode` 由发版工作流计算并写回 `app/build.gradle.kts`（见 [ADR-0010](./0010-automated-version-bump.md)）；发布前仍校验标签等于 `v` + `versionName` 且 `versionCode` 大于上一正式 Release，用 release keystore 签名构建，产出 APK、`checksums.txt` 与 `build-metadata.json` 并创建正式 Release。现有滚动 `latest-build` 构建改用同一 release keystore 签名，不再作为更新源。
 
 ## Considered Options
 
