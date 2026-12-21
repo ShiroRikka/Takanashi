@@ -175,7 +175,6 @@ class PlayerControlLogicTest {
     fun fromDefaultsToInlinePhase() {
         assertEquals(PlayerPhase.Inline, PlayerUiState().phase)
         assertEquals(PlayerPhase.Inline, PlayerUiState.from(lines()).phase)
-        assertFalse(PlayerUiState.from(lines()).manualPortraitHold)
     }
 
     @Test

@@ -47,9 +47,6 @@ data class PresentationDecision(
     val request: OrientationRequest,
 )
 
-/** 回正判定容差：距竖屏 0° 的 ±25° 内都算回正（含 335°..359°）。 */
-const val UPRIGHT_SNAP_DEGREES: Int = 25
-
 /**
  * 控制层 4 秒自动隐藏判定的输入（规格 §3.8）：
  * - [controlsVisible] 控制层已隐藏时不再重复隐藏；
@@ -137,17 +134,6 @@ fun chromeMode(phase: PlayerPhase, isLandscape: Boolean): ChromeMode = when {
     phase == PlayerPhase.Inline -> ChromeMode.InlinePortrait
     phase == PlayerPhase.Fullscreen && !isLandscape -> ChromeMode.FullscreenPortrait
     else -> ChromeMode.FullscreenLandscape
-}
-
-/**
- * 传感器角度是否算「物理回正竖屏」：归一化到 0..359 后距 0° 不超过
- * [snapDegrees]（含 335°..359°）；180° 不算，`ORIENTATION_UNKNOWN`（-1）不算。
- */
-fun isUprightPortrait(degrees: Int, snapDegrees: Int = UPRIGHT_SNAP_DEGREES): Boolean {
-    if (degrees < 0) return false
-    val normalized = ((degrees % 360) + 360) % 360
-    val snap = snapDegrees.coerceIn(0, 180)
-    return normalized <= snap || normalized >= 360 - snap
 }
 
 /**
