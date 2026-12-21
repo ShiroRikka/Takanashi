@@ -79,7 +79,9 @@ data class AutoHideInputs(
 // 不依赖 Android/Compose，可在 JVM 上单测。
 
 /**
- * 5 相位 × 5 事件转移表（规格 §3.3 定稿）。
+ * 5 相位 × 4 事件（`OrientationChanged` 分横/竖两列）转移表（规格 §3.3 定稿）。
+ * 只有全屏键（`Toggle`）能让画面变成横屏：`Inline + OrientationChanged(true)` 保持
+ * [PlayerPhase.Inline]（进页首帧/系统过渡帧不自动进全屏）。
  * 只在这里改变相位；其它用户事件（换集/换线/重试/浮层/投屏/覆盖层）不改变相位。
  */
 fun reduce(phase: PlayerPhase, event: PlayerPresentationEvent): PresentationDecision = when (event) {
@@ -109,7 +111,7 @@ fun reduce(phase: PlayerPhase, event: PlayerPresentationEvent): PresentationDeci
 
     is PlayerPresentationEvent.OrientationChanged -> if (event.isLandscape) {
         when (phase) {
-            PlayerPhase.Inline -> PresentationDecision(PlayerPhase.Fullscreen, OrientationRequest.None)
+            PlayerPhase.Inline -> PresentationDecision(PlayerPhase.Inline, OrientationRequest.None)
             PlayerPhase.AwaitingLandscape -> PresentationDecision(PlayerPhase.Fullscreen, OrientationRequest.None)
             PlayerPhase.Fullscreen -> PresentationDecision(PlayerPhase.Fullscreen, OrientationRequest.None)
             PlayerPhase.AwaitingPortrait -> PresentationDecision(PlayerPhase.AwaitingPortrait, OrientationRequest.None)

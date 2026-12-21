@@ -126,7 +126,7 @@ import kotlin.math.roundToInt
  *
  * - 全屏与横屏合并为单一相位（[PlayerPhase]，配置横屏 ⇔ 全屏）：全屏键只发
  *   `Toggle`，方向请求由播放页展示纯逻辑（`PlayerPresentationLogic.kt`）决策、页面层落成
- *   `Activity.requestedOrientation`；竖屏进页跟随系统不默认沉浸；
+ *   `Activity.requestedOrientation`；进页即请求竖屏并停在 Inline 内嵌（横握进页也不自动进全屏）；
  * - 应用不注册方向传感器监听：退出全屏后请求竖屏并保持，直到离开播放页或再次点全屏键；
  *   多窗口/分屏只切系统栏、不请求方向，按竖屏全屏兜底呈现；
  * - 系统返回与手势返回共用 [resolveBackAction] 六级返回链；
@@ -257,8 +257,15 @@ fun PlayerScreen(
         }
     }
 
+    // 进页请求竖屏（issue #123，规格 §3.3）：无论手机是否横握，进入播放页都先请求
+    // 竖屏并停在 Inline 内嵌；只有点全屏键才请求横屏进入全屏。
+    LaunchedEffect(Unit) {
+        applyOrientationRequest(OrientationRequest.Portrait)
+    }
+
     // 配置方向变化（进页首个组合帧也发一次）：走 reducer，落到 Collapsing 时
-    // 无折叠动画、同 handler 立即补发 CollapseFinished（两跳落到 Inline）
+    // 无折叠动画、同 handler 立即补发 CollapseFinished（两跳落到 Inline）；
+    // Inline 下横屏配置只确认等待中的方向，不自动进全屏。
     fun handleOrientationChanged(isLandscapeNow: Boolean, isMultiWindowNow: Boolean) {
         val decision = controller.onOrientationChanged(isLandscapeNow, isMultiWindowNow)
         applyOrientationRequest(decision.request)
