@@ -456,31 +456,27 @@ class PlayerController(
     // ---- 全屏 / 方向状态机（issue #88，规格 §3） ----
 
     /**
-     * 全屏键（唯一入口）：发出 `Toggle` 事件，按转移表推进相位；多窗口时不请求方向、
-     * 直接收敛相位（§0.2-9）。返回的 [PresentationDecision.request] 由页面层映射为
-     * `requestedOrientation`（多窗恒为 None）。
+     * 全屏键（唯一入口）：发出 `Toggle` 事件，按转移表推进相位。返回的
+     * [PresentationDecision.request] 由页面层映射为 `requestedOrientation`。
      */
-    fun onFullscreenKey(isMultiWindow: Boolean): PresentationDecision =
-        applyPresentationEvent(PlayerPresentationEvent.Toggle, isMultiWindow)
+    fun onFullscreenKey(): PresentationDecision =
+        applyPresentationEvent(PlayerPresentationEvent.Toggle)
 
-    /**
-     * 退出全屏（返回链）：发出 `ExitFullscreen` 事件；非多窗口时请求竖屏，
-     * 多窗口时直接收敛回 [PlayerPhase.Inline]。
-     */
-    fun exitFullscreen(isMultiWindow: Boolean): PresentationDecision =
-        applyPresentationEvent(PlayerPresentationEvent.ExitFullscreen, isMultiWindow)
+    /** 退出全屏（返回链）：发出 `ExitFullscreen` 事件。 */
+    fun exitFullscreen(): PresentationDecision =
+        applyPresentationEvent(PlayerPresentationEvent.ExitFullscreen)
 
     /**
      * 配置方向变化（进页首帧也发一次）：发出 `OrientationChanged`；[PlayerPhase.Inline]
      * 下收到横屏配置保持 [PlayerPhase.Inline]（不自动进全屏，规格 §3.2）；收到竖屏后落到
      * [PlayerPhase.Collapsing]，页面同 handler 再调用 [onCollapseFinished]。
      */
-    fun onOrientationChanged(isLandscape: Boolean, isMultiWindow: Boolean): PresentationDecision =
-        applyPresentationEvent(PlayerPresentationEvent.OrientationChanged(isLandscape), isMultiWindow)
+    fun onOrientationChanged(isLandscape: Boolean): PresentationDecision =
+        applyPresentationEvent(PlayerPresentationEvent.OrientationChanged(isLandscape))
 
     /** 折叠完成（无折叠动画，收到竖屏配置后同 handler 立即补发）：`Collapsing → Inline`。 */
     fun onCollapseFinished(): PresentationDecision =
-        applyPresentationEvent(PlayerPresentationEvent.CollapseFinished, isMultiWindow = false)
+        applyPresentationEvent(PlayerPresentationEvent.CollapseFinished)
 
     /** 播放器已渲染当前媒体首帧（换集/换线/重试/重播清零后由 [Player.Listener.onRenderedFirstFrame] 置位）。 */
     fun onFirstFrameRendered() {
@@ -498,29 +494,14 @@ class PlayerController(
     }
 
     /**
-     * 把展示事件收口到 reducer 并落状态：
-     * - 多窗口且 reducer 给出方向请求：不发请求，改为立即补发
-     *   `OrientationChanged(request == Landscape)`，若落到 [PlayerPhase.Collapsing]
-     *   再补 `CollapseFinished`（§0.2-9）。
+     * 把展示事件收口到 reducer 并落状态：方向请求在所有场景正常下发，不再有
+     * 多窗口相位收敛分支。
      */
     private fun applyPresentationEvent(
         event: PlayerPresentationEvent,
-        isMultiWindow: Boolean,
     ): PresentationDecision {
         val current = _state.value
-        var decision = reduce(current.phase, event)
-        if (decision.request != OrientationRequest.None && isMultiWindow) {
-            decision = reduce(
-                decision.phase,
-                PlayerPresentationEvent.OrientationChanged(decision.request == OrientationRequest.Landscape),
-            )
-            if (decision.phase == PlayerPhase.Collapsing) {
-                decision = reduce(
-                    decision.phase,
-                    PlayerPresentationEvent.CollapseFinished,
-                )
-            }
-        }
+        val decision = reduce(current.phase, event)
         // 锁定只在 Fullscreen 存在：相位离开 Fullscreen（退出全屏/配置变竖屏）即清锁（规格 §3.9）
         val locked = current.locked && decision.phase == PlayerPhase.Fullscreen
         _state.value = current.copy(phase = decision.phase, locked = locked)

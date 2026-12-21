@@ -168,9 +168,8 @@ internal fun PlayerChromeFade(
 /** 顶 scrim 高度（规格 §1.2：所有形态 140dp）。 */
 private val TOP_SCRIM_HEIGHT = 140.dp
 
-/** 底 scrim 高度：常规 200dp / 竖屏全屏兜底 360dp（规格 §1.2 / §1.1）。 */
+/** 底 scrim 高度：200dp（规格 §1.2 / §1.1）。 */
 private val BOTTOM_SCRIM_HEIGHT = 200.dp
-private val BOTTOM_SCRIM_HEIGHT_FULLSCREEN_PORTRAIT = 360.dp
 
 /** 顶 scrim 全屏渐变：黑 75% → 55% 处黑 10% → 透明（规格 §1.2）。 */
 private val TOP_SCRIM_FULLSCREEN_BRUSH = Brush.verticalGradient(
@@ -197,7 +196,7 @@ private val BOTTOM_SCRIM_BRUSH = Brush.verticalGradient(
  * 顶/底渐变 scrim（规格 §1.2 / §1.11）：全宽贴屏幕顶/底，不拦截触摸。
  * - 顶 scrim 高 140dp：全屏「黑 75% → 55% 处黑 10% → 透明」；
  *   内嵌竖屏「透明 → 20% 处黑 52% → 透明」中段带；
- * - 底 scrim 高 200dp（竖屏全屏兜底 360dp）：「透明 → 48% 处黑 10% → 黑 90%」。
+ * - 底 scrim 高 200dp：「透明 → 48% 处黑 10% → 黑 90%」。
  * 显隐由调用方包 300ms / 300ms 淡入淡出（减少动画 0ms）。
  */
 @Composable
@@ -209,11 +208,6 @@ internal fun PlayerChromeScrims(
         TOP_SCRIM_INLINE_BRUSH
     } else {
         TOP_SCRIM_FULLSCREEN_BRUSH
-    }
-    val bottomHeight = if (chromeMode == ChromeMode.FullscreenPortrait) {
-        BOTTOM_SCRIM_HEIGHT_FULLSCREEN_PORTRAIT
-    } else {
-        BOTTOM_SCRIM_HEIGHT
     }
     Box(modifier = modifier) {
         Box(
@@ -227,7 +221,7 @@ internal fun PlayerChromeScrims(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .height(bottomHeight)
+                .height(BOTTOM_SCRIM_HEIGHT)
                 .background(BOTTOM_SCRIM_BRUSH),
         )
     }

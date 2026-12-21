@@ -96,15 +96,13 @@ class PlayerPresentationLogicTest {
     }
 
     @Test
-    fun chromeModeMapsPhaseAndOrientation() {
-        assertEquals(ChromeMode.InlinePortrait, chromeMode(PlayerPhase.Inline, isLandscape = false))
-        assertEquals(ChromeMode.InlinePortrait, chromeMode(PlayerPhase.Inline, isLandscape = true))
-        assertEquals(ChromeMode.FullscreenPortrait, chromeMode(PlayerPhase.Fullscreen, isLandscape = false))
-        assertEquals(ChromeMode.FullscreenLandscape, chromeMode(PlayerPhase.Fullscreen, isLandscape = true))
-        // 过渡相位不进入竖屏全屏兜底，按横屏全屏渲染
-        assertEquals(ChromeMode.FullscreenLandscape, chromeMode(PlayerPhase.AwaitingLandscape, isLandscape = false))
-        assertEquals(ChromeMode.FullscreenLandscape, chromeMode(PlayerPhase.AwaitingPortrait, isLandscape = false))
-        assertEquals(ChromeMode.FullscreenLandscape, chromeMode(PlayerPhase.Collapsing, isLandscape = false))
+    fun chromeModeMapsPhaseToTwoForms() {
+        // 只有两种形态：Inline → 竖屏内嵌；其余相位 → 横屏全屏
+        assertEquals(ChromeMode.InlinePortrait, chromeMode(PlayerPhase.Inline))
+        assertEquals(ChromeMode.FullscreenLandscape, chromeMode(PlayerPhase.AwaitingLandscape))
+        assertEquals(ChromeMode.FullscreenLandscape, chromeMode(PlayerPhase.Fullscreen))
+        assertEquals(ChromeMode.FullscreenLandscape, chromeMode(PlayerPhase.AwaitingPortrait))
+        assertEquals(ChromeMode.FullscreenLandscape, chromeMode(PlayerPhase.Collapsing))
     }
 
     @Test
