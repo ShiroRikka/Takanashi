@@ -26,7 +26,6 @@ import com.github.shirorikka.takanashi.ui.history.formatPlaybackClock
  * @param locked 控制层是否锁定：锁定时只保留解锁与必要返回。
  * @param controlsVisible 自定义控制层当前是否可见；锁定时固定为 true 以保证解锁入口可见。
  * @param phase 全屏 / 方向相位（配置横屏 ⇔ [PlayerPhase.Fullscreen]）；进页默认 [PlayerPhase.Inline]。
- * @param manualPortraitHold 退出全屏后手动锁竖屏，直到传感器回正 0°±25° 才释放。
  * @param panelVisible 选集/换源底部面板是否展开；展开时控制层保持可见、自动隐藏计时暂停。
  * @param castActive 是否正在投屏：投屏期间本地播放器保持暂停，换集/换线只准备不播放。
  * @param wasPlayingBeforeCast 投屏开始前本地是否正在播放（或正在缓冲准备播放）；
@@ -55,7 +54,6 @@ data class PlayerUiState(
     val locked: Boolean = false,
     val controlsVisible: Boolean = true,
     val phase: PlayerPhase = PlayerPhase.Inline,
-    val manualPortraitHold: Boolean = false,
     val panelVisible: Boolean = false,
     val castActive: Boolean = false,
     val wasPlayingBeforeCast: Boolean = false,
