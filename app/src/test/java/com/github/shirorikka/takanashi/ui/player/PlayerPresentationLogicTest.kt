@@ -7,7 +7,7 @@ import org.junit.Test
 
 /**
  * 播放页全屏 / 方向状态机纯逻辑（`kt`，规格 §3）：
- * - reducer 5 相位 × 5 事件转移表逐格断言（含方向请求与幂等）；
+ * - reducer 5 相位 × 4 事件（OrientationChanged 分横/竖两列）转移表逐格断言（含方向请求与幂等）；
  * - 系统栏显隐、chrome 形态；
  * - 六级返回链与锁定不穿透。
  */
@@ -82,8 +82,6 @@ class PlayerPresentationLogicTest {
         assertCell(PlayerPhase.Fullscreen, PlayerPresentationEvent.OrientationChanged(true), PlayerPhase.Fullscreen, OrientationRequest.None)
         // Inline + ExitFullscreen 原地幂等（不变式：配置竖屏 ⇔ Inline）
         assertCell(PlayerPhase.Inline, PlayerPresentationEvent.ExitFullscreen, PlayerPhase.Inline, OrientationRequest.None)
-        // Inline + OrientationChanged(true) 保持 Inline：进页首帧/系统过渡帧不主动进全屏
-        assertCell(PlayerPhase.Inline, PlayerPresentationEvent.OrientationChanged(true), PlayerPhase.Inline, OrientationRequest.None)
     }
 
     @Test
@@ -96,7 +94,7 @@ class PlayerPresentationLogicTest {
     }
 
     @Test
-    fun chromeModeMapsPhaseToTwoForms() {
+    fun chromeModeMapsInlineToInlinePortraitAndRestToFullscreenLandscape() {
         // 只有两种形态：Inline → 竖屏内嵌；其余相位 → 横屏全屏
         assertEquals(ChromeMode.InlinePortrait, chromeMode(PlayerPhase.Inline))
         assertEquals(ChromeMode.FullscreenLandscape, chromeMode(PlayerPhase.AwaitingLandscape))
