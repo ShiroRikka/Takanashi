@@ -1,7 +1,7 @@
 # 播放页 UI 重做规格（Takanashi）
 
 - 来源：wayfinder 地图 [#77 播放页 UI 重做地图：Kazumi 气质 × BiliPai 控制层](https://github.com/ShiroRikka/Takanashi/issues/77)；决策票 [BiliPai 播放页控制层参照数据落盘](https://github.com/ShiroRikka/Takanashi/issues/78)、[播放页控制层视觉原型（竖屏内嵌 / 横屏全屏 / 锁定态）](https://github.com/ShiroRikka/Takanashi/issues/79)、[定稿全屏 / 方向 / 锁定 / 自动隐藏状态机](https://github.com/ShiroRikka/Takanashi/issues/80)、[定稿播放页全部浮层与图标清单](https://github.com/ShiroRikka/Takanashi/issues/81)、[定稿投屏状态条与新控制层的避让与显隐](https://github.com/ShiroRikka/Takanashi/issues/83)、[定稿既有手势与新控制层的冲突规则与 HUD 样式](https://github.com/ShiroRikka/Takanashi/issues/84)、[收口播放页 UI 重做规格文档](https://github.com/ShiroRikka/Takanashi/issues/82)。
-- 决策记录：`docs/adr/0007-fullscreen-orientation-merge.md`。术语以 `GLOSSARY.md`「播放页」一节为准。
+- 决策记录：`docs/adr/0012-fullscreen-orientation-phone-only.md`。术语以 `GLOSSARY.md`「播放页」一节为准。
 - 范围：播放页（`ui/screens/PlayerScreen.kt` 及其拆分文件）、`ui/player/` 播放页纯逻辑与控制器、播放页/投屏字符串（`app/src/main/res/values/strings.xml`）、图标依赖（`gradle/libs.versions.toml` + `app/build.gradle.kts`）。**只定规格，不写产品代码**；实现另开票。
 - 基准代码：`main` @ `6c8bedd`。文中 `文件:行号` 均指该 commit 的现状文件，供实现票定位。
 - 素材依据：`docs/research/bilipai-player-ui.md` @ `research/bilipai-player-ui`（`01f8e8f`，BiliPai @ `e99326dd` 参照数据与「直接抄 / 慎抄 / 忽略」分级）、`prototype/player-ui-prototype.html` @ `prototype/player-ui`（`9419a2c`，视觉原型）。
@@ -11,7 +11,7 @@
 | 主题 | 定稿 |
 |---|---|
 | 控制层 | 图标化顶栏/底栏 + 中央播放键（仅暂停显示）+ 自绘三段进度条 + 侧边锁键；34dp 圆键 / 20dp 白图标；渐变 scrim 顶 140dp / 底 200dp（竖屏全屏 360dp） |
-| 全屏与方向 | 删 `isFullscreen` 布尔与独立旋转键，改 5 相位 reducer；**不变式：配置横屏 ⇔ `Fullscreen`**；进页跟随系统；退全屏 `manualPortraitHold` 到传感器回 0°±25°；全屏横握时物理回正 25° 自动退出（500ms 防抖，不读系统自动旋转开关） |
+| 全屏与方向 | 删 `isFullscreen` 布尔与独立旋转键，改 5 相位 reducer；**不变式：配置横屏 ⇔ `Fullscreen`**（仅手机单窗口）；只有点全屏键进入横屏全屏（`SENSOR_LANDSCAPE`，系统在横屏正向/横屏反向间翻转）；进页、退出全屏、返回都请求竖屏并停在 `Inline`；无回正自动退出、无应用传感器监听；不处理多窗口/分屏/平板 |
 | 锁定 | 仅全屏有入口（侧边锁键，34dp 圆角方 r8 / 15dp 图标）；锁定后只剩画面 + 唤出的锁键（2s 隐去）；错误/全部失败/结束自动解锁；返回键只唤出锁键 |
 | 自动隐藏 | 4s + 无障碍推荐超时；暂停不隐藏（**投屏中 `castActive` 等价播放中**）、拖动/HUD 停留/浮层/焦点/读屏/失焦不隐藏、缓冲不延长；淡入 200ms / 淡出 300ms；减少动画 0ms |
 | 进度条 | 全场景统一 空闲 3.5dp / scrub 5dp；未播白 24% / 缓冲白 42% / 已播主色；拇指 14dp；拖动气泡只向上溢出；控制层隐藏时 2dp 常驻条（投屏中/锁定/覆盖层不画） |
@@ -29,9 +29,10 @@
 | 进度条轨道高 | 常规底栏恒定 3.5dp；竖屏全屏 2→5dp 两套 | **全场景 3.5→5dp（仅 scrub 加粗）** | 只有一套 chrome，合并两套分支（#79 D7） |
 | `Inline + ExitFullscreen` | `AwaitingPortrait / Portrait` | **`Inline / None`（原地幂等）** | 不变式「配置竖屏 ⇔ `Inline`」，不存在非方向驱动的全屏请求（#80 §4） |
 | 内嵌↔全屏过渡 | 有 `Collapsing` 折叠动画 | **无过渡动画**，`Collapsing` 同 handler 立即补发 `CollapseFinished` | 减少状态与动画面（#80 §1） |
+| 进页方向 | 跟随系统 | **请求竖屏并停在 `Inline`** | 只有点全屏键才进横屏（用户定稿） |
 | scrim 分档 | 按宽度 4 档 + compact | **只取手机档 140/200**（竖屏全屏底 360） | 手机-only（#78 §1.3） |
 | 浮层遮罩 | 玻璃/多形态 | 竖屏 `0x99000000` 遮罩，**横屏右侧栏不遮罩** | 右侧栏只占 360dp，画面仍可见（#81 §8） |
-| 多窗 / 大屏 | 多套阈值与 Tabletop | 只看 `Activity.isInMultiWindowMode`，只切系统栏不转屏 | 简化（#80 §11） |
+| 多窗 / 大屏 | 多套阈值与 Tabletop | **不做适配**：不检测 `isInMultiWindowMode`、不提供竖屏全屏兜底；平板/分屏/多窗口不在范围 | 手机专用（用户定稿） |
 | 玻璃/三渲染栈/三皮肤/弹幕/音轨/画质/互动/预告/缩略图 | 有 | **全部丢弃** | 地图 #77 Out of scope |
 
 ### 0.2 对已关闭票的增补与本规格的收口澄清
@@ -51,8 +52,8 @@
 5. **文件拆分**：`ui/screens/player/`（`PlayerChrome.kt` / `PlayerPanels.kt` / `PlayerOverlays.kt`）+ `ui/player/PlayerIcons.kt` 图标出口，`PlayerScreen.kt` 只留编排与本地 UI 状态。
 6. **浮层外壳自建**：单个 `PlayerPanelScaffold`（底部 Sheet / 右侧栏双形态），不用 M3 `ModalBottomSheet`（无侧栏形态、不便底栏让位）。
 7. **亮度「未调过」用 `Float.NaN` 哨兵**（不用布尔），`volume: Float = 1f`。
-8. **传感器监听注册条件**：`(phase == Fullscreen && !isInMultiWindowMode) || manualPortraitHold`。理由：#80 既写「仅 `Fullscreen` 挂监听」又写「hold 靠传感器 0°±25° 释放」，而退出后相位已是 `Inline`；两处合起来只有这条并集同时成立。回正自动退出仍只在 `Fullscreen && 配置横屏 && !manualPortraitHold && !多窗` 生效。hold 释放时 `requestedOrientation = UNSPECIFIED`（回到跟随系统）。
-9. **多窗口下的相位收敛**：controller 在 `reduce` 得到 `request != None` 且 `isInMultiWindowMode` 时不发方向请求，并立即补发 `OrientationChanged(isLandscape = request == Landscape)`（若落到 `Collapsing` 同 handler 再补 `CollapseFinished`）。结果：多窗下 `Inline + Toggle → Fullscreen`（呈现竖屏全屏兜底）、`Fullscreen + Toggle → Inline`，不依赖真实配置变化。
+8. **不设传感器监听与 hold**：应用不再注册 `OrientationEventListener`；横屏正向/横屏反向由系统 `SCREEN_ORIENTATION_SENSOR_LANDSCAPE` 负责；无回正自动退出、无 `manualPortraitHold`。
+9. **不处理多窗口/分屏/平板**：删除 `isInMultiWindowMode` 判定与多窗收敛分支，所有场景正常下发方向请求；竖屏全屏兜底形态删除；Android 16+ 大屏忽略方向请求的情况不在适配范围。
 10. **2dp 常驻条条件**：`!controlsVisible && !castActive && !locked && 无覆盖层`（锁定只剩画面 + 锁键；覆盖层压在其上）。
 11. **`toggleControls` 暂停不隐藏**：隐藏条件为 `controlsVisible && (isPlaying || castActive)`；不满足时单击保持可见（#80 §7 单击语义；`castActive` 按 #83 等价播放中）。
 12. **「无覆盖层」** = `!showError && !allLinesFailed && !playbackEnded`（下文同名派生量同义）。
@@ -64,11 +65,10 @@
 | 形态 | 条件 | 系统栏 | 顶/底 scrim | 中央键 | 侧边锁键 |
 |---|---|---|---|---|---|
 | 内嵌竖屏 | `phase == Inline` | 显示 | 顶 140（中段带）/ 底 200 | 56dp | 无 |
-| 横屏全屏 | `phase != Inline && 配置横屏` | 隐藏 | 顶 140 / 底 200 | 72dp | 有 |
-| 竖屏全屏兜底 | `phase == Fullscreen && 配置竖屏`（多窗/分屏/配置未跟上） | 隐藏 | 顶 140 / 底 **360** | 72dp | 有 |
+| 横屏全屏 | `phase != Inline`（`Awaiting* / Fullscreen / Collapsing`） | 隐藏 | 顶 140 / 底 200 | 72dp | 有 |
 | 锁定态 | `locked && phase == Fullscreen` | 随相位 | 无 chrome / 无 scrim | 无 | 仅唤出的锁键（2s） |
 
-`chromeMode(phase, isLandscape)`：`Inline → InlinePortrait`；`Fullscreen && !isLandscape → FullscreenPortrait`；其余 → `FullscreenLandscape`。`Collapsing` 不在组合中停留（同 handler 立即 `CollapseFinished`），其形态不影响渲染。
+`chromeMode(phase)`：`Inline → InlinePortrait`；其余 → `FullscreenLandscape`。只有两种形态：竖屏内嵌与横屏全屏；`Collapsing` 不在组合中停留（同 handler 立即 `CollapseFinished`），其形态不影响渲染。
 
 ### 1.2 全局 token（播放页专用）
 
@@ -125,7 +125,7 @@
 
 ### 1.7 侧边锁键
 
-- 仅 `phase == Fullscreen`（横屏全屏与竖屏兜底）存在；`Inline` 不提供锁定。
+- 仅 `phase == Fullscreen`（横屏全屏）存在；`Inline` 不提供锁定。
 - 未锁：随 chrome 显隐（200ms 淡入淡出）；点按 → 锁定。
 - 已锁：随「唤出」显示 **2s 后自动隐去**（不常驻）；图标换 `lock`；CD `player_unlock`（未锁 CD `player_lock`）。
 
@@ -230,7 +230,7 @@
 ```kotlin
 enum class PlayerPhase { Inline, AwaitingLandscape, Fullscreen, AwaitingPortrait, Collapsing }
 enum class OrientationRequest { None, Landscape, Portrait }
-enum class ChromeMode { InlinePortrait, FullscreenLandscape, FullscreenPortrait }
+enum class ChromeMode { InlinePortrait, FullscreenLandscape }
 enum class BackAction { CloseCastSheet, CloseFloatingPanel, CloseEpisodePanel, ShowUnlockHint, ExitFullscreen, LeaveScreen }
 
 sealed interface PlayerPresentationEvent {
@@ -244,26 +244,27 @@ data class PresentationDecision(val phase: PlayerPhase, val request: Orientation
 
 fun reduce(phase: PlayerPhase, event: PlayerPresentationEvent): PresentationDecision
 fun barsHidden(phase: PlayerPhase): Boolean            // phase != Inline
-fun chromeMode(phase: PlayerPhase, isLandscape: Boolean): ChromeMode
-fun isUprightPortrait(degrees: Int, snapDegrees: Int = 25): Boolean   // -1/180 为 false
+fun chromeMode(phase: PlayerPhase): ChromeMode
 fun resolveBackAction(locked: Boolean, castSheetVisible: Boolean, floatingPanelVisible: Boolean,
                       episodePanelVisible: Boolean, phase: PlayerPhase): BackAction
 ```
 
-- `PlayerUiState` 新增 `phase: PlayerPhase = Inline`、`manualPortraitHold: Boolean = false`（`locked`、`controlsVisible` 保留原义）。
-- `Collapsing` **没有折叠动画**：收到 `OrientationChanged(false)` 后在同一 handler 内立即补发 `CollapseFinished`，两跳落到 `Inline`。规格写明：Takanashi 不做内嵌↔全屏过渡动画，`Collapsing` 只表示「已请求竖屏、等配置到达」。
+- `PlayerUiState` 新增 `phase: PlayerPhase = Inline`；不设 `manualPortraitHold`。旧 `isUprightPortrait` / `UPRIGHT_SNAP_DEGREES` 与 500ms 防抖一并删除。
+- `Collapsing` **没有折叠动画**：收到 `OrientationChanged(false)` 后在同一 handler 内立即补发 `CollapseFinished`，两跳落到 `Inline`。Takanashi 不做内嵌↔全屏过渡动画，`Collapsing` 只表示「已请求竖屏、等配置到达」。
 
 ### 3.2 不变式
 
-- **配置横屏 ⇔ `Fullscreen`；配置竖屏 ⇔ `Inline`。** `Awaiting*` 只是「已请求、配置还没到」的过渡，不新增真源。
-- 相位**只**被四类事件改变：全屏键、返回键、传感器回正、配置方向变化。
+- **配置横屏 ⇔ `Fullscreen`；配置竖屏 ⇔ `Inline`。** `Awaiting*` 只是「已请求、配置还没到」的过渡，不新增真源。进页请求竖屏后，手机单窗口下该等价关系恒成立。
+- **只有全屏键能把画面变成横屏**：`Inline → AwaitingLandscape` 是唯一进入全屏的入口；`Inline` 下收到 `OrientationChanged(true)`（进页首帧/系统过渡帧）保持 `Inline`，不自动进全屏。
+- 相位**只**被三类事件改变：全屏键、返回键、配置方向变化。**设备旋转不自动进/出全屏**。
 - **换集 / 换线 / 重试 / 面板与浮层展开 / 投屏开始或停止 / 错误覆盖层 / 播放结束覆盖层都不改变相位**，也不自动退全屏、不自动锁定。
+- 不再有应用传感器监听、回正自动退出与 hold；不处理多窗口/分屏/平板。
 
 ### 3.3 转移表（定稿）
 
 | 当前相位 ↓ / 事件 → | `Toggle` | `ExitFullscreen` | `CollapseFinished` | `OrientationChanged(true)` | `OrientationChanged(false)` |
 |---|---|---|---|---|---|
-| `Inline` | `AwaitingLandscape` / Landscape | **`Inline` / None（原地幂等）** | `Inline` / None | `Fullscreen` / None | `Inline` / None |
+| `Inline` | `AwaitingLandscape` / Landscape | **`Inline` / None（原地幂等）** | `Inline` / None | **`Inline` / None** | `Inline` / None |
 | `AwaitingLandscape` | `AwaitingPortrait` / Portrait | `AwaitingPortrait` / Portrait | `AwaitingLandscape` / None | `Fullscreen` / None | `Collapsing` / None |
 | `Fullscreen` | `AwaitingPortrait` / Portrait | `AwaitingPortrait` / Portrait | `Fullscreen` / None | `Fullscreen` / None | `Collapsing` / None |
 | `AwaitingPortrait` | `AwaitingPortrait` / Portrait（不抖动） | `AwaitingPortrait` / Portrait | `AwaitingPortrait` / None | `AwaitingPortrait` / None | `Collapsing` / None |
@@ -271,43 +272,38 @@ fun resolveBackAction(locked: Boolean, castSheetVisible: Boolean, floatingPanelV
 
 **事件触发点**
 
-- `Toggle` ← 全屏键（唯一入口）。
-- `ExitFullscreen` ← 返回键/手势返回走到「退出全屏」一级（§3.10）；回正自动退出；手动 hold 释放后不再触发。
-- `OrientationChanged` ← `LocalConfiguration.orientation` 变化；**进页首个组合帧也发一次**，用当前配置初始化相位。
+- `Toggle` ← 全屏键（唯一入口）：`Inline → AwaitingLandscape` 请求 `Landscape`；`Fullscreen → AwaitingPortrait` 请求 `Portrait`。
+- `ExitFullscreen` ← 返回键/手势返回走到「退出全屏」一级（§3.10）：`Fullscreen → AwaitingPortrait` 请求 `Portrait`；`Inline` 原地幂等。
+- `OrientationChanged` ← `LocalConfiguration.orientation` 变化；**进页首个组合帧也发一次**，仅用于确认等待中的方向，不主动进全屏（`Inline` 下恒保持 `Inline`）。
 - `CollapseFinished` ← 收到 `OrientationChanged(false)` 后同 handler 补发。
-- **进页初始方向**：`phase = Inline`，首帧发 `OrientationChanged(isLandscape)`；竖屏进页停在 `Inline`（系统栏可见，**改掉今天默认沉浸**）；横屏进页直接 `Fullscreen`。跟随系统＝读配置。
+- **进页初始方向**：`phase = Inline`；进入播放页即请求 `SCREEN_ORIENTATION_PORTRAIT`——**竖屏进页停在 `Inline`，横屏进页也请求竖屏并停在 `Inline`**（只有点全屏键才进横屏）；系统栏可见，改掉今天默认沉浸。进页首帧的 `OrientationChanged` 仅用于确认等待中的方向（`Inline` 下恒保持 `Inline`）。
 
-### 3.4 方向请求与 manual hold
+### 3.4 方向请求
 
 - `PresentationDecision.request` → `requestedOrientation` 映射（Screen 层执行）：`Landscape → SCREEN_ORIENTATION_SENSOR_LANDSCAPE`；`Portrait → SCREEN_ORIENTATION_PORTRAIT`；`None → 不动`。
-- **多窗口**：`request != None && isInMultiWindowMode` 时不发方向请求，并立即补发 `OrientationChanged(isLandscape = request == Landscape)`（含必要的 `CollapseFinished`）——见 §0.2-9。
-- **manual hold**：当 decision 的 `request == Portrait` 且非多窗 → 置 `manualPortraitHold = true`；`request == Landscape` → 置 false；`request == None` → 不变。
-- hold 期间**完全不参与自动旋转**；只有传感器读到 **0°±25°**（含 `335°..359°`，不含 180°、不含 `ORIENTATION_UNKNOWN`）才释放；释放时 `requestedOrientation = UNSPECIFIED`（回到跟随系统）并清 `manualPortraitHold`。
-- hold 期间再点全屏键：`Collapsing + Toggle` → `AwaitingLandscape`，清 hold（按上条 `request == Landscape`）。
-- 离开播放页：清 hold，`requestedOrientation = UNSPECIFIED`（沿用现有 `DisposableEffect`，`PlayerScreen.kt:225-230`）。
-- **已知副作用写进规格**：用户横握手机按退出，屏幕会先锁竖屏（画面侧躺），直到回正才恢复自动旋转。这是有意选择——否则传感器会立刻把仍是横握的用户抢回横屏。
+- **进页**：进入播放页即请求 `PORTRAIT`（`Inline` 竖屏内嵌）。
+- **进入全屏**：点全屏键请求 `SENSOR_LANDSCAPE`，系统按方向传感器在 **横屏正向** / **横屏反向** 间翻转，不读系统自动旋转开关。
+- **退出全屏**：点全屏键或返回键请求 `PORTRAIT`，并保持竖屏直到离开播放页或再次点全屏键；不再有传感器回正释放，也不恢复系统自动旋转。
+- **离开播放页**：`requestedOrientation = UNSPECIFIED`（沿用现有 `DisposableEffect`，`PlayerScreen.kt:225-230`）。
+- **已知副作用**：横握手机点退出全屏，屏幕先锁竖屏（画面侧躺）直到转回竖屏或离开播放页——有意保留，换取退出全屏后不被系统姿态抢回横屏。
+- **不处理多窗口/分屏/平板**：不检测 `isInMultiWindowMode`，不做跳过请求或兜底呈现；Android 16+ 大屏忽略方向请求的情况不在适配范围。
 
-### 3.5 回正自动退出（唯一传感器规则）
+### 3.5 横屏正向 / 横屏反向（系统传感器规则）
 
-- 传感器监听（`OrientationEventListener`）注册条件：`(phase == Fullscreen && !isInMultiWindowMode) || manualPortraitHold`；窗口失焦或 Activity 低于 `RESUMED` 时暂停观察；离开播放页/销毁注销。
-- 判定：`isUprightPortrait(normalize(deg), 25)`；`normalize` 归一到 `0..359`；180° 不算；`ORIENTATION_UNKNOWN (-1)` 不算。
-- 防抖：横↔竖方向切换后 **500ms** 内不应用反向方向。
-- 应用回正退出的条件：`phase == Fullscreen && 配置横屏 && !manualPortraitHold && !isInMultiWindowMode`；触发后与返回键同路：`reduce(ExitFullscreen)` + 置 hold。
-- **不读系统自动旋转开关**：方向由 app 自己请求。v1 不提供「回正自动退出」设置项。
+- 全屏态下由系统 `SCREEN_ORIENTATION_SENSOR_LANDSCAPE` 负责两种横屏朝向的翻转；应用不注册 `OrientationEventListener`、不自建夹角判定、不设防抖。
+- 无「回正自动退出」，无「回正自动退出」设置项；不读系统自动旋转开关（方向由 app 自己请求）。
 
 ### 3.6 系统栏与 cutout 安全区
 
-- 全屏（含竖屏兜底）：状态栏 + 导航栏全隐，`BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE`（沿用 `WindowInsetsControllerCompat` 写法，`PlayerScreen.kt:188-206`）。
+- 全屏：状态栏 + 导航栏全隐，`BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE`（沿用 `WindowInsetsControllerCompat` 写法，`PlayerScreen.kt:188-206`）。
 - `Inline`：两栏都显（显式 `show`，改掉今天只按全局偏好隐状态栏）。
 - 浮层 / Sheet 展开**不恢复**系统栏。
-- 刘海：竖屏全屏顶 inset 用 `displayCutout` 顶边距替代状态栏 inset；横屏全屏左右各取 `max(left, right)` cutout 对称避让；内嵌用常规状态栏 inset（在 `Inline` 系统栏可见，不用 cutout 替代）。
+- 刘海：横屏全屏左右各取 `max(left, right)` cutout 对称避让；内嵌用常规状态栏 inset（在 `Inline` 系统栏可见，不用 cutout 替代）。
 
 ### 3.7 多窗口 / 大屏
 
-- 判定只看 `Activity.isInMultiWindowMode`（不引宽度阈值）。
-- 为真时：全屏键**只切系统栏、不请求方向**；回正自动退出禁用；呈现竖屏全屏兜底形态（底 scrim 360dp、中央键 72dp、退出键保留）。
-- 平板单窗口竖拿仍按正常横屏全屏走（`SENSOR_LANDSCAPE`），不特殊处理。
-- 分屏退出后（`isInMultiWindowMode` 变 false）：按当前配置方向重新收束相位（`OrientationChanged`）。
+- **不做适配**：不检测 `Activity.isInMultiWindowMode`，不提供竖屏全屏兜底；多窗口/分屏/平板不在本规格范围，系统行为如何即如何，不加分支。
+- 不引入宽度阈值或大屏判定。
 
 ### 3.8 自动隐藏
 
@@ -370,7 +366,7 @@ fun shouldAutoHide(inputs: AutoHideInputs): Boolean
 2. 设置 / 倍速 / 更多 浮层展开 → `CloseFloatingPanel`
 3. 选集换源面板展开 → `CloseEpisodePanel`
 4. 锁定态 → `ShowUnlockHint`（**到此为止**，不穿透）
-5. `phase != Inline` → `ExitFullscreen`（`reduce(ExitFullscreen)` + 置 hold）
+5. `phase != Inline` → `ExitFullscreen`（`reduce(ExitFullscreen)` → 请求竖屏）
 6. 其余 → `LeaveScreen`
 
 系统返回与手势返回同一条链；`BackHandler` 统一接管。**v1 不开预测性返回**（manifest 无 `enableOnBackInvokedCallback`），全屏时返回手势按「退出全屏」处理，不做自定义返回动画。
@@ -384,9 +380,8 @@ fun shouldAutoHide(inputs: AutoHideInputs): Boolean
 | 顶栏 | chrome 可见（未锁、无覆盖层）即显示 | Screen |
 | 底栏 | 同上；底栏播放键 **`!castActive`**；时间文本始终在 | Screen |
 | 中央播放键 | `!isPlaying && !castActive && !locked && gestureHud == null && 无覆盖层` | `shouldShowCentralPlayKey` |
-| 锁定入口 | `phase == Fullscreen`（横屏与竖屏兜底） | `phase == PlayerPhase.Fullscreen` |
+| 锁定入口 | `phase == Fullscreen`（横屏全屏） | `phase == PlayerPhase.Fullscreen` |
 | 2dp 常驻条 | `!controlsVisible && !castActive && !locked && 无覆盖层` | `shouldShowPersistentProgressBar` |
-| 回正自动退出 | `phase == Fullscreen && 配置横屏 && !manualPortraitHold && !isInMultiWindowMode` | Screen 传感器层 |
 | 投屏状态 chip | `castConnected && !locked && !castSheetVisible && 无覆盖层`，且随 chrome 显隐 | `shouldShowCastChip` |
 | 轻提示胶囊 | `castStopHint != None && !locked && 无覆盖层` | `shouldShowCastStopHint` |
 | 缓冲指示 | `buffering && hasRenderedFirstFrame && !locked && !castActive && 无覆盖层` | `shouldShowBuffering` |
@@ -400,7 +395,7 @@ fun shouldAutoHide(inputs: AutoHideInputs): Boolean
 
 设置 / 选集换源 / 投屏三件套共用一套外壳（自建 composable，不用 `ModalBottomSheet`）：
 
-| 项 | 竖屏 | 横屏全屏 |
+| 项 | 竖屏内嵌 | 横屏全屏 |
 |---|---|---|
 | 形态 | 底部 Sheet，顶圆角 28dp，拖把 32×4dp | 右侧栏，宽 `min(屏宽/2, 360dp)`，左圆角 28dp，满高 |
 | 高度/宽度 | 高 ≤70%（`resolvePanelMaxHeightDp`），宽 ≤400dp（`resolvePanelWidthDp`），内容超出内部滚动 | 满高；宽同上 |
@@ -585,22 +580,21 @@ fun shouldAutoHide(inputs: AutoHideInputs): Boolean
 
 ### 9.1 纯逻辑与 `PlayerUiState`
 
-- `PlayerUiState`（`PlayerLogic.kt:35`）：**删** `isFullscreen`；**增** `phase: PlayerPhase = Inline`、`manualPortraitHold: Boolean = false`、`volume: Float = 1f`、`brightness: Float = Float.NaN`、`hasRenderedFirstFrame: Boolean = false`。`resetPlaybackProgress` 增 `hasRenderedFirstFrame = false`。`PlayerUiState.from()` 改为默认构造（不再造 `isFullscreen = true`）。
+- `PlayerUiState`（`PlayerLogic.kt:35`）：**删** `isFullscreen`；**增** `phase: PlayerPhase = Inline`、`volume: Float = 1f`、`brightness: Float = Float.NaN`、`hasRenderedFirstFrame: Boolean = false`。不设 `manualPortraitHold`。`resetPlaybackProgress` 增 `hasRenderedFirstFrame = false`。`PlayerUiState.from()` 改为默认构造（不再造 `isFullscreen = true`）。
 - `PlayerLogic`：删 `toggleFullscreen`；`toggleControls` 改为「暂停且未投屏不隐藏」；`hideControls` 的「拒绝隐藏」简化为 `locked || panelVisible`（锁定屏蔽 chrome 由 `locked` 派生量承担）；`setVolume(state, value)` / `setBrightness(state, value)` 新纯函数（写 `PlayerUiState` 字段）；`speedLabel` / `normalizeSpeed` / `selectLine` / `resetPlaybackProgress` / 结束与投屏逻辑不变。
 - `PlayerController`：删 `toggleFullscreen`；新增入口（全部收口到 reducer，供 Screen 调用）：
 
 ```kotlin
-fun onFullscreenKey(isMultiWindow: Boolean)         // Toggle；按 §3.4 置清 hold；多窗按 §0.2-9 收敛
-fun exitFullscreen(isMultiWindow: Boolean)          // ExitFullscreen（返回链/回正同路）
-fun onOrientationChanged(isLandscape: Boolean, isMultiWindow: Boolean)
+fun onFullscreenKey()                                // Toggle
+fun exitFullscreen()                                 // ExitFullscreen（返回键同路）
+fun onOrientationChanged(isLandscape: Boolean)
 fun onCollapseFinished()
-fun onSensorUpright()                               // hold 释放 / 回正退出判定
 fun onFirstFrameRendered()
 fun setVolume(volume: Float)
 fun setBrightness(brightness: Float)
 ```
 
-  `start()` 重置 `phase = Inline`、`manualPortraitHold = false`、`locked = false`、`controlsVisible = true`、`hasRenderedFirstFrame = false`、`volume = 1f`、`brightness = Float.NaN`（保留 `speed` / `autoNextEpisode` / 投屏字段既有规则）。`PlayerController` 内部记录最近一次 `isLandscape`（供回正退出判定），`release()` 清 hold。`Player.Listener` 增 `onRenderedFirstFrame() → onFirstFrameRendered()`。
+  `start()` 重置 `phase = Inline`、`locked = false`、`controlsVisible = true`、`hasRenderedFirstFrame = false`、`volume = 1f`、`brightness = Float.NaN`（保留 `speed` / `autoNextEpisode` / 投屏字段既有规则）。`PlayerController` 不记录方向/多窗口状态；`release()` 无需清 hold。`Player.Listener` 增 `onRenderedFirstFrame() → onFirstFrameRendered()`。
 - `PlayerGestureLogic`：`gesturesAllowed` 加 `!castActive`；新增 `shouldSeekOnHorizontalDrag(durationMs)`、`resolveScrubFraction(pointerX, trackWidth)`、`effectiveBrightness(brightness, originalBrightness)`、`PlayerGestureDragTracker`（锁存归类）。`classifyDrag` / `seekTargetMs` / `adjustBrightness` / `adjustVolume` / `*Percent` / `initialBrightness` 照用不改。
 - `ui/player/PlayerChromePolicy.kt`（新增）：`resolveOverflow(screenWidthDp)`（`PlayerOverflow(speedInMore, episodesInMore, castInMore, settingsInMore)` + `moreVisible`；断点 `< 350` / `< 330` / `< 300` / `< 270`，严格小于）、`resolvePanelMaxHeightDp(availableHeightDp)`（≈70%，`roundToInt`）、`resolvePanelWidthDp(screenWidthDp, isLandscape)`（横 `min(屏宽/2, 360)`；竖 `min(屏宽, 400)`）、`shouldShowCentralPlayKey(...)`、`shouldShowBottomPlayKey(castActive)`、`shouldShowBuffering(...)`、`shouldShowPersistentProgressBar(...)`、`shouldShowCastChip(...)`、`shouldShowCastStopHint(...)`、`resolveEndedCopy(isLastEpisode, autoNextEpisode)`（`resolveBackAction` 与 `shouldAutoHide` 归 `PlayerPresentationLogic.kt`）。
 
@@ -611,17 +605,17 @@ fun setBrightness(brightness: Float)
 | `ui/player/PlayerLogic.kt` | §9.1 状态与纯函数 |
 | `ui/player/PlayerController.kt` | §9.1 新入口；删 `toggleFullscreen`；`Player.Listener.onRenderedFirstFrame`；`start()` 初始化；`dismissCastStopHint` 调用点补在 `castController.open()` 一侧 |
 | `ui/player/PlayerGestureLogic.kt` | `gesturesAllowed` 加 `!castActive`；新增 4 个纯函数/类 |
-| `ui/player/PlayerPresentationLogic.kt`（新增） | reducer / 相位 / `OrientationRequest` / `ChromeMode` / `BackAction` / `barsHidden` / `chromeMode` / `isUprightPortrait` / `resolveBackAction` / `shouldAutoHide` |
+| `ui/player/PlayerPresentationLogic.kt`（新增） | reducer / 相位 / `OrientationRequest` / `ChromeMode`（2 形态）/ `BackAction` / `barsHidden` / `chromeMode` / `resolveBackAction` / `shouldAutoHide` |
 | `ui/player/PlayerChromePolicy.kt`（新增） | §9.1 所列派生谓词与几何纯函数 |
 | `ui/player/PlayerIcons.kt`（新增） | 唯一图标出口：库导入 + `PlayerIcon` composable/枚举 |
-| `ui/screens/PlayerScreen.kt` | 只留编排与本地 UI 状态：新 `LocalConfiguration` 首帧事件、`OrientationEventListener`（含 500ms 防抖、焦点/生命周期守卫）、`requestedOrientation` 执行、系统栏/insets 按 `barsHidden`、cutout 安全区、返回链 `BackHandler`、自动隐藏（无障碍超时 + 焦点/key 监听 + 减少动画）、`volume`/`brightness` 副作用、首帧回调、投屏/浮层/锁定的本地状态汇总；删除原 `PlayerTopBar`/`PlayerBottomBar`/`PlayerGestureHudPill`/`LockedControls`/`SettingsPanel`/`EpisodeLinePanel`/`CastPanel`/`CastStatusBar`/`CastStopHintPill`/`PlaybackErrorOverlay`/`AllLinesFailedOverlay`/`PlaybackEndedOverlay`/`AdjusterPanel`（约 `:759-1770`）迁出 |
+| `ui/screens/PlayerScreen.kt` | 只留编排与本地 UI 状态：新 `LocalConfiguration` 首帧事件、进页请求竖屏、`requestedOrientation` 执行、系统栏/insets 按 `barsHidden`、cutout 安全区、返回链 `BackHandler`、自动隐藏（无障碍超时 + 焦点/key 监听 + 减少动画）、`volume`/`brightness` 副作用、首帧回调、投屏/浮层/锁定的本地状态汇总；**删除** `OrientationEventListener`、hold、`isInMultiWindowMode` 判定；删除原 `PlayerTopBar`/`PlayerBottomBar`/`PlayerGestureHudPill`/`LockedControls`/`SettingsPanel`/`EpisodeLinePanel`/`CastPanel`/`CastStatusBar`/`CastStopHintPill`/`PlaybackErrorOverlay`/`AllLinesFailedOverlay`/`PlaybackEndedOverlay`/`AdjusterPanel`（约 `:759-1770`）迁出 |
 | `ui/screens/player/PlayerChrome.kt`（新增） | 顶栏、底栏、自绘进度条（三段 + 拇指 + 拖动气泡 + 点按/scrub `pointerInput`）、2dp 常驻条、中央键 + 缓冲指示、侧边锁键、投屏状态 chip |
 | `ui/screens/player/PlayerPanels.kt`（新增） | `PlayerPanelScaffold` + 设置内容体、选集/换源内容体（线路胶囊 + 4 列格 + `scrollToItem`）、投屏内容体（单层）、倍速 Popup、更多 Popup |
 | `ui/screens/player/PlayerOverlays.kt`（新增） | 三态覆盖层、`SeekBubble`、亮度/音量居中胶囊、轻提示胶囊、锁定态 tap 层 |
 | `app/src/main/res/values/strings.xml` | §8 |
 | `gradle/libs.versions.toml` + `app/build.gradle.kts` | §2.1 图标依赖 |
-| `GLOSSARY.md` | 新增「### 播放页」9 个术语 |
-| `docs/adr/0007-fullscreen-orientation-merge.md`（新增） | 全屏 = 横屏 + 沉浸的单一状态与 manual hold 理由 |
+| `GLOSSARY.md` | 「### 播放页」原有 9 个术语 + 新增 全屏 / 内嵌 / 横屏正向 / 横屏反向 4 个，共 13 个 |
+| `docs/adr/0012-fullscreen-orientation-phone-only.md` | 全屏 = 横屏、竖屏 = 内嵌；去掉回正自动退出、hold、应用传感器监听与多窗口/平板兜底（取代并删除旧 ADR 0007） |
 
 ## 10. 测试清单
 
@@ -629,10 +623,10 @@ fun setBrightness(brightness: Float)
 
 | 测试文件 | 覆盖点 |
 |---|---|
-| `ui/player/PlayerPresentationLogicTest.kt`（新） | ① reducer 转移表 **5 相位 × 5 事件全 25 格**；幂等断言（`Collapsing + ExitFullscreen`、`AwaitingPortrait + Toggle`、`Fullscreen + OrientationChanged(true)`、`Inline + ExitFullscreen`）；`PresentationDecision.request` 每格断言；② `isUprightPortrait(deg, 25)` 边界：`0 / 25 / 26 / 180 / 334 / 335 / 359 / 360 / -1`（含 `ORIENTATION_UNKNOWN`）；③ `barsHidden`：`Inline=false`，其余 true；④ `chromeMode`：`Inline → InlinePortrait`、`Fullscreen+竖 → FullscreenPortrait`、`Fullscreen+横 → FullscreenLandscape`、`AwaitingLandscape/AwaitingPortrait → FullscreenLandscape`；⑤ `resolveBackAction` 6 级顺序各一例，锁定级不穿透到 `ExitFullscreen`（锁定 + 全屏 → `ShowUnlockHint`）；⑥ `shouldAutoHide`：§3.8 表每行一例（含 `castActive && !isPlaying` 到点隐藏、缓冲不延长、`scrubbing`/`gestureHudVisible`/`anyPanelOpen`/`focused`/`touchExploration`/`!windowFocused`/`!resumed`/`overlayVisible` 各不隐藏） |
+| `ui/player/PlayerPresentationLogicTest.kt`（新） | ① reducer 转移表 **5 相位 × 4 事件全 20 格**；幂等断言（`Collapsing + ExitFullscreen`、`AwaitingPortrait + Toggle`、`Fullscreen + OrientationChanged(true)`、`Inline + ExitFullscreen`、`Inline + OrientationChanged(true)` 保持 `Inline`）；`PresentationDecision.request` 每格断言；② `barsHidden`：`Inline=false`，其余 true；③ `chromeMode`：`Inline → InlinePortrait`、其余 → `FullscreenLandscape`；④ `resolveBackAction` 6 级顺序各一例，锁定级不穿透到 `ExitFullscreen`（锁定 + 全屏 → `ShowUnlockHint`）；⑤ `shouldAutoHide`：§3.8 表每行一例（含 `castActive && !isPlaying` 到点隐藏、缓冲不延长、`scrubbing`/`gestureHudVisible`/`anyPanelOpen`/`focused`/`touchExploration`/`!windowFocused`/`!resumed`/`overlayVisible` 各不隐藏） |
 | `ui/player/PlayerChromePolicyTest.kt`（新） | ① `resolveOverflow`：320 / 360 / 411 / 480 四例（320 → speed+episodes 迁入、cast+settings 不迁；其余全不迁）+ 边界 349/350、329/330、299/300、269/270（严格小于）+ 全屏/返回永不迁出；② `resolvePanelMaxHeightDp`（400→280、1000→700、非整除四舍五入）；`resolvePanelWidthDp`（横 800→360、横 600→300、竖 390→390、竖 480→400）；③ `shouldShowCentralPlayKey`：暂停显示 / 播放隐藏 / `castActive` 隐藏 / 锁定隐藏 / `gestureHud` 隐藏 / 覆盖层隐藏；④ `shouldShowBottomPlayKey`：`castActive=true` 不存在、停止后存在；⑤ `shouldShowBuffering`：首帧门控、`locked`、`castActive`、覆盖层；⑥ `shouldShowPersistentProgressBar`：隐藏且未投屏画、`castActive` 不画、停止后恢复、`locked` 不画、覆盖层不画；⑦ `shouldShowCastChip`：正常显示 + 锁定 / 三态覆盖层 / 投屏 Sheet / 设置浮层（保留）/ 右侧栏（保留）/ 缓冲（保留）六例；⑧ `shouldShowCastStopHint`：Resumed/CanResume 显示、`None`、锁定隐藏、覆盖层隐藏；⑨ `resolveEndedCopy`：最后一集 / 自动下一集关闭 / 普通三 hint 分支 |
 | `ui/player/PlayerControlLogicTest.kt`（改） | 删 `fullscreenToggleIsIndependentAndDefaultsOn`；新增：`PlayerUiState.from()` 的 `phase == Inline`；`toggleControls` 暂停不隐藏、播放中可隐藏、`castActive` 可隐藏；`hideControls` 锁定时被拒；锁定时 `openPanel` 被拒（沿用）；`setVolume`/`setBrightness` 写字段；`brightness` 默认 `isNaN()` 且 `effectiveBrightness` 走 `initialBrightness(originalBrightness)`，写入后直接使用；`speedLabel` 7 档全断言（含 `1.75X`）与 `PLAYER_SPEED_OPTIONS.size` 相等（沿用） |
-| `ui/player/PlayerControllerTest.kt`（改） | 删 `toggleFullscreenFlipsFullscreenState`；新增：`start()` 重置 phase/hold/brightness/volume/首帧；`onFullscreenKey` 竖→横、横→竖 + hold 置位、多窗不请求直接 `Fullscreen`/`Inline` 收敛；`onOrientationChanged` 走转移表并落 `phase`；`onSensorUpright` 释放 hold 后再触发回正退出（`phase == Fullscreen && 配置横屏 && !hold` 才退）；多窗不触发回正；`exitFullscreen` 与返回同路；`onFirstFrameRendered` 置位；`setVolume/setBrightness` 更新状态；`setSpeed/setAutoNext` 沿用 |
+| `ui/player/PlayerControllerTest.kt`（改） | 删 `toggleFullscreenFlipsFullscreenState`；新增：`start()` 重置 phase/brightness/volume/首帧；`onFullscreenKey` 竖→横、横→竖；`onOrientationChanged` 走转移表并落 `phase`（`Inline` 下横屏配置保持 `Inline`）；`exitFullscreen` 与返回同路；`onFirstFrameRendered` 置位；`setVolume/setBrightness` 更新状态；`setSpeed/setAutoNext` 沿用 |
 | `ui/player/PlayerGestureLogicTest.kt`（改） | 保留现有 `classifyDrag` 全部用例；新增：`gesturesAllowed` 在 `castActive=true` → false；`shouldSeekOnHorizontalDrag(0) == false`、`(1) == true`；`resolveScrubFraction` 越界夹到 0/1、正常比例；`PlayerGestureDragTracker` 归类锁存（一次拖动后段转向不改 mode，`reset` 后可重新归类）；`effectiveBrightness(NaN, -1f) == 1f`、`(NaN, 0.4f) == 0.4f`、`(0.3f, -1f) == 0.3f` |
 | `ui/player/PlayerCastCoexistenceLogicTest.kt`（改） | 沿用；新增：投屏中 `isPlaying=false, castActive=true` 时 `shouldAutoHide` 为 true（对照普通暂停为 false）；chip 主点击 `needsRecast=true → castTo(active.device)`、`false → open()`（经 `CastController`/纯映射断言）；`open()` 清空 `castStopHint`；停止投屏后 `castActive=false` |
 | `ui/player/PlayerLogicTest.kt`（改） | 沿用；新增：换线取同名集 / 找不到回第 0 集（已有，确认仍绿）；换集换线 `resetPlaybackProgress` 后 `hasRenderedFirstFrame == false` |
@@ -646,7 +640,7 @@ fun setBrightness(brightness: Float)
 2. 进度条槽按下不触发 chrome 单击；点按直达 seek；scrub 时轨道 5dp、越界夹取、松手气泡消失并显示目标时间。
 3. 手势 `SeekBubble` 与亮度/音量胶囊形态、位置、200/300ms 淡入淡出、600ms 停留、HUD 期间中央键隐藏。
 4. 锁定态只剩画面 + 唤出锁键（2s 隐去）；返回键只唤出锁键；错误覆盖层出现自动解锁。
-5. 竖屏 Sheet / 横屏右侧栏同一内容体；横屏右侧栏不遮罩、底栏右 inset 让位；竖屏遮罩可点关闭。
+5. 竖屏 Sheet / 横屏全屏右侧栏同一内容体；横屏右侧栏不遮罩、底栏右 inset 让位；竖屏遮罩可点关闭。
 6. 投屏状态 chip 在四种 chrome 形态的落位与六种显隐状态；`needsRecast` 徽标样式与点击语义。
 7. 层叠顺序 §7 逐层（临时叠一个覆盖层/hud/浮层核对）。
 8. 减少动画（`LocalReduceMotion = true`）下所有淡入淡出 0ms。
@@ -656,10 +650,10 @@ fun setBrightness(brightness: Float)
 
 1. 竖屏进页：系统栏可见（不再默认沉浸）；播「暂停」显示中央键 56dp；点中央键播放后隐藏、底栏键显示 pause。
 2. 点全屏键：转横屏、隐系统栏、中央键 72dp；再点回竖屏、显系统栏。
-3. 横屏全屏下把手机物理回正（≈0°±25°）：自动退全屏；反转持握（180°）不触发；500ms 内来回转不抖动。
-4. 横握手机点退出全屏：屏幕先锁竖屏（画面侧躺）直到回正后恢复自动旋转；期间再点全屏键可立刻回横屏。
-5. 进页时手机横拿：直接全屏。
-6. 多窗口/分屏：全屏键只隐显系统栏、不转屏；呈现竖屏全屏兜底（底 scrim 360、中央键 72、退出键可见）。
+3. 横屏全屏下翻转手机（横屏正向 ↔ 横屏反向）：画面随系统传感器翻转；物理回正/竖握不自动退出全屏。
+4. 横握手机点退出全屏：屏幕锁竖屏（画面侧躺）直到转回竖屏或离开播放页；期间再点全屏键可立刻回横屏。
+5. 进页时手机横拿：仍请求竖屏、停在竖屏内嵌（只有点全屏键才横屏）。
+6. 多窗口/分屏/平板：不在验收范围，不加特殊处理。
 7. 10s 不操作（播放中）：chrome + 投屏 chip 4s 后一起消失、2dp 常驻条出现；单击唤出；暂停不隐藏；投屏中（本地暂停、`castActive`）同样 4s 隐藏。
 8. 锁定：全屏侧边锁键出现 → 点锁锁定 → 点画面唤出锁键 2s 隐去；返回键只唤出锁键；播到结束/出错自动解锁。
 9. 进度条：拖动变粗 5dp、气泡贴拇指向上溢出、松手消失；整屏横滑只出居中气泡、松手跳转且底栏时间同步；未知时长横滑不 seek 也不算单击；投屏中/浮层展开/锁定时拖动手势无效。
@@ -673,13 +667,13 @@ fun setBrightness(brightness: Float)
 
 ## 11. 术语与 ADR
 
-- `GLOSSARY.md` 新增「### 播放页」一节 9 个术语：**控制层**、**浮层**、**覆盖层**、**锁定态**、**投屏状态 chip**、**轻提示胶囊**、**手势 HUD**、**SeekBubble**、**scrub**（只写概念，不写 dp/颜色等实现细节）。
-- `docs/adr/0007-fullscreen-orientation-merge.md`：全屏 = 横屏 + 沉浸合并为单一状态、删独立旋转键、退全屏 manual hold 到传感器回正的取舍与副作用。图标库选型不写 ADR（好换）。
+- `GLOSSARY.md` 「### 播放页」一节在原有 9 个术语（**控制层**、**浮层**、**覆盖层**、**锁定态**、**投屏状态 chip**、**轻提示胶囊**、**手势 HUD**、**SeekBubble**、**scrub**）之外新增 4 个：**全屏**、**内嵌**、**横屏正向**、**横屏反向**（只写概念，不写 dp/颜色等实现细节）。
+- `docs/adr/0012-fullscreen-orientation-phone-only.md`：全屏 = 横屏、竖屏 = 内嵌；去掉回正自动退出、hold、应用传感器监听与多窗口/平板兜底；取代并删除旧 ADR 0007。图标库选型不写 ADR（好换）。
 
 ## 12. 有意简化与遗留（不在本规格）
 
-- 全屏与旋转合并后的「横握退出先侧躺」副作用（§3.4）——有意，勿"修"。
-- `Collapsing` 无过渡动画；不读系统自动旋转开关；无「回正自动退出」设置项。
+- 全屏与旋转合并后的「横握退出先侧躺」副作用（§3.4）——有意，勿"修"；退出后竖屏锁定到离开播放页或重进全屏，不做传感器释放。
+- `Collapsing` 无过渡动画；不读系统自动旋转开关；无「回正自动退出」设置项；多窗口/分屏/平板不适配。
 - 不区分「主动停止投屏」与「连接断开」；不做 chip 的「重新投屏」独立按钮；chip 不做自动隐藏例外。
 - v1 不做播放↔暂停形变图标、不做片尾倒计时卡、不做双击/长按、不做手势三皮肤、不做缩略图预览。
 - 投屏中手势全禁（只留单击）。
