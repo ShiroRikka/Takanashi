@@ -1,6 +1,5 @@
 package com.github.shirorikka.takanashi.ui.theme
 
-import android.os.Build
 import android.provider.Settings
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
@@ -30,12 +29,12 @@ fun TakanashiTheme(
 ) {
     val context = LocalContext.current
     val darkTheme = themeMode.useDarkColors(isSystemInDarkTheme())
-    val dynamicLight = if (dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+    val dynamicLight = if (dynamicColor) {
         dynamicLightColorScheme(context)
     } else {
         null
     }
-    val dynamicDark = if (dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+    val dynamicDark = if (dynamicColor) {
         dynamicDarkColorScheme(context)
     } else {
         null

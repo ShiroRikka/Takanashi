@@ -3,7 +3,6 @@ package com.github.shirorikka.takanashi.data.update
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import java.io.File
@@ -23,13 +22,11 @@ class AndroidAppUpdateInstaller(
 
     override fun startInstall(filePath: String, versionName: String): InstallStartResult {
         val file = File(filePath)
-        val sdkInt = Build.VERSION.SDK_INT
         // minSdk 为 35，canRequestPackageInstalls() 始终可调用；是否检查该权限统一由
-        // InstallActionPolicy.decide（SDK 26+ 判定）决定，这里不再重复 sdkInt 分支。
+        // InstallActionPolicy.decide 决定。
         val canRequestPackageInstalls = appContext.packageManager.canRequestPackageInstalls()
         return when (
             InstallLaunchPolicy.decide(
-                sdkInt = sdkInt,
                 canRequestPackageInstalls = canRequestPackageInstalls,
                 fileExists = file.exists(),
             )

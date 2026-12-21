@@ -131,30 +131,18 @@ class UpdatePoliciesTest {
     // ---- 安装动作判定 ----
 
     @Test
-    fun installActionOpensSettingsWithoutPermissionOnAndroidOAndAbove() {
+    fun installActionOpensSettingsWithoutPermission() {
         assertEquals(
             InstallAction.OPEN_UNKNOWN_SOURCES_SETTINGS,
-            InstallActionPolicy.decide(sdkInt = 26, canRequestPackageInstalls = false),
-        )
-        assertEquals(
-            InstallAction.OPEN_UNKNOWN_SOURCES_SETTINGS,
-            InstallActionPolicy.decide(sdkInt = 37, canRequestPackageInstalls = false),
+            InstallActionPolicy.decide(canRequestPackageInstalls = false),
         )
     }
 
     @Test
-    fun installActionStartsInstallWithPermissionOrBeforeAndroidO() {
+    fun installActionStartsInstallWithPermission() {
         assertEquals(
             InstallAction.START_INSTALL,
-            InstallActionPolicy.decide(sdkInt = 26, canRequestPackageInstalls = true),
-        )
-        assertEquals(
-            InstallAction.START_INSTALL,
-            InstallActionPolicy.decide(sdkInt = 35, canRequestPackageInstalls = true),
-        )
-        assertEquals(
-            InstallAction.START_INSTALL,
-            InstallActionPolicy.decide(sdkInt = 25, canRequestPackageInstalls = false),
+            InstallActionPolicy.decide(canRequestPackageInstalls = true),
         )
     }
 }
