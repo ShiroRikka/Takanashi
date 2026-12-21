@@ -43,9 +43,20 @@ android {
     buildTypes {
         release {
             signingConfig = signingConfigs.findByName("release")
+            // AGP 9 用 optimization.enable 取代旧的 minifyEnabled：开启 R8 缩减 + 混淆。
+            //
+            // 不要在这里设置 packageScope：一旦设置，AGP 就走 gradual shrinking
+            // （PartialShrinkingConfig），只缩减列出的包，并把其余类钉在原包里保持包名。
+            // 这种混合模式下 Kotlin 多文件 facade 类的继承链会被拆到两个包
+            // （子类 SequencesKt___SequencesJvmKt 重打包到默认包、父类
+            // SequencesKt__SequenceBuilderKt 留在 kotlin.sequences），而
+            // proguard-android-optimize 的 -allowaccessmodification 又把父类削弱成包私有，
+            // 于是冷启动初始化 Dispatchers.Main 时抛
+            // IllegalAccessError: Class kotlin.sequences.X extended by class Y is inaccessible，
+            // release 包一启动就闪退（debug 不走 R8 所以正常）。
+            // 默认的 packageScope = ["**"]（整体缩减）会一致地重打包整条继承链，是安全的。
             optimization {
                 enable = true
-                packageScope = setOf("androidx.**", "kotlin.**", "kotlinx.**")
             }
         }
     }
