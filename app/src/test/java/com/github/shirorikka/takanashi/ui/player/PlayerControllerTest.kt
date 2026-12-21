@@ -62,6 +62,13 @@ class PlayerControllerTest {
         address = "192.168.1.10",
     )
 
+    /** 经全屏键 + 横屏配置进入横屏全屏（规格 §3.2：全屏键是唯一入口）。 */
+    private fun PlayerController.enterFullscreen() {
+        onFullscreenKey(isMultiWindow = false)
+        onOrientationChanged(isLandscape = true, isMultiWindow = false)
+        assertEquals(PlayerPhase.Fullscreen, state.value.phase)
+    }
+
     private fun controller(
         store: UserDataStore,
         scope: CoroutineScope,
@@ -236,7 +243,7 @@ class PlayerControllerTest {
             CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
         )
         controller.start(listOf(line1, line2), 0, 0)
-        controller.onOrientationChanged(true, isMultiWindow = false)
+        controller.enterFullscreen()
         controller.toggleLock()
         assertTrue(controller.state.value.locked)
 
@@ -247,7 +254,7 @@ class PlayerControllerTest {
 
         // 全部线路失败 → 自动解锁
         controller.start(listOf(line1), 0, 0)
-        controller.onOrientationChanged(true, isMultiWindow = false)
+        controller.enterFullscreen()
         controller.toggleLock()
         assertTrue(controller.state.value.locked)
         controller.onPlaybackFailed()
@@ -262,7 +269,7 @@ class PlayerControllerTest {
         val fake = FakePlayer()
         ended.start(listOf(line1), 0, 1) // 最后一集
         ended.attach(fake.player)
-        ended.onOrientationChanged(true, isMultiWindow = false)
+        ended.enterFullscreen()
         ended.toggleLock()
         assertTrue(ended.state.value.locked)
         fake.emitPlaybackState(Player.STATE_ENDED)
@@ -275,7 +282,7 @@ class PlayerControllerTest {
             CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
         )
         exited.start(listOf(line1, line2), 0, 0)
-        exited.onOrientationChanged(true, isMultiWindow = false)
+        exited.enterFullscreen()
         exited.toggleLock()
         assertTrue(exited.state.value.locked)
         exited.exitFullscreen(isMultiWindow = false)
@@ -286,7 +293,7 @@ class PlayerControllerTest {
             CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
         )
         rotated.start(listOf(line1, line2), 0, 0)
-        rotated.onOrientationChanged(true, isMultiWindow = false)
+        rotated.enterFullscreen()
         rotated.toggleLock()
         rotated.onOrientationChanged(false, isMultiWindow = false)
         assertFalse(rotated.state.value.locked)
@@ -301,7 +308,7 @@ class PlayerControllerTest {
         val fake = FakePlayer()
         controller.start(listOf(line1, multiLine), 0, 0)
         controller.attach(fake.player)
-        controller.onOrientationChanged(true, isMultiWindow = false)
+        controller.enterFullscreen()
         controller.toggleLock()
         assertTrue(controller.state.value.locked)
 
@@ -356,7 +363,7 @@ class PlayerControllerTest {
             CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
         )
         controller.start(listOf(line1, line2), 0, 0)
-        controller.onOrientationChanged(true, isMultiWindow = false)
+        controller.enterFullscreen()
         controller.exitFullscreen(isMultiWindow = false)
         controller.onFirstFrameRendered()
         controller.setVolume(0.3f)
@@ -375,6 +382,42 @@ class PlayerControllerTest {
         assertFalse(reset.hasRenderedFirstFrame)
         assertEquals(1f, reset.volume, 0f)
         assertTrue(reset.brightness.isNaN())
+    }
+
+    @Test
+    fun inlineLandscapeConfigStaysInlineUntilFullscreenKey() = runTest {
+        val controller = controller(
+            InMemoryUserDataStore(),
+            CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
+        )
+        controller.start(listOf(line1, line2), 0, 0)
+        assertEquals(PlayerPhase.Inline, controller.state.value.phase)
+
+        // 进页首帧读到横屏配置（横握进页）：只确认方向，不自动进全屏
+        assertEquals(
+            PresentationDecision(PlayerPhase.Inline, OrientationRequest.None),
+            controller.onOrientationChanged(isLandscape = true, isMultiWindow = false),
+        )
+        assertEquals(PlayerPhase.Inline, controller.state.value.phase)
+
+        // 内嵌下点全屏键才请求横屏并进入等待横屏
+        assertEquals(
+            PresentationDecision(PlayerPhase.AwaitingLandscape, OrientationRequest.Landscape),
+            controller.onFullscreenKey(isMultiWindow = false),
+        )
+        assertEquals(PlayerPhase.AwaitingLandscape, controller.state.value.phase)
+
+        // 横屏配置到达 → Fullscreen；退出全屏请求竖屏
+        assertEquals(
+            PresentationDecision(PlayerPhase.Fullscreen, OrientationRequest.None),
+            controller.onOrientationChanged(isLandscape = true, isMultiWindow = false),
+        )
+        assertEquals(PlayerPhase.Fullscreen, controller.state.value.phase)
+        assertEquals(
+            PresentationDecision(PlayerPhase.AwaitingPortrait, OrientationRequest.Portrait),
+            controller.exitFullscreen(isMultiWindow = false),
+        )
+        assertEquals(PlayerPhase.AwaitingPortrait, controller.state.value.phase)
     }
 
     @Test
@@ -425,7 +468,7 @@ class PlayerControllerTest {
             CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
         )
         controller.start(listOf(line1, line2), 0, 0)
-        controller.onOrientationChanged(true, isMultiWindow = false) // Fullscreen
+        controller.enterFullscreen() // Fullscreen
         controller.exitFullscreen(isMultiWindow = false) // AwaitingPortrait
         controller.onOrientationChanged(false, isMultiWindow = false) // Collapsing
         assertEquals(PlayerPhase.Collapsing, controller.state.value.phase)
@@ -465,7 +508,7 @@ class PlayerControllerTest {
             CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
         )
         controller.start(listOf(line1, line2), 0, 0)
-        controller.onOrientationChanged(isLandscape = true, isMultiWindow = true)
+        controller.onFullscreenKey(isMultiWindow = true)
         assertEquals(PlayerPhase.Fullscreen, controller.state.value.phase)
 
         val exit = controller.exitFullscreen(isMultiWindow = true)
@@ -487,7 +530,23 @@ class PlayerControllerTest {
             PresentationDecision(PlayerPhase.Inline, OrientationRequest.None),
             controller.onOrientationChanged(isLandscape = false, isMultiWindow = false),
         )
-        // 横屏配置：直接 Fullscreen
+        // 横握进页/首帧横屏配置：不自动进全屏，保持 Inline
+        assertEquals(
+            PresentationDecision(PlayerPhase.Inline, OrientationRequest.None),
+            controller.onOrientationChanged(isLandscape = true, isMultiWindow = false),
+        )
+        assertEquals(PlayerPhase.Inline, controller.state.value.phase)
+        // 重复横屏配置仍保持 Inline（只有全屏键能进全屏）
+        assertEquals(
+            PresentationDecision(PlayerPhase.Inline, OrientationRequest.None),
+            controller.onOrientationChanged(isLandscape = true, isMultiWindow = false),
+        )
+        assertEquals(PlayerPhase.Inline, controller.state.value.phase)
+        // 点全屏键请求横屏，配置横屏到达后落到 Fullscreen
+        assertEquals(
+            PresentationDecision(PlayerPhase.AwaitingLandscape, OrientationRequest.Landscape),
+            controller.onFullscreenKey(isMultiWindow = false),
+        )
         assertEquals(
             PresentationDecision(PlayerPhase.Fullscreen, OrientationRequest.None),
             controller.onOrientationChanged(isLandscape = true, isMultiWindow = false),
@@ -529,7 +588,7 @@ class PlayerControllerTest {
         )
         assertEquals(PlayerPhase.Inline, controller.state.value.phase)
 
-        controller.onOrientationChanged(isLandscape = true, isMultiWindow = false)
+        controller.enterFullscreen()
         val exit = controller.exitFullscreen(isMultiWindow = false)
         assertEquals(
             PresentationDecision(PlayerPhase.AwaitingPortrait, OrientationRequest.Portrait),

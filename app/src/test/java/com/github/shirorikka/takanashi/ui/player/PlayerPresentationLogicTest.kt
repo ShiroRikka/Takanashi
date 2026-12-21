@@ -32,7 +32,7 @@ class PlayerPresentationLogicTest {
         assertCell(PlayerPhase.Inline, PlayerPresentationEvent.Toggle, PlayerPhase.AwaitingLandscape, OrientationRequest.Landscape)
         assertCell(PlayerPhase.Inline, PlayerPresentationEvent.ExitFullscreen, PlayerPhase.Inline, OrientationRequest.None)
         assertCell(PlayerPhase.Inline, PlayerPresentationEvent.CollapseFinished, PlayerPhase.Inline, OrientationRequest.None)
-        assertCell(PlayerPhase.Inline, PlayerPresentationEvent.OrientationChanged(true), PlayerPhase.Fullscreen, OrientationRequest.None)
+        assertCell(PlayerPhase.Inline, PlayerPresentationEvent.OrientationChanged(true), PlayerPhase.Inline, OrientationRequest.None)
         assertCell(PlayerPhase.Inline, PlayerPresentationEvent.OrientationChanged(false), PlayerPhase.Inline, OrientationRequest.None)
     }
 
@@ -82,6 +82,8 @@ class PlayerPresentationLogicTest {
         assertCell(PlayerPhase.Fullscreen, PlayerPresentationEvent.OrientationChanged(true), PlayerPhase.Fullscreen, OrientationRequest.None)
         // Inline + ExitFullscreen 原地幂等（不变式：配置竖屏 ⇔ Inline）
         assertCell(PlayerPhase.Inline, PlayerPresentationEvent.ExitFullscreen, PlayerPhase.Inline, OrientationRequest.None)
+        // Inline + OrientationChanged(true) 保持 Inline：进页首帧/系统过渡帧不主动进全屏
+        assertCell(PlayerPhase.Inline, PlayerPresentationEvent.OrientationChanged(true), PlayerPhase.Inline, OrientationRequest.None)
     }
 
     @Test

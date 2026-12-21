@@ -471,7 +471,8 @@ class PlayerController(
         applyPresentationEvent(PlayerPresentationEvent.ExitFullscreen, isMultiWindow)
 
     /**
-     * 配置方向变化（进页首帧也发一次）：发出 `OrientationChanged`；收到竖屏后落到
+     * 配置方向变化（进页首帧也发一次）：发出 `OrientationChanged`；[PlayerPhase.Inline]
+     * 下收到横屏配置保持 [PlayerPhase.Inline]（不自动进全屏，规格 §3.2）；收到竖屏后落到
      * [PlayerPhase.Collapsing]，页面同 handler 再调用 [onCollapseFinished]。
      */
     fun onOrientationChanged(isLandscape: Boolean, isMultiWindow: Boolean): PresentationDecision =
