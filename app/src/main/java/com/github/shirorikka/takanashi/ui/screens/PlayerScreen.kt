@@ -72,6 +72,7 @@ import com.github.shirorikka.takanashi.R
 import com.github.shirorikka.takanashi.ui.cast.CastController
 import com.github.shirorikka.takanashi.ui.cast.CastMode
 import com.github.shirorikka.takanashi.ui.cast.CastPermissions
+import com.github.shirorikka.takanashi.ui.cast.NotificationPermissionPolicy
 import com.github.shirorikka.takanashi.ui.player.AutoHideInputs
 import com.github.shirorikka.takanashi.ui.player.BackAction
 import com.github.shirorikka.takanashi.ui.player.CastStopHint
@@ -1295,6 +1296,7 @@ fun PlayerScreen(
             cast = cast,
             onModeSelect = { mode ->
                 if (mode == CastMode.Relay &&
+                    NotificationPermissionPolicy.shouldRequest() &&
                     ContextCompat.checkSelfPermission(
                         context,
                         Manifest.permission.POST_NOTIFICATIONS,
