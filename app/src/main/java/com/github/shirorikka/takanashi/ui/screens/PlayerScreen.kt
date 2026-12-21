@@ -7,8 +7,6 @@ import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
-import android.os.SystemClock
-import android.view.OrientationEventListener
 import android.view.ViewTreeObserver
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityManager as AndroidAccessibilityManager
@@ -85,10 +83,8 @@ import com.github.shirorikka.takanashi.ui.player.PlayerGestureHud
 import com.github.shirorikka.takanashi.ui.player.PlayerGestureLogic
 import com.github.shirorikka.takanashi.ui.player.PlayerGestureMode
 import com.github.shirorikka.takanashi.ui.player.PlayerPhase
-import com.github.shirorikka.takanashi.ui.player.UPRIGHT_SNAP_DEGREES
 import com.github.shirorikka.takanashi.ui.player.barsHidden
 import com.github.shirorikka.takanashi.ui.player.chromeMode
-import com.github.shirorikka.takanashi.ui.player.isUprightPortrait
 import com.github.shirorikka.takanashi.ui.player.resolveBackAction
 import com.github.shirorikka.takanashi.ui.player.resolveCastChipAction
 import com.github.shirorikka.takanashi.ui.player.resolveOverflow
@@ -130,10 +126,9 @@ import kotlin.math.roundToInt
  *
  * - 全屏与横屏合并为单一相位（[PlayerPhase]，配置横屏 ⇔ 全屏）：全屏键只发
  *   `Toggle`，方向请求由播放页展示纯逻辑（`PlayerPresentationLogic.kt`）决策、页面层落成
- *   `Activity.requestedOrientation`；竖屏进页跟随系统不默认沉浸；
- * - 退出全屏后手动保持竖屏（`manualPortraitHold`），直到传感器读到物理回正
- *   0°±25° 才恢复跟随系统；全屏横握时物理回正 25° 自动退出（500ms 防抖）；
- *   多窗口/分屏只切系统栏、不请求方向，按竖屏全屏兜底呈现；
+ *   `Activity.requestedOrientation`；进页即请求竖屏并停在 Inline 内嵌（横握进页也不自动进全屏）；
+ * - 应用不注册方向传感器监听：退出全屏后请求竖屏并保持，直到离开播放页或再次点全屏键；
+ *   仅内嵌竖屏与全屏横屏两种形态，方向请求在所有场景正常下发；
  * - 系统返回与手势返回共用 [resolveBackAction] 六级返回链；
  * - 系统栏按相位显隐（Inline 显式显示两栏，其余隐藏且可滑动临时唤出），
  *   刘海按形态取 cutout 安全区；浮层展开不恢复系统栏；
@@ -187,7 +182,6 @@ fun PlayerScreen(
     val configuration = LocalConfiguration.current
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
     val activity = context.findActivity()
-    val isInMultiWindowMode = activity?.isInMultiWindowMode == true
     val view = LocalView.current
     val density = LocalDensity.current
     val layoutDirection = LocalLayoutDirection.current
@@ -249,10 +243,9 @@ fun PlayerScreen(
         }
     }
 
-    // ---- 方向请求执行（Screen 层）：多窗口只切系统栏、不发方向请求 ----
+    // ---- 方向请求执行（Screen 层）：把 PresentationDecision.request 落成 requestedOrientation ----
     fun applyOrientationRequest(request: OrientationRequest) {
         val act = activity ?: return
-        if (act.isInMultiWindowMode) return
         when (request) {
             OrientationRequest.Landscape ->
                 act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
@@ -262,21 +255,28 @@ fun PlayerScreen(
         }
     }
 
+    // 进页请求竖屏（issue #123，规格 §3.3）：无论手机是否横握，进入播放页都先请求
+    // 竖屏并停在 Inline 内嵌；只有点全屏键才请求横屏进入全屏。
+    LaunchedEffect(Unit) {
+        applyOrientationRequest(OrientationRequest.Portrait)
+    }
+
     // 配置方向变化（进页首个组合帧也发一次）：走 reducer，落到 Collapsing 时
-    // 无折叠动画、同 handler 立即补发 CollapseFinished（两跳落到 Inline）
-    fun handleOrientationChanged(isLandscapeNow: Boolean, isMultiWindowNow: Boolean) {
-        val decision = controller.onOrientationChanged(isLandscapeNow, isMultiWindowNow)
+    // 无折叠动画、同 handler 立即补发 CollapseFinished（两跳落到 Inline）；
+    // Inline 下横屏配置只确认等待中的方向，不自动进全屏。
+    fun handleOrientationChanged(isLandscapeNow: Boolean) {
+        val decision = controller.onOrientationChanged(isLandscapeNow)
         applyOrientationRequest(decision.request)
         if (controller.state.value.phase == PlayerPhase.Collapsing) {
             controller.onCollapseFinished()
         }
     }
 
-    LaunchedEffect(configuration.orientation, isInMultiWindowMode) {
-        handleOrientationChanged(isLandscape, isInMultiWindowMode)
+    LaunchedEffect(configuration.orientation) {
+        handleOrientationChanged(isLandscape)
     }
 
-    // 系统栏：Inline 显式显示两栏；其余相位（含竖屏全屏兜底）隐藏两栏并允许滑动临时唤出。
+    // 系统栏：Inline 显式显示两栏；其余相位隐藏两栏并允许滑动临时唤出。
     // 浮层/Sheet 展开不改变相位，因此不会恢复系统栏；离开播放页始终恢复。
     val systemBarsHidden = barsHidden(state.phase)
     DisposableEffect(activity, systemBarsHidden) {
@@ -315,7 +315,7 @@ fun PlayerScreen(
         }
     }
 
-    // 离开播放页清 hold 并恢复系统默认方向策略（Activity 处理配置变化不重建，旋转不打断播放）
+    // 离开播放页恢复系统默认方向策略（Activity 处理配置变化不重建，旋转不打断播放）
     DisposableEffect(activity) {
         onDispose {
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
@@ -455,7 +455,7 @@ fun PlayerScreen(
                 Toast.makeText(context, R.string.player_unlock, Toast.LENGTH_SHORT).show()
             }
             BackAction.ExitFullscreen -> {
-                val decision = controller.exitFullscreen(isInMultiWindowMode)
+                val decision = controller.exitFullscreen()
                 applyOrientationRequest(decision.request)
             }
             BackAction.LeaveScreen -> onBack()
@@ -524,7 +524,7 @@ fun PlayerScreen(
         }
     }
 
-    // ---- 传感器监听（回正判定）：只在 Fullscreen 非多窗或 hold 期间观察 ----
+    // ---- 窗口焦点与生命周期（自动隐藏二次确认） ----
     val lifecycleOwner = activity as? LifecycleOwner
     var windowFocused by remember { mutableStateOf(true) }
     DisposableEffect(view) {
@@ -632,97 +632,25 @@ fun PlayerScreen(
         controller.hideControls()
     }
 
-    val orientationObservationActive =
-        (state.phase == PlayerPhase.Fullscreen && !isInMultiWindowMode) || state.manualPortraitHold
-    val observeOrientation = orientationObservationActive && windowFocused && lifecycleResumed
-    var sensorUpright by remember { mutableStateOf(false) }
-
-    DisposableEffect(activity, observeOrientation) {
-        val act = activity
-        if (act == null || !observeOrientation) {
-            sensorUpright = false
-            onDispose { }
-        } else {
-            val listener = object : OrientationEventListener(act) {
-                private var lastReportedUpright: Boolean? = null
-                private var lastSwitchAtMs = 0L
-
-                override fun onOrientationChanged(orientation: Int) {
-                    if (orientation == ORIENTATION_UNKNOWN) return
-                    val normalized = ((orientation % 360) + 360) % 360
-                    val upright = isUprightPortrait(
-                        normalized,
-                        UPRIGHT_SNAP_DEGREES,
-                    )
-                    val previous = lastReportedUpright
-                    if (previous == upright) return
-                    val now = SystemClock.elapsedRealtime()
-                    // 横↔竖切换后 500ms 内不应用反向方向（防抖动）
-                    if (previous != null && now - lastSwitchAtMs < ORIENTATION_DEBOUNCE_MILLIS) return
-                    lastReportedUpright = upright
-                    lastSwitchAtMs = now
-                    sensorUpright = upright
-                }
-            }
-            listener.enable()
-            onDispose {
-                listener.disable()
-                sensorUpright = false
-            }
-        }
-    }
-
-    // 传感器读到回正：hold 期间释放（竖屏配置到达后交还系统自动旋转）；
-    // 全屏横屏且非多窗时自动退出全屏（与返回键同路：ExitFullscreen + 置 hold）
-    LaunchedEffect(
-        sensorUpright,
-        state.phase,
-        state.manualPortraitHold,
-        isLandscape,
-        isInMultiWindowMode,
-    ) {
-        if (!sensorUpright) return@LaunchedEffect
-        val current = controller.state.value
-        when {
-            current.manualPortraitHold -> {
-                // 等竖屏配置到达（phase == Inline）再释放，确保强制竖屏请求已生效
-                if (current.phase == PlayerPhase.Inline) {
-                    val decision = controller.onSensorUpright()
-                    if (decision.request == OrientationRequest.None) {
-                        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-                    } else {
-                        applyOrientationRequest(decision.request)
-                    }
-                }
-            }
-            current.phase == PlayerPhase.Fullscreen && isLandscape && !isInMultiWindowMode -> {
-                val decision = controller.onSensorUpright()
-                applyOrientationRequest(decision.request)
-            }
-        }
-    }
-
-    // 刘海安全区：竖屏全屏顶 inset 用 displayCutout 顶边距替代状态栏 inset；
-    // 横屏全屏左右取 max(left, right) cutout 对称避让；内嵌用常规状态栏/导航栏 inset。
-    val chromeForm = chromeMode(state.phase, isLandscape)
+    // 刘海安全区：横屏全屏左右取 max(left, right) cutout 对称避让、底取 cutout 底边距；
+    // 内嵌竖屏用常规状态栏/导航栏 inset。
+    val chromeForm = chromeMode(state.phase)
     val statusBarTop = WindowInsets.statusBars.getTop(density)
     val navBarBottom = WindowInsets.navigationBars.getBottom(density)
     val cutout = WindowInsets.displayCutout
-    val cutoutTop = cutout.getTop(density)
     val cutoutBottom = cutout.getBottom(density)
     val cutoutLeft = cutout.getLeft(density, layoutDirection)
     val cutoutRight = cutout.getRight(density, layoutDirection)
     val topBarInset = with(density) {
         when (chromeForm) {
             ChromeMode.InlinePortrait -> statusBarTop
-            ChromeMode.FullscreenPortrait -> cutoutTop
             ChromeMode.FullscreenLandscape -> 0
         }.toDp()
     }
     val bottomBarInset = with(density) {
         when (chromeForm) {
             ChromeMode.InlinePortrait -> navBarBottom
-            ChromeMode.FullscreenPortrait, ChromeMode.FullscreenLandscape -> cutoutBottom
+            ChromeMode.FullscreenLandscape -> cutoutBottom
         }.toDp()
     }
     val horizontalBarInset = with(density) {
@@ -1197,7 +1125,7 @@ fun PlayerScreen(
                         onOpenPanel = { toggleEpisodePanel() },
                         onToggleFullscreen = {
                             touch()
-                            val decision = controller.onFullscreenKey(isInMultiWindowMode)
+                            val decision = controller.onFullscreenKey()
                             applyOrientationRequest(decision.request)
                         },
                         modifier = Modifier.fillMaxWidth(),
@@ -1229,7 +1157,7 @@ fun PlayerScreen(
                 )
             }
 
-            // 6. 侧边锁键（规格 §1.7）：仅 Fullscreen 存在（含竖屏兜底），内嵌不提供锁定入口；
+            // 6. 侧边锁键（规格 §1.7）：仅 Fullscreen 存在，内嵌不提供锁定入口；
             // 未锁随 chrome 显隐；已锁只在唤出时显示 2s；点按切换锁定/解锁（与中央键同级，200/300）。
             if (state.phase == PlayerPhase.Fullscreen) {
                 PlayerChromeFade(
@@ -1378,9 +1306,6 @@ private const val LOCK_KEY_AUTO_HIDE_MILLIS = 2_000L
 
 /** 进度刷新间隔：控制层显示当前播放位置的精度。 */
 private const val PROGRESS_REFRESH_MILLIS = 500L
-
-/** 横↔竖方向切换后的防抖时间：期间不应用反向方向。 */
-private const val ORIENTATION_DEBOUNCE_MILLIS = 500L
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this

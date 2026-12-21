@@ -112,7 +112,7 @@ private val ROUND_KEY_ICON_SIZE = 20.dp
 /** 所有圆键/文字键的最小命中共区（规格 §1.2）。 */
 private val ROUND_KEY_TOUCH_SIZE = 48.dp
 
-/** 中央播放键直径：内嵌竖屏 56dp / 全屏（含竖屏兜底）72dp（规格 §1.2 / §1.6）。 */
+/** 中央播放键直径：内嵌竖屏 56dp / 全屏 72dp（规格 §1.2 / §1.6）。 */
 private val CENTRAL_PLAY_KEY_INLINE_SIZE = 56.dp
 private val CENTRAL_PLAY_KEY_FULLSCREEN_SIZE = 72.dp
 
@@ -168,9 +168,8 @@ internal fun PlayerChromeFade(
 /** 顶 scrim 高度（规格 §1.2：所有形态 140dp）。 */
 private val TOP_SCRIM_HEIGHT = 140.dp
 
-/** 底 scrim 高度：常规 200dp / 竖屏全屏兜底 360dp（规格 §1.2 / §1.1）。 */
+/** 底 scrim 高度：200dp（规格 §1.2 / §1.1）。 */
 private val BOTTOM_SCRIM_HEIGHT = 200.dp
-private val BOTTOM_SCRIM_HEIGHT_FULLSCREEN_PORTRAIT = 360.dp
 
 /** 顶 scrim 全屏渐变：黑 75% → 55% 处黑 10% → 透明（规格 §1.2）。 */
 private val TOP_SCRIM_FULLSCREEN_BRUSH = Brush.verticalGradient(
@@ -197,7 +196,7 @@ private val BOTTOM_SCRIM_BRUSH = Brush.verticalGradient(
  * 顶/底渐变 scrim（规格 §1.2 / §1.11）：全宽贴屏幕顶/底，不拦截触摸。
  * - 顶 scrim 高 140dp：全屏「黑 75% → 55% 处黑 10% → 透明」；
  *   内嵌竖屏「透明 → 20% 处黑 52% → 透明」中段带；
- * - 底 scrim 高 200dp（竖屏全屏兜底 360dp）：「透明 → 48% 处黑 10% → 黑 90%」。
+ * - 底 scrim 高 200dp：「透明 → 48% 处黑 10% → 黑 90%」。
  * 显隐由调用方包 300ms / 300ms 淡入淡出（减少动画 0ms）。
  */
 @Composable
@@ -209,11 +208,6 @@ internal fun PlayerChromeScrims(
         TOP_SCRIM_INLINE_BRUSH
     } else {
         TOP_SCRIM_FULLSCREEN_BRUSH
-    }
-    val bottomHeight = if (chromeMode == ChromeMode.FullscreenPortrait) {
-        BOTTOM_SCRIM_HEIGHT_FULLSCREEN_PORTRAIT
-    } else {
-        BOTTOM_SCRIM_HEIGHT
     }
     Box(modifier = modifier) {
         Box(
@@ -227,7 +221,7 @@ internal fun PlayerChromeScrims(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .height(bottomHeight)
+                .height(BOTTOM_SCRIM_HEIGHT)
                 .background(BOTTOM_SCRIM_BRUSH),
         )
     }
@@ -805,7 +799,7 @@ internal fun PlayerPersistentProgressBar(
 
 /**
  * 中央播放键（规格 §1.6 / §2.2 #10）：
- * - 直径内嵌 56dp / 全屏（含竖屏兜底）72dp；
+ * - 直径内嵌 56dp / 全屏 72dp；
  * - 黑 38% 圆底 + 1dp 白 18% 描边，字形恒为 `play_arrow`（0.48 × 直径），不做形变；
  * - contentDescription = `player_play`，点击切换播放/暂停；
  * - 缓冲中且已渲染首帧时，右上角 (+6, −6) 挂 20dp 环形角标（白 25% 轨 + 白 100% 弧）。

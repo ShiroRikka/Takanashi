@@ -16,11 +16,10 @@ enum class OrientationRequest {
     Portrait,
 }
 
-/** 控制层呈现形态：内嵌竖屏 / 横屏全屏 / 竖屏全屏兜底。 */
+/** 控制层呈现形态：内嵌竖屏 / 横屏全屏。 */
 enum class ChromeMode {
     InlinePortrait,
     FullscreenLandscape,
-    FullscreenPortrait,
 }
 
 /** 系统返回 / 手势返回统一返回链的动作。 */
@@ -46,9 +45,6 @@ data class PresentationDecision(
     val phase: PlayerPhase,
     val request: OrientationRequest,
 )
-
-/** 回正判定容差：距竖屏 0° 的 ±25° 内都算回正（含 335°..359°）。 */
-const val UPRIGHT_SNAP_DEGREES: Int = 25
 
 /**
  * 控制层 4 秒自动隐藏判定的输入（规格 §3.8）：
@@ -82,7 +78,9 @@ data class AutoHideInputs(
 // 不依赖 Android/Compose，可在 JVM 上单测。
 
 /**
- * 5 相位 × 5 事件转移表（规格 §3.3 定稿）。
+ * 5 相位 × 4 事件（`OrientationChanged` 分横/竖两列）转移表（规格 §3.3 定稿）。
+ * 只有全屏键（`Toggle`）能让画面变成横屏：`Inline + OrientationChanged(true)` 保持
+ * [PlayerPhase.Inline]（进页首帧/系统过渡帧不自动进全屏）。
  * 只在这里改变相位；其它用户事件（换集/换线/重试/浮层/投屏/覆盖层）不改变相位。
  */
 fun reduce(phase: PlayerPhase, event: PlayerPresentationEvent): PresentationDecision = when (event) {
@@ -112,7 +110,7 @@ fun reduce(phase: PlayerPhase, event: PlayerPresentationEvent): PresentationDeci
 
     is PlayerPresentationEvent.OrientationChanged -> if (event.isLandscape) {
         when (phase) {
-            PlayerPhase.Inline -> PresentationDecision(PlayerPhase.Fullscreen, OrientationRequest.None)
+            PlayerPhase.Inline -> PresentationDecision(PlayerPhase.Inline, OrientationRequest.None)
             PlayerPhase.AwaitingLandscape -> PresentationDecision(PlayerPhase.Fullscreen, OrientationRequest.None)
             PlayerPhase.Fullscreen -> PresentationDecision(PlayerPhase.Fullscreen, OrientationRequest.None)
             PlayerPhase.AwaitingPortrait -> PresentationDecision(PlayerPhase.AwaitingPortrait, OrientationRequest.None)
@@ -129,26 +127,12 @@ fun reduce(phase: PlayerPhase, event: PlayerPresentationEvent): PresentationDeci
     }
 }
 
-/** 系统栏是否隐藏：只有 [PlayerPhase.Inline] 显示两栏，其余全隐（含竖屏全屏兜底）。 */
+/** 系统栏是否隐藏：只有 [PlayerPhase.Inline] 显示两栏，其余全隐。 */
 fun barsHidden(phase: PlayerPhase): Boolean = phase != PlayerPhase.Inline
 
-/** 控制层呈现形态（规格 §1.1）：内嵌竖屏 / 横屏全屏 / 竖屏全屏兜底。 */
-fun chromeMode(phase: PlayerPhase, isLandscape: Boolean): ChromeMode = when {
-    phase == PlayerPhase.Inline -> ChromeMode.InlinePortrait
-    phase == PlayerPhase.Fullscreen && !isLandscape -> ChromeMode.FullscreenPortrait
-    else -> ChromeMode.FullscreenLandscape
-}
-
-/**
- * 传感器角度是否算「物理回正竖屏」：归一化到 0..359 后距 0° 不超过
- * [snapDegrees]（含 335°..359°）；180° 不算，`ORIENTATION_UNKNOWN`（-1）不算。
- */
-fun isUprightPortrait(degrees: Int, snapDegrees: Int = UPRIGHT_SNAP_DEGREES): Boolean {
-    if (degrees < 0) return false
-    val normalized = ((degrees % 360) + 360) % 360
-    val snap = snapDegrees.coerceIn(0, 180)
-    return normalized <= snap || normalized >= 360 - snap
-}
+/** 控制层呈现形态（规格 §1.1）：[PlayerPhase.Inline] → 竖屏内嵌，其余相位 → 横屏全屏。 */
+fun chromeMode(phase: PlayerPhase): ChromeMode =
+    if (phase == PlayerPhase.Inline) ChromeMode.InlinePortrait else ChromeMode.FullscreenLandscape
 
 /**
  * 系统返回与手势返回共用的唯一返回链（规格 §3.10，顺序固定）：

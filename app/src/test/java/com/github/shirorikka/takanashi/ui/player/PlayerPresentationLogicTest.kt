@@ -7,8 +7,8 @@ import org.junit.Test
 
 /**
  * 播放页全屏 / 方向状态机纯逻辑（`kt`，规格 §3）：
- * - reducer 5 相位 × 5 事件转移表逐格断言（含方向请求与幂等）；
- * - 回正角度边界、系统栏显隐、chrome 形态；
+ * - reducer 5 相位 × 4 事件（OrientationChanged 分横/竖两列）转移表逐格断言（含方向请求与幂等）；
+ * - 系统栏显隐、chrome 形态；
  * - 六级返回链与锁定不穿透。
  */
 class PlayerPresentationLogicTest {
@@ -32,7 +32,7 @@ class PlayerPresentationLogicTest {
         assertCell(PlayerPhase.Inline, PlayerPresentationEvent.Toggle, PlayerPhase.AwaitingLandscape, OrientationRequest.Landscape)
         assertCell(PlayerPhase.Inline, PlayerPresentationEvent.ExitFullscreen, PlayerPhase.Inline, OrientationRequest.None)
         assertCell(PlayerPhase.Inline, PlayerPresentationEvent.CollapseFinished, PlayerPhase.Inline, OrientationRequest.None)
-        assertCell(PlayerPhase.Inline, PlayerPresentationEvent.OrientationChanged(true), PlayerPhase.Fullscreen, OrientationRequest.None)
+        assertCell(PlayerPhase.Inline, PlayerPresentationEvent.OrientationChanged(true), PlayerPhase.Inline, OrientationRequest.None)
         assertCell(PlayerPhase.Inline, PlayerPresentationEvent.OrientationChanged(false), PlayerPhase.Inline, OrientationRequest.None)
     }
 
@@ -85,24 +85,6 @@ class PlayerPresentationLogicTest {
     }
 
     @Test
-    fun uprightPortraitBoundaries() {
-        assertTrue(isUprightPortrait(0))
-        assertTrue(isUprightPortrait(25))
-        assertFalse(isUprightPortrait(26))
-        assertFalse(isUprightPortrait(180))
-        assertFalse(isUprightPortrait(334))
-        assertTrue(isUprightPortrait(335))
-        assertTrue(isUprightPortrait(359))
-        assertTrue(isUprightPortrait(360))
-        assertFalse(isUprightPortrait(-1)) // ORIENTATION_UNKNOWN
-        // 自定义容差同样按 ±snap 判定
-        assertTrue(isUprightPortrait(30, snapDegrees = 30))
-        assertFalse(isUprightPortrait(31, snapDegrees = 30))
-        assertTrue(isUprightPortrait(330, snapDegrees = 30))
-        assertFalse(isUprightPortrait(329, snapDegrees = 30))
-    }
-
-    @Test
     fun barsHiddenOnlyInInline() {
         assertFalse(barsHidden(PlayerPhase.Inline))
         assertTrue(barsHidden(PlayerPhase.AwaitingLandscape))
@@ -112,15 +94,13 @@ class PlayerPresentationLogicTest {
     }
 
     @Test
-    fun chromeModeMapsPhaseAndOrientation() {
-        assertEquals(ChromeMode.InlinePortrait, chromeMode(PlayerPhase.Inline, isLandscape = false))
-        assertEquals(ChromeMode.InlinePortrait, chromeMode(PlayerPhase.Inline, isLandscape = true))
-        assertEquals(ChromeMode.FullscreenPortrait, chromeMode(PlayerPhase.Fullscreen, isLandscape = false))
-        assertEquals(ChromeMode.FullscreenLandscape, chromeMode(PlayerPhase.Fullscreen, isLandscape = true))
-        // 过渡相位不进入竖屏全屏兜底，按横屏全屏渲染
-        assertEquals(ChromeMode.FullscreenLandscape, chromeMode(PlayerPhase.AwaitingLandscape, isLandscape = false))
-        assertEquals(ChromeMode.FullscreenLandscape, chromeMode(PlayerPhase.AwaitingPortrait, isLandscape = false))
-        assertEquals(ChromeMode.FullscreenLandscape, chromeMode(PlayerPhase.Collapsing, isLandscape = false))
+    fun chromeModeMapsInlineToInlinePortraitAndRestToFullscreenLandscape() {
+        // 只有两种形态：Inline → 竖屏内嵌；其余相位 → 横屏全屏
+        assertEquals(ChromeMode.InlinePortrait, chromeMode(PlayerPhase.Inline))
+        assertEquals(ChromeMode.FullscreenLandscape, chromeMode(PlayerPhase.AwaitingLandscape))
+        assertEquals(ChromeMode.FullscreenLandscape, chromeMode(PlayerPhase.Fullscreen))
+        assertEquals(ChromeMode.FullscreenLandscape, chromeMode(PlayerPhase.AwaitingPortrait))
+        assertEquals(ChromeMode.FullscreenLandscape, chromeMode(PlayerPhase.Collapsing))
     }
 
     @Test
