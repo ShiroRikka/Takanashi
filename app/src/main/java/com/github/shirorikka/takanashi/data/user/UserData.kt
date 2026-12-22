@@ -28,6 +28,9 @@ data class UserData(
     val autoNextEpisode: Boolean = DEFAULT_AUTO_NEXT_EPISODE,
     @OptIn(ExperimentalSerializationApi::class)
     @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val adFilterEnabled: Boolean = DEFAULT_AD_FILTER_ENABLED,
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
     @Serializable(with = FavoritesSerializer::class)
     val favorites: List<Favorite> = emptyList(),
     @OptIn(ExperimentalSerializationApi::class)
@@ -93,6 +96,7 @@ data class UserData(
         const val DEFAULT_PLAYER_SPEED = 1.0f
         const val DEFAULT_EXACT_MATCH_ENABLED = true
         const val DEFAULT_AUTO_NEXT_EPISODE = true
+        const val DEFAULT_AD_FILTER_ENABLED = true
         const val DEFAULT_DYNAMIC_COLOR = false
         const val DEFAULT_OLED_OPTIMIZED = false
         const val DEFAULT_USE_SYSTEM_FONT = false

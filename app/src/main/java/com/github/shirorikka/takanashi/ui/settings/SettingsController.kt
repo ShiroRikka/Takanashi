@@ -1,5 +1,6 @@
 package com.github.shirorikka.takanashi.ui.settings
 
+import com.github.shirorikka.takanashi.data.user.AdFilterPreference
 import com.github.shirorikka.takanashi.data.user.SeedPreset
 import com.github.shirorikka.takanashi.data.user.ThemeMode
 import com.github.shirorikka.takanashi.data.user.UserData
@@ -35,7 +36,15 @@ class SettingsController(
     private val userDataStore: UserDataStore,
     private val cacheCleaner: ImageCacheCleaner,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+    private val adFilterPreference: AdFilterPreference = AdFilterPreference(userDataStore, scope),
 ) {
+
+    /** 广告过滤开关：与播放器、中转投屏共用同一个 [AdFilterPreference] 真源。 */
+    val adFilterEnabled: StateFlow<Boolean> = adFilterPreference.enabled
+
+    fun setAdFilterEnabled(enabled: Boolean) {
+        adFilterPreference.setEnabled(enabled)
+    }
 
     private val _appearance = MutableStateFlow(AppearanceUiState())
     val appearance: StateFlow<AppearanceUiState> = _appearance.asStateFlow()
