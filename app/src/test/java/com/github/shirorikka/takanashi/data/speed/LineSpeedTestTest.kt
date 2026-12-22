@@ -32,17 +32,18 @@ class LineSpeedTestTest {
                 isUnsupportedLineUrl("https://cdn.example/video/file${extension.uppercase()}?token=1"),
             )
         }
+        assertTrue(isUnsupportedLineUrl("https://cdn.example/a/video.mp4"))
+        assertTrue(isUnsupportedLineUrl("https://cdn.example/a/video.MP4?x=1#frag"))
         assertFalse(isUnsupportedLineUrl("https://cdn.example/video/file.m3u8?token=.mp4"))
         assertFalse(isUnsupportedLineUrl("https://cdn.example/video.mp4/index.m3u8"))
+        // 仅主机名以扩展名结尾不算直链，需正常请求预检
+        assertFalse(isUnsupportedLineUrl("https://cdn.mp4"))
+        assertFalse(isUnsupportedLineUrl("https://cdn.mp4?x=1"))
         assertFalse(isUnsupportedLineUrl("https://cdn.example/play/abc"))
     }
 
     @Test
-    fun playPageUrlsAreResolvedBeforeClassification() {
-        assertEquals(
-            "https://cdn.example/play/abc/index.m3u8",
-            resolveLineUrl("https://cdn.example/play/abc"),
-        )
+    fun playPageUrlsAreNotClassifiedAsDirectLinks() {
         assertFalse(isUnsupportedLineUrl("https://cdn.example/play/abc"))
     }
 
@@ -235,6 +236,24 @@ class LineSpeedTestTest {
                 MediaSegment("https://cdn.example/path/seg1.ts", start = 0, length = null),
             ),
             mediaSegments(text),
+        )
+    }
+
+    @Test
+    fun encryptedPlaylistParsesOnlySegmentsAndIgnoresKeyUri() {
+        val text = "#EXTM3U\n" +
+            "#EXT-X-VERSION:3\n" +
+            "#EXT-X-KEY:METHOD=AES-128,URI=\"https://keys.example/key.bin\"\n" +
+            "#EXTINF:4.0,\nseg0.ts\n" +
+            "#EXT-X-KEY:METHOD=AES-128,URI=\"https://keys.example/key2.bin\"\n" +
+            "#EXTINF:4.0,\nseg1.ts\n" +
+            "#EXT-X-ENDLIST\n"
+
+        val segments = mediaSegments(text)
+
+        assertEquals(
+            listOf("https://cdn.example/path/seg0.ts", "https://cdn.example/path/seg1.ts"),
+            segments.map { it.url },
         )
     }
 
