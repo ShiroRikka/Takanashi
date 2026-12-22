@@ -8,12 +8,15 @@ import com.github.shirorikka.takanashi.data.detail.PlayLine
 import com.github.shirorikka.takanashi.ui.player.PlayerController
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.onCompletion
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -116,8 +119,15 @@ class CastControllerTest {
         val requestedUrls = mutableListOf<String>()
         var stopCalls = 0
 
-        override suspend fun proxyUrlFor(mediaUrl: String): String? {
+        /** 最近一次 [proxyUrlFor] 传入的广告过滤回调；测试模拟代理工作线程在电视拉取播放列表时调用。 */
+        var onAdFiltered: ((Int) -> Unit)? = null
+
+        override suspend fun proxyUrlFor(
+            mediaUrl: String,
+            onAdFiltered: ((Int) -> Unit)?,
+        ): String? {
             requestedUrls += mediaUrl
+            this.onAdFiltered = onAdFiltered
             if (!available) return null
             return PROXY_BASE + requestedUrls.size
         }
@@ -572,6 +582,86 @@ class CastControllerTest {
         assertEquals("https://a/1.m3u8", state.active?.sourceUrl)
         assertFalse(state.needsRecast)
         assertTrue(state.castConnected)
+    }
+
+    /**
+     * 中转投屏：代理侧过滤掉广告分片后经回调上报计数，控制器经自身 scope 发到
+     * [CastController.adFilteredEvents]，供播放页触发同一轻提示。
+     */
+    @Test
+    fun relayAdFilteredCallbackEmitsCountToAdFilteredEvents() = runTest {
+        val api = ScriptedDlnaCastApi(devices = listOf(tv))
+        val relay = ScriptedRelayProxy()
+        val controller = controller(api, relay)
+        controller.onMediaChanged("https://a/1.m3u8", "第01集 · 线路1")
+        controller.selectMode(CastMode.Relay)
+        controller.open()
+        controller.discoveredState()
+        controller.castTo(tv)
+        controller.state.first { !it.casting }
+
+        val callback = relay.onAdFiltered
+        assertTrue(callback != null)
+        val emitted = async(UnconfinedTestDispatcher(testScheduler)) {
+            controller.adFilteredEvents.first()
+        }
+        callback!!(3)
+
+        assertEquals(3, emitted.await())
+        assertEquals(CastMode.Relay, controller.state.value.active?.mode)
+    }
+
+    /**
+     * 每次投屏会话（每次 castRelay）内 `adFilteredEvents` 只上报首次 `count > 0`：
+     * 非正计数、同一回调的重复/后续调用都被忽略；重新投屏开始新会话可再次上报一次。
+     */
+    @Test
+    fun adFilteredEventsReportOnlyOncePerRelaySession() = runTest {
+        val api = ScriptedDlnaCastApi(devices = listOf(tv))
+        val relay = ScriptedRelayProxy()
+        val controller = controller(api, relay)
+        controller.onMediaChanged("https://a/1.m3u8", "第01集 · 线路1")
+        controller.selectMode(CastMode.Relay)
+        controller.open()
+        controller.discoveredState()
+        controller.castTo(tv)
+        controller.state.first { !it.casting }
+
+        val events = mutableListOf<Int>()
+        val collector = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            controller.adFilteredEvents.collect { events += it }
+        }
+        val firstSession = relay.onAdFiltered
+        assertTrue(firstSession != null)
+
+        firstSession!!(0)
+        firstSession(-2)
+        testScheduler.advanceUntilIdle()
+        assertTrue(events.isEmpty())
+
+        firstSession(3)
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf(3), events)
+
+        // 同一会话内后续播放列表刷新/并发请求再回调：不重复上报、不覆盖首次计数
+        firstSession(5)
+        firstSession(1)
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf(3), events)
+
+        // 重新投屏 = 新会话：新回调可再次上报一次
+        controller.castTo(tv)
+        controller.state.first { !it.casting }
+        val secondSession = relay.onAdFiltered
+        assertTrue(secondSession != null)
+        assertTrue(secondSession !== firstSession)
+
+        secondSession!!(4)
+        secondSession(6)
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf(3, 4), events)
+
+        collector.cancel()
     }
 
     /**

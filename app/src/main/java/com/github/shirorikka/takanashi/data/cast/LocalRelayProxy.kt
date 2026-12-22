@@ -57,7 +57,24 @@ class LocalRelayProxy(context: Context) : RelayProxy {
      */
     private var generation = 0
 
-    override suspend fun proxyUrlFor(mediaUrl: String): String? {
+    /**
+     * 广告过滤开关的实时读取源（进程级单一真源的 provider lambda）：
+     * 每次处理播放列表请求时读取，不在建 server / retarget 时快照。
+     * [shared] 是进程级单例，MainActivity 每次 `onCreate` 都要通过
+     * [setAdFilterEnabledProvider] 重设，旋转重建后仍指向当前偏好实例。
+     */
+    @Volatile
+    private var adFilterEnabled: () -> Boolean = { true }
+
+    /** 设置广告过滤开关的实时读取源（见 [adFilterEnabled]）。 */
+    fun setAdFilterEnabledProvider(provider: () -> Boolean) {
+        adFilterEnabled = provider
+    }
+
+    override suspend fun proxyUrlFor(
+        mediaUrl: String,
+        onAdFiltered: ((Int) -> Unit)?,
+    ): String? {
         val generationAtCall = synchronized(lock) { generation }
         return withContext(Dispatchers.IO) {
             synchronized(lock) {
@@ -67,7 +84,7 @@ class LocalRelayProxy(context: Context) : RelayProxy {
                 if (current != null && current.host == host) {
                     // 系统可能在 dataSync 前台服务时限后回收服务；每次重投都重新确保它在运行
                     if (!ensureServiceRunning()) return@withContext null
-                    return@withContext current.retarget(mediaUrl)
+                    return@withContext current.retarget(mediaUrl, onAdFiltered)
                 }
                 // 网络变化导致局域网 IP 变了：旧地址电视已拉不到，重建监听
                 current?.stop()
@@ -77,10 +94,11 @@ class LocalRelayProxy(context: Context) : RelayProxy {
                     return@withContext null
                 }
                 try {
-                    val started = RelayServer(host, client)
+                    // 开关 provider 每次请求读取：闭包读 LocalRelayProxy 的当前字段（可被 MainActivity 重设）
+                    val started = RelayServer(host, client) { adFilterEnabled() }
                     started.start()
                     server = started
-                    started.retarget(mediaUrl)
+                    started.retarget(mediaUrl, onAdFiltered)
                 } catch (cause: Exception) {
                     stopRelayService()
                     null
@@ -179,6 +197,7 @@ class LocalRelayProxy(context: Context) : RelayProxy {
 private class RelayServer(
     val host: String,
     private val client: OkHttpClient,
+    private val adFilterEnabled: () -> Boolean,
 ) {
 
     private val token = UUID.randomUUID().toString().replace("-", "")
@@ -197,6 +216,9 @@ private class RelayServer(
     /** 当前会话允许代理的上游地址：初始播放地址 + 播放列表里引用的资源。 */
     private val allowed = Collections.synchronizedSet(mutableSetOf<String>())
 
+    /** 本次会话广告过滤上报门：每次 [retarget] 开始新会话，只上报首次 `count > 0`。 */
+    private val adReportGate = RelayAdReportGate()
+
     fun start() {
         workers.execute { acceptLoop() }
     }
@@ -204,8 +226,14 @@ private class RelayServer(
     /**
      * 把 [mediaUrl] 设为当前转发目标并加入白名单，返回电视可拉取的代理地址。
      * 白名单同一会话内只增不减：重新投屏失败时电视仍在拉旧线路，清空会打断它。
+     *
+     * 每次调用开始新的投屏会话：重置 [adReportGate] 并记住本次的 [onAdFiltered] 回调。
      */
-    fun retarget(mediaUrl: String): String {
+    fun retarget(
+        mediaUrl: String,
+        onAdFiltered: ((Int) -> Unit)? = null,
+    ): String {
+        adReportGate.retarget(onAdFiltered)
         allowed.add(mediaUrl)
         return proxiedUrl(mediaUrl)
     }
@@ -375,8 +403,16 @@ private class RelayServer(
             }
             val finalUrl = response.request.url.toString()
             if (isPlaylist(target, finalUrl, response.header("Content-Type"))) {
-                val rewritten = rewritePlaylist(body.string(), finalUrl)
-                    .toByteArray(Charsets.UTF_8)
+                // 先过滤再代理改写（广告分片 URL 不进入白名单）；开关每次请求实时读取，
+                // 解码出现替换字符或过滤异常时按原文走原代理改写（见 RelayAdFiltering）。
+                val outcome = RelayAdFiltering.filterThenRewrite(
+                    text = body.string(),
+                    finalUrl = finalUrl,
+                    enabledProvider = adFilterEnabled,
+                    rewrite = ::rewritePlaylist,
+                )
+                if (outcome.removedSegments > 0) adReportGate.report(outcome.removedSegments)
+                val rewritten = outcome.text.toByteArray(Charsets.UTF_8)
                 writeSimple(
                     output = output,
                     code = response.code,

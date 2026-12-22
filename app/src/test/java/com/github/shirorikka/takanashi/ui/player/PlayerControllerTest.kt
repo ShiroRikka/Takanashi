@@ -15,6 +15,7 @@ import com.github.shirorikka.takanashi.ui.cast.CastController
 import com.github.shirorikka.takanashi.ui.cast.CastMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -85,7 +86,7 @@ class PlayerControllerTest {
                 override suspend fun idle() = Unit
             },
             relayProxy = object : RelayProxy {
-                override suspend fun proxyUrlFor(mediaUrl: String): String? = null
+                override suspend fun proxyUrlFor(mediaUrl: String, onAdFiltered: ((Int) -> Unit)?): String? = null
                 override fun stop() = Unit
             },
             scope = scope,
@@ -104,7 +105,7 @@ class PlayerControllerTest {
             override suspend fun idle() = Unit
         },
         relayProxy = object : RelayProxy {
-            override suspend fun proxyUrlFor(mediaUrl: String): String? = null
+            override suspend fun proxyUrlFor(mediaUrl: String, onAdFiltered: ((Int) -> Unit)?): String? = null
             override fun stop() = Unit
         },
         scope = scope,
@@ -1628,6 +1629,115 @@ class PlayerControllerTest {
         assertTrue(controller.state.value.adFilterEnabled)
         assertEquals(CastStopHint.None, controller.state.value.castStopHint)
         assertNull(controller.state.value.adFilterHint)
+    }
+
+    // ---- 中转投屏广告过滤回传与开关即时性（issue #146，规格 §2.8 / §2.6） ----
+
+    /**
+     * 中转投屏：代理侧过滤结果经 [CastController.adFilteredEvents] 到达播放页控制器，
+     * 在同一轻提示槽位显示计数；与媒体加载代号无关（不会被本机解析器的代号去重挡住），
+     * 并清掉槽位里可能存在的停止投屏提示。
+     */
+    @Test
+    fun relayAdFilteredEventsShowAdFilterHintIndependentOfMediaLoadGeneration() = runTest {
+        val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
+        var proxyCallback: ((Int) -> Unit)? = null
+        val relay = object : RelayProxy {
+            override suspend fun proxyUrlFor(
+                mediaUrl: String,
+                onAdFiltered: ((Int) -> Unit)?,
+            ): String? {
+                proxyCallback = onAdFiltered
+                return "http://192.168.1.5:8765/relay/1"
+            }
+
+            override fun stop() = Unit
+        }
+        val castApi = object : DlnaCastApi {
+            override fun discover(timeoutMillis: Long) = flowOf(listOf(tv))
+            override suspend fun cast(device: CastDevice, url: String, title: String?): Boolean = true
+            override suspend fun stop(): Boolean = true
+            override suspend fun idle() = Unit
+        }
+        val cast = CastController(castApi, relay, scope)
+        val controller = PlayerController(cast, InMemoryUserDataStore(), scope)
+        val fake = FakePlayer()
+        controller.attach(fake.player)
+        controller.start(listOf(line1), 0, 0)
+        val generationBeforeCast = controller.mediaLoadGeneration
+        // 槽位里先放一个停止投屏提示，广告过滤提示应顶掉它
+        controller.onCastActiveChanged(true)
+        controller.onCastActiveChanged(false)
+        assertEquals(CastStopHint.CanResume, controller.state.value.castStopHint)
+
+        cast.selectMode(CastMode.Relay)
+        cast.open()
+        cast.state.first { !it.discovering }
+        cast.castTo(tv)
+        cast.state.first { !it.casting }
+        assertTrue(cast.state.value.castConnected)
+        val callback = proxyCallback
+        assertTrue(callback != null)
+
+        callback!!(2)
+        testScheduler.advanceUntilIdle()
+
+        assertEquals(2, controller.state.value.adFilterHint)
+        assertEquals(CastStopHint.None, controller.state.value.castStopHint)
+        assertEquals(generationBeforeCast, controller.mediaLoadGeneration)
+    }
+
+    /**
+     * 中转投屏中切换广告过滤开关：只更新共享开关与播放页状态（供后续拉取/重新投屏读取），
+     * 不自动重投、不再次请求代理、不改变当前投屏状态。
+     */
+    @Test
+    fun togglingAdFilterDuringActiveRelayCastDoesNotRecastOrRequestProxyAgain() = runTest {
+        val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
+        val store = InMemoryUserDataStore()
+        val preference = AdFilterPreference(store, scope)
+        var proxyRequests = 0
+        val relay = object : RelayProxy {
+            override suspend fun proxyUrlFor(
+                mediaUrl: String,
+                onAdFiltered: ((Int) -> Unit)?,
+            ): String? {
+                proxyRequests++
+                return "http://192.168.1.5:8765/relay/$proxyRequests"
+            }
+
+            override fun stop() = Unit
+        }
+        val castApi = object : DlnaCastApi {
+            override fun discover(timeoutMillis: Long) = flowOf(listOf(tv))
+            override suspend fun cast(device: CastDevice, url: String, title: String?): Boolean = true
+            override suspend fun stop(): Boolean = true
+            override suspend fun idle() = Unit
+        }
+        val cast = CastController(castApi, relay, scope)
+        val controller = PlayerController(
+            castController = cast,
+            userDataStore = store,
+            scope = scope,
+            adFilterPreference = preference,
+        )
+        controller.start(listOf(line1), 0, 0)
+        cast.selectMode(CastMode.Relay)
+        cast.open()
+        cast.state.first { !it.discovering }
+        cast.castTo(tv)
+        val casted = cast.state.first { !it.casting }
+        assertTrue(casted.castConnected)
+        assertEquals(1, proxyRequests)
+        val activeBefore = casted.active
+
+        preference.setEnabled(false)
+
+        assertFalse(controller.adFilterEnabled.value)
+        assertFalse(controller.state.value.adFilterEnabled)
+        assertEquals(1, proxyRequests)
+        assertEquals(activeBefore, cast.state.value.active)
+        assertEquals(casted, cast.state.value)
     }
 
     /** 动态代理实现 media3 [Player]：只实现控制器会调用的方法并记录调用。 */
