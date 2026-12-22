@@ -250,6 +250,7 @@ class LineSpeedTestRunnerTest {
         val nonHls = "https://cdn.example/html.m3u8"
         val empty = "https://cdn.example/empty.m3u8"
         val master = "https://cdn.example/master.m3u8"
+        val masterVariant = "https://cdn.example/master-low.m3u8"
         val unreachable = "https://cdn.example/404.m3u8"
         val timeout = "https://cdn.example/timeout.m3u8"
         val client = FakeSpeedProbeClient(
@@ -257,9 +258,10 @@ class LineSpeedTestRunnerTest {
                 nonHls to PlaylistFetchResult.Success("<html>not hls</html>", nonHls),
                 empty to PlaylistFetchResult.Success("#EXTM3U\n#EXT-X-VERSION:3\n", empty),
                 master to PlaylistFetchResult.Success(
-                    "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000\nlow.m3u8\n",
+                    "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000\nmaster-low.m3u8\n",
                     master,
                 ),
+                masterVariant to PlaylistFetchResult.Success("<html>variant not hls</html>", masterVariant),
                 unreachable to PlaylistFetchResult.Unreachable,
                 timeout to PlaylistFetchResult.Timeout,
             ),
@@ -274,6 +276,269 @@ class LineSpeedTestRunnerTest {
         assertEquals(LineSpeedState.Failed(SpeedTestFailure.Unreachable), result[3])
         assertEquals(LineSpeedState.Failed(SpeedTestFailure.Timeout), result[4])
         assertTrue(client.probeRequests.isEmpty())
+    }
+
+    @Test
+    fun masterPlaylistPicksHighestBandwidthVariantAndRecordsBandwidthResolution() = runTest {
+        val masterUrl = "https://cdn.example/master.m3u8"
+        val lowUrl = "https://cdn.example/low/index.m3u8"
+        val highUrl = "https://cdn.example/high/index.m3u8"
+        val client = FakeSpeedProbeClient(
+            playlists = mapOf(
+                masterUrl to PlaylistFetchResult.Success(
+                    "#EXTM3U\n" +
+                        "#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360\n" +
+                        "low/index.m3u8\n" +
+                        "#EXT-X-STREAM-INF:BANDWIDTH=2000000,RESOLUTION=1280x720\n" +
+                        "high/index.m3u8\n",
+                    masterUrl,
+                ),
+                highUrl to PlaylistFetchResult.Success(mediaPlaylist("h", 2), highUrl),
+            ),
+            probes = mapOf(
+                "https://cdn.example/high/seg0.ts" to
+                    SegmentProbeResult.Success(ttfbMs = 300, throughputBps = 200_000, bytesRead = 524_288),
+                "https://cdn.example/high/seg1.ts" to
+                    SegmentProbeResult.Success(ttfbMs = 300, throughputBps = 200_000, bytesRead = 524_288),
+            ),
+        )
+        val runner = LineSpeedTestRunner(client)
+
+        val result = runner.run(listOf(masterUrl))
+
+        // 吞吐 200KB/s × 8 = 1.6MB/s < BANDWIDTH 2MB/s → 吞吐分封顶 8，启动分 40，总分 48
+        assertEquals(
+            LineSpeedState.Success(
+                startupMs = 300,
+                throughputBps = 200_000,
+                score = 48,
+                resolution = "1280x720",
+                bandwidthBps = 2_000_000,
+            ),
+            result[0],
+        )
+        assertEquals(listOf(masterUrl, highUrl), client.playlistRequests)
+        assertEquals(
+            listOf("https://cdn.example/high/seg0.ts", "https://cdn.example/high/seg1.ts"),
+            client.probeRequests.map { it.first },
+        )
+    }
+
+    @Test
+    fun masterVariantWithoutBandwidthFallsBackToFirstValidAndOmitsVariantMetadata() = runTest {
+        val masterUrl = "https://cdn.example/master.m3u8"
+        val firstUrl = "https://cdn.example/first.m3u8"
+        val client = FakeSpeedProbeClient(
+            playlists = mapOf(
+                masterUrl to PlaylistFetchResult.Success(
+                    "#EXTM3U\n" +
+                        "#EXT-X-STREAM-INF:RESOLUTION=640x360\n" +
+                        "first.m3u8\n" +
+                        "#EXT-X-STREAM-INF:BANDWIDTH=not-a-number,RESOLUTION=1280x720\n" +
+                        "second.m3u8\n",
+                    masterUrl,
+                ),
+                firstUrl to PlaylistFetchResult.Success(mediaPlaylist("f", 1), firstUrl),
+            ),
+            probes = mapOf(
+                "https://cdn.example/seg0.ts" to
+                    SegmentProbeResult.Success(ttfbMs = 300, throughputBps = 2 * 1024 * 1024, bytesRead = 524_288),
+            ),
+        )
+        val runner = LineSpeedTestRunner(client)
+
+        val result = runner.run(listOf(masterUrl))
+
+        assertEquals(
+            LineSpeedState.Success(
+                startupMs = 300,
+                throughputBps = 2L * 1024 * 1024,
+                score = 100,
+                resolution = null,
+                bandwidthBps = null,
+            ),
+            result[0],
+        )
+        // 全部变体缺可解析 BANDWIDTH → 选第一个有效变体，且不再请求第二个变体
+        assertEquals(listOf(masterUrl, firstUrl), client.playlistRequests)
+    }
+
+    @Test
+    fun masterWithNoValidVariantsIsUnsupportedWithoutSecondRequest() = runTest {
+        val masterUrl = "https://cdn.example/empty-master.m3u8"
+        val client = FakeSpeedProbeClient(
+            playlists = mapOf(
+                masterUrl to PlaylistFetchResult.Success(
+                    "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000\n#EXT-X-STREAM-INF:BANDWIDTH=900000\n",
+                    masterUrl,
+                ),
+            ),
+        )
+        val runner = LineSpeedTestRunner(client)
+
+        val result = runner.run(listOf(masterUrl))
+
+        assertEquals(LineSpeedState.Unsupported, result[0])
+        assertEquals(listOf(masterUrl), client.playlistRequests)
+        assertTrue(client.probeRequests.isEmpty())
+    }
+
+    @Test
+    fun masterVariantThatIsStillMasterOrNotMediaIsUnsupported() = runTest {
+        val masterA = "https://cdn.example/a/master.m3u8"
+        val variantA = "https://cdn.example/a/variant.m3u8"
+        val masterB = "https://cdn.example/b/master.m3u8"
+        val variantB = "https://cdn.example/b/variant.m3u8"
+        val client = FakeSpeedProbeClient(
+            playlists = mapOf(
+                masterA to PlaylistFetchResult.Success(
+                    "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000\nvariant.m3u8\n",
+                    masterA,
+                ),
+                variantA to PlaylistFetchResult.Success(
+                    "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=900000\nnested.m3u8\n",
+                    variantA,
+                ),
+                masterB to PlaylistFetchResult.Success(
+                    "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000\nvariant.m3u8\n",
+                    masterB,
+                ),
+                variantB to PlaylistFetchResult.Success("<html>nope</html>", variantB),
+            ),
+        )
+        val runner = LineSpeedTestRunner(client)
+
+        val result = runner.run(listOf(masterA, masterB))
+
+        assertEquals(LineSpeedState.Unsupported, result[0])
+        assertEquals(LineSpeedState.Unsupported, result[1])
+        assertTrue(client.probeRequests.isEmpty())
+    }
+
+    @Test
+    fun masterTwoHopsShareFiveSecondPreflightBudget() = runTest {
+        val masterUrl = "https://cdn.example/master.m3u8"
+        val variantUrl = "https://cdn.example/high.m3u8"
+        val client = FakeSpeedProbeClient(
+            playlists = mapOf(
+                masterUrl to PlaylistFetchResult.Success(
+                    "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000\nhigh.m3u8\n",
+                    masterUrl,
+                ),
+                variantUrl to PlaylistFetchResult.Success(mediaPlaylist("h", 1), variantUrl),
+            ),
+            playlistDelays = mapOf(masterUrl to 3_000L, variantUrl to 3_000L),
+        )
+        val runner = LineSpeedTestRunner(client)
+
+        val startedAt = testScheduler.currentTime
+        val result = runner.run(listOf(masterUrl))
+
+        assertEquals(LineSpeedState.Failed(SpeedTestFailure.Timeout), result[0])
+        assertEquals(5_000, testScheduler.currentTime - startedAt)
+        // 第二跳已在预算内发起，但合计超过 5s 被超时截断
+        assertEquals(listOf(masterUrl, variantUrl), client.playlistRequests)
+    }
+
+    @Test
+    fun masterTwoHopsWithinBudgetSucceeds() = runTest {
+        val masterUrl = "https://cdn.example/master.m3u8"
+        val variantUrl = "https://cdn.example/high.m3u8"
+        val client = FakeSpeedProbeClient(
+            playlists = mapOf(
+                masterUrl to PlaylistFetchResult.Success(
+                    "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000\nhigh.m3u8\n",
+                    masterUrl,
+                ),
+                variantUrl to PlaylistFetchResult.Success(mediaPlaylist("h", 1), variantUrl),
+            ),
+            probes = mapOf(
+                "https://cdn.example/seg0.ts" to
+                    SegmentProbeResult.Success(ttfbMs = 200, throughputBps = 1_048_576, bytesRead = 524_288),
+            ),
+            playlistDelays = mapOf(masterUrl to 2_500L, variantUrl to 2_000L),
+        )
+        val runner = LineSpeedTestRunner(client)
+
+        val startedAt = testScheduler.currentTime
+        val result = runner.run(listOf(masterUrl))
+
+        // 4.5s 预检在 5s 预算内完成；BANDWIDTH 800000 不触发护栏（1MB/s × 8 ≥ 800KB/s）
+        assertEquals(
+            LineSpeedState.Success(
+                startupMs = 200,
+                throughputBps = 1_048_576,
+                score = 90,
+                resolution = null,
+                bandwidthBps = 800_000,
+            ),
+            result[0],
+        )
+        assertEquals(4_500, testScheduler.currentTime - startedAt)
+    }
+
+    @Test
+    fun byterangeProbeRangesUseSegmentStartAndCappedLength() = runTest {
+        val playlistUrl = "https://cdn.example/range.m3u8"
+        val playlist = "#EXTM3U\n#EXT-X-VERSION:4\n" +
+            "#EXTINF:4,\n#EXT-X-BYTERANGE:600000@500\nseg.ts\n" +
+            "#EXTINF:4,\n#EXT-X-BYTERANGE:1000\nseg.ts\n" +
+            "#EXT-X-ENDLIST\n"
+        val client = FakeSpeedProbeClient(
+            playlists = mapOf(playlistUrl to PlaylistFetchResult.Success(playlist, playlistUrl)),
+            probes = mapOf(
+                "https://cdn.example/seg.ts" to
+                    SegmentProbeResult.Success(ttfbMs = 100, throughputBps = 1_000_000, bytesRead = 100),
+            ),
+        )
+        val runner = LineSpeedTestRunner(client)
+
+        val result = runner.run(listOf(playlistUrl))
+
+        assertTrue(result[0] is LineSpeedState.Success)
+        // 首片：显式 @500，长度 min(512KB, 600000) = 524288
+        // 中段片（index 1）：省略 @offset → 上一片结束 500 + 600000 = 600500，长度 1000
+        assertEquals(
+            listOf(
+                "https://cdn.example/seg.ts" to ByteRange(500, 500 + 524_288),
+                "https://cdn.example/seg.ts" to ByteRange(600_500, 601_500),
+            ),
+            client.probeRequests,
+        )
+    }
+
+    @Test
+    fun livePlaylistWithoutEndlistProbesSnapshotWithoutRefetching() = runTest {
+        val playlistUrl = "https://cdn.example/live.m3u8"
+        val livePlaylist = "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n" +
+            "#EXTINF:4.0,\nseg0.ts\n#EXTINF:4.0,\nseg1.ts\n"
+        val client = FakeSpeedProbeClient(
+            playlists = mapOf(playlistUrl to PlaylistFetchResult.Success(livePlaylist, playlistUrl)),
+            probes = mapOf(
+                "https://cdn.example/seg0.ts" to
+                    SegmentProbeResult.Success(ttfbMs = 250, throughputBps = 1_000_000, bytesRead = 100),
+                "https://cdn.example/seg1.ts" to
+                    SegmentProbeResult.Success(ttfbMs = 150, throughputBps = 1_048_576, bytesRead = 100),
+            ),
+        )
+        val runner = LineSpeedTestRunner(client)
+
+        val result = runner.run(listOf(playlistUrl))
+
+        assertEquals(
+            LineSpeedState.Success(
+                startupMs = 250,
+                throughputBps = 1_048_576,
+                score = lineSpeedScore(250, 1_048_576),
+            ),
+            result[0],
+        )
+        // 直播列表按当前快照测速，不刷新列表
+        assertEquals(listOf(playlistUrl), client.playlistRequests)
+        assertEquals(
+            listOf("https://cdn.example/seg0.ts", "https://cdn.example/seg1.ts"),
+            client.probeRequests.map { it.first },
+        )
     }
 
     @Test

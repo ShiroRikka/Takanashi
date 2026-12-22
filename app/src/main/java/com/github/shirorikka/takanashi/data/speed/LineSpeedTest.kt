@@ -2,6 +2,7 @@ package com.github.shirorikka.takanashi.data.speed
 
 import com.github.shirorikka.takanashi.data.source.PlayUrlShape
 import com.github.shirorikka.takanashi.ui.player.PlaybackUrls
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.util.Locale
 
@@ -43,10 +44,23 @@ sealed interface LineSpeedState {
     data class Failed(val reason: SpeedTestFailure) : LineSpeedState
 }
 
+/**
+ * master 播放列表中的一个变体（`#EXT-X-STREAM-INF` 及其后的 URI 行）。
+ *
+ * @param url 已按最终 URL 解析为绝对地址的变体地址；
+ * @param bandwidthBps `BANDWIDTH` 属性（缺失或无法解析为 null）；
+ * @param resolution `RESOLUTION` 属性（缺失为 null）。
+ */
+data class MasterVariant(
+    val url: String,
+    val bandwidthBps: Long? = null,
+    val resolution: String? = null,
+)
+
 /** m3u8 解析结果：非 HLS 文本、master 播放列表或媒体播放列表（含分片列表）。 */
 sealed interface ParsedPlaylist {
     data object NotHls : ParsedPlaylist
-    data object Master : ParsedPlaylist
+    data class Master(val variants: List<MasterVariant>) : ParsedPlaylist
     data class Media(val segments: List<MediaSegment>) : ParsedPlaylist
 }
 
@@ -54,9 +68,11 @@ sealed interface ParsedPlaylist {
  * 媒体播放列表中的一个分片。
  *
  * @param url 已按最终 URL 解析为绝对地址的分片地址；
- * @param start 分片起始字节（无 BYTERANGE 为 0；BYTERANGE 绝对起点由 #138 扩展）。
+ * @param start 分片起始字节（无 BYTERANGE 为 0；显式 `@offset` 直接使用；
+ *   省略 `@offset` 累计上一分片结束位置）；
+ * @param length `#EXT-X-BYTERANGE` 给出的分片长度（无 BYTERANGE 为 null，表示长度未知）。
  */
-data class MediaSegment(val url: String, val start: Long)
+data class MediaSegment(val url: String, val start: Long, val length: Long? = null)
 
 /** 工具条主按钮形态：测速 / 测速中（带进度）/ 重新测速。 */
 sealed interface SpeedTestMainButton {
@@ -99,29 +115,145 @@ fun isUnsupportedLineUrl(rawUrl: String): Boolean {
 /**
  * 解析 m3u8 文本（纯函数，不做 I/O）：
  * - 去 BOM/空白后不以 `#EXTM3U` 开头 → [ParsedPlaylist.NotHls]；
- * - 含 `#EXT-X-STREAM-INF` → [ParsedPlaylist.Master]（多码率选择由 #138 扩展）；
- * - 其余按媒体播放列表解析，非标签行即分片 URI，相对地址按 [baseUrl]（重定向后最终 URL）解析。
+ * - 含 `#EXT-X-STREAM-INF` → [ParsedPlaylist.Master]（含全部变体，变体地址按 [baseUrl] 解析）；
+ * - 其余按媒体播放列表解析，非标签行即分片 URI，相对地址按 [baseUrl]（重定向后最终 URL）解析；
+ *   `#EXT-X-BYTERANGE` 解析绝对起点与长度，直播播放列表（无 `#EXT-X-ENDLIST`）同样按当前快照解析。
  */
 fun parsePlaylist(text: String, baseUrl: String): ParsedPlaylist {
     val trimmed = text.trim().removePrefix("\uFEFF").trim()
     if (!trimmed.startsWith("#EXTM3U")) return ParsedPlaylist.NotHls
-    if (trimmed.lineSequence().any { it.trim().startsWith("#EXT-X-STREAM-INF") }) {
-        return ParsedPlaylist.Master
-    }
     val base = baseUrl.toHttpUrlOrNull()
+    val lines = trimmed.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
+    if (lines.any { it.startsWith("#EXT-X-STREAM-INF") }) {
+        return parseMaster(lines, base)
+    }
     val segments = buildList {
-        trimmed.lineSequence().forEach { line ->
-            val entry = line.trim()
-            if (entry.isEmpty() || entry.startsWith("#")) return@forEach
-            val resolved = try {
-                base?.resolve(entry)?.toString() ?: entry
-            } catch (cause: IllegalArgumentException) {
-                entry
+        var pendingByteRange: Pair<Long, Long?>? = null
+        var previousEnd: Long? = null
+        lines.forEach { entry ->
+            if (entry.startsWith("#EXT-X-BYTERANGE:")) {
+                pendingByteRange = parseByteRange(entry.removePrefix("#EXT-X-BYTERANGE:"))
+                return@forEach
             }
-            add(MediaSegment(url = resolved, start = 0L))
+            if (entry.startsWith("#")) return@forEach
+            val resolved = resolveUri(base, entry)
+            val byteRange = pendingByteRange
+            pendingByteRange = null
+            if (byteRange == null) {
+                previousEnd = null
+                add(MediaSegment(url = resolved, start = 0L, length = null))
+            } else {
+                val (length, explicitOffset) = byteRange
+                val start = explicitOffset ?: previousEnd ?: 0L
+                previousEnd = start + length
+                add(MediaSegment(url = resolved, start = start, length = length))
+            }
         }
     }
     return ParsedPlaylist.Media(segments)
+}
+
+/**
+ * 从 master 播放列表选择变体：`BANDWIDTH` 最高者；没有变体带可解析 `BANDWIDTH` 时
+ * 取第一个有效变体；无任何有效变体返回 null。并列取先出现者。
+ */
+fun selectMasterVariant(master: ParsedPlaylist.Master): MasterVariant? {
+    val valid = master.variants.filter { it.url.isNotBlank() }
+    if (valid.isEmpty()) return null
+    val withBandwidth = valid.filter { it.bandwidthBps != null }
+    if (withBandwidth.isEmpty()) return valid.first()
+    return withBandwidth.maxByOrNull { it.bandwidthBps ?: 0L }
+}
+
+private fun parseMaster(lines: List<String>, base: HttpUrl?): ParsedPlaylist.Master {
+    val variants = buildList {
+        var pending: StreamInf? = null
+        lines.forEach { entry ->
+            if (entry.startsWith("#EXT-X-STREAM-INF:") || entry == "#EXT-X-STREAM-INF") {
+                pending = parseStreamInf(entry.removePrefix("#EXT-X-STREAM-INF").removePrefix(":"))
+                return@forEach
+            }
+            if (entry.startsWith("#")) return@forEach
+            val info = pending
+            pending = null
+            val bandwidth = info?.bandwidthBps
+            add(
+                MasterVariant(
+                    url = resolveUri(base, entry),
+                    bandwidthBps = bandwidth,
+                    // 仅当该变体给出 BANDWIDTH 时才记录 RESOLUTION
+                    resolution = if (bandwidth != null) info?.resolution else null,
+                ),
+            )
+        }
+    }
+    return ParsedPlaylist.Master(variants)
+}
+
+private data class StreamInf(val bandwidthBps: Long?, val resolution: String?)
+
+private fun parseStreamInf(attributes: String): StreamInf {
+    val values = parseAttributeList(attributes)
+    return StreamInf(
+        bandwidthBps = values["BANDWIDTH"]?.toLongOrNull()?.takeIf { it >= 0 },
+        resolution = values["RESOLUTION"]?.takeIf { it.isNotBlank() },
+    )
+}
+
+/** 解析 `KEY=VALUE` 逗号分隔属性列表，支持带引号且内含逗号的值。 */
+private fun parseAttributeList(text: String): Map<String, String> {
+    val result = LinkedHashMap<String, String>()
+    var index = 0
+    val length = text.length
+    while (index < length) {
+        val equals = text.indexOf('=', index)
+        if (equals < 0) break
+        val key = text.substring(index, equals).trim().uppercase(Locale.US)
+        index = equals + 1
+        val value: String
+        if (index < length && text[index] == '"') {
+            val closing = text.indexOf('"', index + 1)
+            if (closing < 0) {
+                value = text.substring(index + 1)
+                index = length
+            } else {
+                value = text.substring(index + 1, closing)
+                index = closing + 1
+            }
+            while (index < length && text[index] != ',') index++
+            if (index < length) index++
+        } else {
+            val comma = text.indexOf(',', index)
+            if (comma < 0) {
+                value = text.substring(index).trim()
+                index = length
+            } else {
+                value = text.substring(index, comma).trim()
+                index = comma + 1
+            }
+        }
+        if (key.isNotEmpty()) result[key] = value
+    }
+    return result
+}
+
+/** 解析 `#EXT-X-BYTERANGE:` 值为 (length, explicitOffset?)；无法解析返回 null。 */
+private fun parseByteRange(value: String): Pair<Long, Long?>? {
+    val at = value.indexOf('@')
+    return if (at < 0) {
+        val length = value.trim().toLongOrNull()?.takeIf { it > 0 } ?: return null
+        length to null
+    } else {
+        val length = value.substring(0, at).trim().toLongOrNull()?.takeIf { it > 0 } ?: return null
+        val offset = value.substring(at + 1).trim().toLongOrNull()?.takeIf { it >= 0 } ?: return null
+        length to offset
+    }
+}
+
+private fun resolveUri(base: HttpUrl?, entry: String): String = try {
+    base?.resolve(entry)?.toString() ?: entry
+} catch (cause: IllegalArgumentException) {
+    entry
 }
 
 /** 启动耗时格式化：始终毫秒整数。 */
