@@ -66,7 +66,7 @@ import kotlinx.coroutines.launch
  *   确保对播放器的调用发生在 ExoPlayer 的 applicaton 线程上。
  * @param nowMillis 当前时间（毫秒），用于记录更新时间与周期保存节流；测试可注入假时钟。
  * @param adFilterPreference 广告过滤全局开关的单一真源；状态同步观察其 `enabled` 流，
- *   本机解析器经 [adFilterEnabled] 实时读取开关。
+ *   本机解析器经 [adFilterEnabled] 实时读取开关；投屏 Sheet 直投说明据此追加附注。
  */
 class PlayerController(
     private val castController: CastController,
@@ -76,7 +76,8 @@ class PlayerController(
     private val adFilterPreference: AdFilterPreference = AdFilterPreference(userDataStore, scope),
 ) {
 
-    /** 广告过滤开关（与设置页、中转投屏共用的单一真源）。 */
+    /** 广告过滤开关（与设置页、中转投屏共用的单一真源）：状态同步观察其 `enabled` 流；
+     *  投屏 Sheet 在直投说明旁追加「直投不经过手机」附注。 */
     val adFilterEnabled: StateFlow<Boolean> = adFilterPreference.enabled
 
     private val _state = MutableStateFlow(PlayerUiState())

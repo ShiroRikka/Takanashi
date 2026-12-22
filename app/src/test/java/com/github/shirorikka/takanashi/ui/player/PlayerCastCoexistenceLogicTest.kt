@@ -6,6 +6,7 @@ import com.github.shirorikka.takanashi.data.cast.RelayProxy
 import com.github.shirorikka.takanashi.data.detail.Episode
 import com.github.shirorikka.takanashi.data.detail.PlayLine
 import com.github.shirorikka.takanashi.ui.cast.CastController
+import com.github.shirorikka.takanashi.ui.cast.CastMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
@@ -241,6 +242,7 @@ class PlayerCastCoexistenceLogicTest {
         player.start(listOf(lineA), lineIndex = 0, episodeIndex = 0)
         cast.open()
         cast.state.first { !it.discovering }
+        cast.selectMode(CastMode.Direct)
         cast.castTo(tv)
         val casted = cast.state.first { !it.casting }
         assertFalse(casted.needsRecast)
@@ -274,6 +276,7 @@ class PlayerCastCoexistenceLogicTest {
         player.start(listOf(lineA), lineIndex = 0, episodeIndex = 0)
         cast.open()
         cast.state.first { !it.discovering }
+        cast.selectMode(CastMode.Direct)
         cast.castTo(tv)
         cast.state.first { !it.casting }
 

@@ -270,6 +270,7 @@ class CastControllerTest {
         controller.onMediaChanged("https://a/1.m3u8", "第01集 · 线路1")
         controller.open()
         controller.discoveredState()
+        controller.selectMode(CastMode.Direct)
         controller.castTo(tv)
         controller.state.first { !it.casting }
 
@@ -287,6 +288,7 @@ class CastControllerTest {
         controller.onMediaChanged("https://a/1.m3u8", "第01集 · 线路1")
         controller.open()
         controller.discoveredState()
+        controller.selectMode(CastMode.Direct)
         controller.castTo(tv)
         controller.state.first { !it.casting }
 
@@ -333,6 +335,7 @@ class CastControllerTest {
         controller.onMediaChanged("https://a/1.m3u8", "第01集 · 线路1")
         controller.open()
         controller.discoveredState()
+        controller.selectMode(CastMode.Direct)
         controller.castTo(tv)
         controller.state.first { !it.casting }
         val gate = CompletableDeferred<Unit>()
@@ -389,6 +392,7 @@ class CastControllerTest {
 
         controller.open()
         controller.discoveredState()
+        controller.selectMode(CastMode.Direct)
         controller.castTo(tv)
         val state = controller.state.first { !it.casting }
 
@@ -408,6 +412,7 @@ class CastControllerTest {
 
         controller.open()
         controller.discoveredState()
+        controller.selectMode(CastMode.Direct)
         controller.castTo(tv)
         val state = controller.state.first { !it.casting }
 
@@ -425,6 +430,7 @@ class CastControllerTest {
 
         controller.open()
         controller.discoveredState()
+        controller.selectMode(CastMode.Direct)
         controller.castTo(tv)
         controller.state.first { !it.casting }
 
@@ -452,6 +458,7 @@ class CastControllerTest {
         controller.onMediaChanged("https://a/1.m3u8", "第01集 · 线路1")
         controller.open()
         controller.discoveredState()
+        controller.selectMode(CastMode.Direct)
         controller.castTo(tv)
         controller.state.first { !it.casting }
 
@@ -463,14 +470,84 @@ class CastControllerTest {
         assertEquals(1, api.stopCalls)
     }
 
-    /** 用户切换投屏方式反映到状态；直投默认不启动中转代理。 */
+    /** 投屏方式不默认选中，用户切换后反映到状态。 */
     @Test
     fun selectingModeIsReflectedInState() = runTest {
         val controller = controller(ScriptedDlnaCastApi())
 
-        assertEquals(CastMode.Direct, controller.state.value.mode)
+        assertNull(controller.state.value.mode)
+        assertFalse(controller.state.value.modeUnselectedHint)
         controller.selectMode(CastMode.Relay)
         assertEquals(CastMode.Relay, controller.state.value.mode)
+        controller.selectMode(CastMode.Direct)
+        assertEquals(CastMode.Direct, controller.state.value.mode)
+    }
+
+    /** 未选方式就点设备：不发起投屏、不调 DLNA，只置“请先选择投屏方式”提示。 */
+    @Test
+    fun castingWithoutSelectedModeDoesNotCastAndShowsHint() = runTest {
+        val api = ScriptedDlnaCastApi(devices = listOf(tv))
+        val relay = ScriptedRelayProxy()
+        val controller = controller(api, relay)
+        controller.onMediaChanged("https://a/1.m3u8", "第01集 · 线路1")
+        controller.open()
+        controller.discoveredState()
+
+        controller.castTo(tv)
+        val state = controller.state.value
+
+        assertTrue(state.modeUnselectedHint)
+        assertFalse(state.casting)
+        assertNull(state.active)
+        assertTrue(state.sheetVisible)
+        assertNull(state.mode)
+        assertTrue(api.castCalls.isEmpty())
+        assertTrue(relay.requestedUrls.isEmpty())
+    }
+
+    /** 选了方式或重新打开面板都清掉提示；随后按所选方式正常投出。 */
+    @Test
+    fun selectingModeClearsUnselectedHintAndRetainsModeForSession() = runTest {
+        val api = ScriptedDlnaCastApi(devices = listOf(tv))
+        val controller = controller(api)
+        controller.onMediaChanged("https://a/1.m3u8", "第01集 · 线路1")
+        controller.open()
+        controller.discoveredState()
+        controller.castTo(tv)
+        assertTrue(controller.state.value.modeUnselectedHint)
+
+        controller.selectMode(CastMode.Direct)
+        assertFalse(controller.state.value.modeUnselectedHint)
+        assertEquals(CastMode.Direct, controller.state.value.mode)
+
+        controller.close()
+        controller.open()
+        assertEquals(CastMode.Direct, controller.state.value.mode)
+        assertFalse(controller.state.value.modeUnselectedHint)
+        controller.discoveredState()
+
+        controller.castTo(tv)
+        val state = controller.state.first { !it.casting }
+        assertTrue(state.castConnected)
+        assertEquals(CastMode.Direct, state.active?.mode)
+    }
+
+    /** 再次打开面板会清掉上次遗留的未选方式提示。 */
+    @Test
+    fun reopeningSheetClearsUnselectedHint() = runTest {
+        val api = ScriptedDlnaCastApi(devices = listOf(tv))
+        val controller = controller(api)
+        controller.onMediaChanged("https://a/1.m3u8", "第01集 · 线路1")
+        controller.open()
+        controller.discoveredState()
+        controller.castTo(tv)
+        assertTrue(controller.state.value.modeUnselectedHint)
+
+        controller.close()
+        controller.open()
+        val state = controller.discoveredState()
+
+        assertFalse(state.modeUnselectedHint)
     }
 
     /** 中转投屏：先向本机代理换出电视可拉的地址，实际推给电视的是代理地址。 */
@@ -510,6 +587,7 @@ class CastControllerTest {
 
         controller.open()
         controller.discoveredState()
+        controller.selectMode(CastMode.Direct)
         controller.castTo(tv)
         val state = controller.state.first { !it.casting }
 

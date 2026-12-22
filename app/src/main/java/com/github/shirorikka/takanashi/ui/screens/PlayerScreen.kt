@@ -146,6 +146,7 @@ fun PlayerScreen(
 ) {
     val state by controller.state.collectAsState()
     val cast by castController.state.collectAsState()
+    val adFilterEnabled by controller.adFilterEnabled.collectAsState()
     val context = LocalContext.current
     val composeAccessibilityManager = LocalAccessibilityManager.current
     val touchExplorationManager = remember(context) {
@@ -1246,6 +1247,7 @@ fun PlayerScreen(
             visible = castSheetVisible,
             sidebar = isSidebarMode,
             cast = cast,
+            adFilterEnabled = adFilterEnabled,
             onModeSelect = { mode ->
                 if (mode == CastMode.Relay &&
                     NotificationPermissionPolicy.shouldRequest() &&
