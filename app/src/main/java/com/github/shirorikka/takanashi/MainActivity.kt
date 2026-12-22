@@ -14,6 +14,8 @@ import com.github.shirorikka.takanashi.data.rule.RuleRepositoryClient
 import com.github.shirorikka.takanashi.data.rule.SharedPrefsRuleStore
 import com.github.shirorikka.takanashi.data.search.SearchRepository
 import com.github.shirorikka.takanashi.data.source.OkHttpSourceApi
+import com.github.shirorikka.takanashi.data.speed.LineSpeedTestRunner
+import com.github.shirorikka.takanashi.data.speed.OkHttpSpeedProbeClient
 import com.github.shirorikka.takanashi.data.user.SharedPrefsUserDataStore
 import com.github.shirorikka.takanashi.ui.cast.CastController
 import com.github.shirorikka.takanashi.ui.detail.DetailController
@@ -85,7 +87,10 @@ class MainActivity : ComponentActivity() {
         playHistoryController.start()
 
         val detailRepository = DetailRepository(sourceApi)
-        val detailController = DetailController(detailRepository)
+        val detailController = DetailController(
+            repository = detailRepository,
+            speedTestRunner = LineSpeedTestRunner(OkHttpSpeedProbeClient()),
+        )
         val playbackResumeController = PlaybackResumeController(detailRepository::fetchDetail)
         val continueWatchingController = ContinueWatchingController(
             playHistoryController = playHistoryController,
