@@ -66,6 +66,7 @@ import com.github.shirorikka.takanashi.data.speed.SpeedTestFailure
 import com.github.shirorikka.takanashi.data.speed.SpeedTestMainButton
 import com.github.shirorikka.takanashi.data.speed.formatStartupMs
 import com.github.shirorikka.takanashi.data.speed.formatThroughput
+import com.github.shirorikka.takanashi.data.speed.speedBadgeWithFastestPrefix
 import com.github.shirorikka.takanashi.ui.components.FavoriteToggleButton
 import com.github.shirorikka.takanashi.ui.components.PosterImage
 import com.github.shirorikka.takanashi.ui.detail.DetailController
@@ -174,6 +175,7 @@ fun DetailScreen(
                 onStartSpeedTest = controller::startSpeedTest,
                 onCancelSpeedTest = controller::cancelSpeedTest,
                 onRetestSpeedTest = controller::retestSpeedTest,
+                onSelectFastest = controller::selectFastestLine,
                 onPlayEpisode = onPlayEpisode,
                 onBack = onBack,
             )
@@ -208,6 +210,7 @@ private fun DetailContent(
     onStartSpeedTest: () -> Unit,
     onCancelSpeedTest: () -> Unit,
     onRetestSpeedTest: () -> Unit,
+    onSelectFastest: () -> Unit,
     onPlayEpisode: (lines: List<PlayLine>, lineIndex: Int, episodeIndex: Int) -> Unit,
     onBack: () -> Unit,
 ) {
@@ -279,6 +282,7 @@ private fun DetailContent(
                     onStart = onStartSpeedTest,
                     onCancel = onCancelSpeedTest,
                     onRetest = onRetestSpeedTest,
+                    onSelectFastest = onSelectFastest,
                 )
             }
             item(key = "line-tabs") {
@@ -286,6 +290,7 @@ private fun DetailContent(
                     lines = detail.lines,
                     selectedIndex = lineIndex,
                     speedResults = state.lineSpeedResults,
+                    fastestIndex = state.speedTestToolbar.fastestIndex,
                     onSelect = onSelectLine,
                 )
             }
@@ -679,6 +684,7 @@ private fun SourceSwitcher(
  * 线路测速工具条（LineTabs 上方）：左侧主按钮随状态变化：
  * 无结果且未测速 → 「测速」；测速中 → 进度「测速中 n/m」+「取消测速」；
  * 存在任何已测结果且未测速 → 「重新测速」（清空重跑）。
+ * 右侧「选最快」仅在整轮结束且成功线路 ≥ 2 条时出现；当前选中已是最快时禁用但不隐藏。
  */
 @Composable
 private fun SpeedTestToolbar(
@@ -686,6 +692,7 @@ private fun SpeedTestToolbar(
     onStart: () -> Unit,
     onCancel: () -> Unit,
     onRetest: () -> Unit,
+    onSelectFastest: () -> Unit,
 ) {
     val toolbar = state.speedTestToolbar
     Row(
@@ -720,12 +727,21 @@ private fun SpeedTestToolbar(
                 Text(text = stringResource(R.string.detail_speed_test_retest))
             }
         }
+        if (toolbar.fastestIndex != null) {
+            TextButton(
+                onClick = onSelectFastest,
+                enabled = toolbar.pickFastestEnabled,
+            ) {
+                Text(text = stringResource(R.string.detail_speed_test_pick_fastest))
+            }
+        }
     }
 }
 
 /**
  * 线路 Tab：线路较多时横向滚动，当前线路以主色高亮；双行 56dp：
- * 第一行线路名，第二行测速结果徽标（未测无第二行；测速中/成功/失败/不支持各自文案）。
+ * 第一行线路名，第二行测速结果徽标（未测无第二行；测速中/成功/失败/不支持各自文案，
+ * 最快线路成功徽标前加「最快 ·」）。
  * 不重排 Tab（保持采集站线路顺序）；每个 Tab 语义朗读「线路名，状态/结果」。
  */
 @Composable
@@ -733,8 +749,10 @@ private fun LineTabs(
     lines: List<PlayLine>,
     selectedIndex: Int,
     speedResults: Map<Int, LineSpeedState>,
+    fastestIndex: Int?,
     onSelect: (Int) -> Unit,
 ) {
+    val fastestPrefix = stringResource(R.string.detail_speed_test_fastest)
     PrimaryScrollableTabRow(
         selectedTabIndex = selectedIndex,
         edgePadding = 20.dp,
@@ -742,7 +760,9 @@ private fun LineTabs(
     ) {
         lines.forEachIndexed { index, line ->
             val selected = index == selectedIndex
-            val badge = speedBadgeText(speedResults[index] ?: LineSpeedState.Idle)
+            val badge = speedBadgeText(speedResults[index] ?: LineSpeedState.Idle)?.let { text ->
+                speedBadgeWithFastestPrefix(text, fastestPrefix, isFastest = index == fastestIndex)
+            }
             val a11yLabel = if (badge == null) {
                 line.name
             } else {
