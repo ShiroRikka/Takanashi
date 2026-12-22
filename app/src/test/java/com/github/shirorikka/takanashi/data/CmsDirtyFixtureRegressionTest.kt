@@ -65,6 +65,11 @@ class CmsDirtyFixtureRegressionTest {
         assertEquals("线路甲", detail.lines[0].name)
         assertEquals("https://a.example.test/share/1", detail.lines[0].episodes.single().url)
         assertEquals("简介\n第二行", detail.synopsis?.replace("  ", " "))
+        assertEquals("导演甲,导演乙", detail.director)
+        assertEquals("演员甲 / 演员乙、演员丙", detail.actor)
+        assertEquals("中国大陆，香港", detail.area)
+        assertEquals("国语", detail.language)
+        assertEquals("2024-01-01(中国大陆)", detail.pubdate)
 
         // id 不匹配：主请求与回退均校验失败 → DetailFetchException
         val mismatchData = fixture("detail-id-mismatch.json")

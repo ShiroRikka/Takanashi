@@ -45,6 +45,14 @@ data class DetailUiState(
     /** 当前线路；无可播放线路时为 null。 */
     val selectedLine: PlayLine? get() = detail?.lines?.getOrNull(selectedLineIndex)
 
+    /** 当前选中源与影片 id 组成的详情主键；尚未选中源或影片时为 null。 */
+    val detailKey: String?
+        get() {
+            val ruleId = selectedSource?.ruleId ?: return null
+            val vodId = selectedVodId ?: return null
+            return sourceKey(ruleId, vodId)
+        }
+
     /** 当前选中的源条目。 */
     val selectedSourceOption: DetailSourceOption?
         get() = sources.firstOrNull { it.matches(selectedSource, selectedVodId) }
