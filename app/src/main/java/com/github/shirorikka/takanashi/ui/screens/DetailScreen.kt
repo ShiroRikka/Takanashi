@@ -126,8 +126,9 @@ fun DetailScreen(
 ) {
     val state by controller.state.collectAsState()
     val favorites by favoritesController.favorites.collectAsState()
-    // 离开详情路由（包括进入播放页）立即取消在途测速，已完成结果保留在控制器内存中
-    DisposableEffect(controller) {
+    // 离开详情路由（包括进入播放页）立即取消在途测速，已完成结果保留在控制器内存中。
+    // 键包含路由参数：简单重组不会触发 onDispose，仅离开路由或路由目标变化时取消。
+    DisposableEffect(controller, routeRuleId, routeVodId) {
         onDispose { controller.cancelSpeedTestOnLeave() }
     }
     val phase = detailScreenPhase(state, routeRuleId, routeVodId, sourceAvailable)

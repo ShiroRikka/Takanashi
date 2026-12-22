@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicLong
 
 /** 详情页可切换的一个播放源。 */
 data class DetailSourceOption(
@@ -35,7 +36,8 @@ data class DetailSourceOption(
  * @param posterCandidates 从聚合卡片带入的封面候选（切源不清空；新开影片重置）。
  * @param lineSpeedResults 当前详情线路测速结果（按 `detail.lines` 下标存于本次详情会话内存）。
  * @param speedTestActive 是否有测速轮次正在进行。
- * @param speedTestCanceled 本轮测速是否被用户取消（取消后不显示最快/选最快）。
+ * @param speedTestCanceled 本轮测速是否已被取消（用户点「取消测速」或离开详情路由中断；
+ *   取消后本轮按已结束处理，不显示最快/选最快）。
  */
 data class DetailUiState(
     val loading: Boolean = false,
@@ -123,7 +125,10 @@ class DetailController(
     private var loadGeneration = 0L
 
     private var speedTestJob: Job? = null
-    private var speedTestGeneration = 0L
+
+    // 测速轮次代号：主线程的取消/重开与 scope（默认 Dispatchers.Default）里的
+    // 渐进回调跨线程比较，使用 AtomicLong 保证可见性与取消后旧轮次绝不回写新状态。
+    private val speedTestGeneration = AtomicLong(0)
 
     /** 缓存键 `ruleId + NUL + vodId`。 */
     private val detailsBySource = mutableMapOf<String, MovieDetail>()
@@ -264,7 +269,7 @@ class DetailController(
         val lines = detail.lines
         if (lines.isEmpty()) return
         speedTestJob?.cancel()
-        val generation = ++speedTestGeneration
+        val generation = speedTestGeneration.incrementAndGet()
         _state.update { state ->
             state.copy(
                 lineSpeedResults = lines.indices.associateWith { LineSpeedState.Idle },
@@ -276,18 +281,18 @@ class DetailController(
         speedTestJob = scope.launch {
             try {
                 runner.run(urls) { index, lineState ->
-                    if (generation != speedTestGeneration) return@run
+                    if (generation != speedTestGeneration.get()) return@run
                     _state.update { state ->
-                        if (generation != speedTestGeneration || !state.speedTestActive) {
+                        if (generation != speedTestGeneration.get() || !state.speedTestActive) {
                             state
                         } else {
                             state.copy(lineSpeedResults = state.lineSpeedResults + (index to lineState))
                         }
                     }
                 }
-                if (generation != speedTestGeneration) return@launch
+                if (generation != speedTestGeneration.get()) return@launch
                 _state.update { state ->
-                    if (generation != speedTestGeneration) state else state.copy(speedTestActive = false)
+                    if (generation != speedTestGeneration.get()) state else state.copy(speedTestActive = false)
                 }
             } catch (cause: CancellationException) {
                 throw cause
@@ -300,16 +305,8 @@ class DetailController(
      * 本轮按已结束处理（不显示最快/选最快）。
      */
     fun cancelSpeedTest() {
-        val current = _state.value
-        if (!current.speedTestActive) return
-        cancelSpeedTestJob()
-        _state.update { state ->
-            state.copy(
-                lineSpeedResults = unfinishedToIdle(state.lineSpeedResults),
-                speedTestActive = false,
-                speedTestCanceled = true,
-            )
-        }
+        if (!_state.value.speedTestActive) return
+        interruptSpeedTest()
     }
 
     /** 清空全部测速结果并重跑全部线路。 */
@@ -337,11 +334,19 @@ class DetailController(
     }
 
     /**
-     * 离开详情路由（包括进入播放页）：立即取消在途测速，已完成结果保留；
-     * 未开始或已完成时状态不变（返回同一影片详情仍可见结果）。
+     * 离开详情路由（包括进入播放页）：立即取消在途测速（避免占用播放带宽），
+     * 已完成结果保留在控制器内存中，返回同一影片详情仍可见；
+     * 未完成线路回「待测」，本轮按已结束（取消）处理：返回后主按钮为「重新测速」，
+     * 不显示最快/选最快（与用户点「取消测速」一致，见规格 §3.6 与 #139）。
+     * 未开始或已完成时状态不变（已完成一轮的最快标记仍保留）。
      */
     fun cancelSpeedTestOnLeave() {
         if (!_state.value.speedTestActive) return
+        interruptSpeedTest()
+    }
+
+    /** 取消在途测速并标记本轮已取消（用户取消与离开详情路由共用）。 */
+    private fun interruptSpeedTest() {
         cancelSpeedTestJob()
         _state.update { state ->
             state.copy(
@@ -355,7 +360,7 @@ class DetailController(
     private fun cancelSpeedTestJob() {
         speedTestJob?.cancel()
         speedTestJob = null
-        ++speedTestGeneration
+        speedTestGeneration.incrementAndGet()
     }
 
     /** 取消在途测速并清空结果（open/selectSource/retry 时调用）。 */
