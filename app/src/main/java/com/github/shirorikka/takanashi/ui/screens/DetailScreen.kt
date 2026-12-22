@@ -61,6 +61,7 @@ import com.github.shirorikka.takanashi.data.detail.PlayLine
 import com.github.shirorikka.takanashi.ui.components.FavoriteToggleButton
 import com.github.shirorikka.takanashi.ui.components.PosterImage
 import com.github.shirorikka.takanashi.ui.detail.DetailController
+import com.github.shirorikka.takanashi.ui.detail.DetailInfoRow
 import com.github.shirorikka.takanashi.ui.detail.DetailSourceOption
 import com.github.shirorikka.takanashi.ui.detail.DetailScreenPhase
 import com.github.shirorikka.takanashi.ui.detail.DetailUiState
@@ -68,7 +69,6 @@ import com.github.shirorikka.takanashi.ui.detail.detailScreenPhase
 import com.github.shirorikka.takanashi.ui.detail.matches
 import com.github.shirorikka.takanashi.ui.detail.EpisodeRange
 import com.github.shirorikka.takanashi.ui.detail.detailInfoRows
-import com.github.shirorikka.takanashi.ui.detail.detailInfoVisible
 import com.github.shirorikka.takanashi.ui.detail.detailMetadata
 import com.github.shirorikka.takanashi.ui.detail.episodeRanges
 import com.github.shirorikka.takanashi.ui.favorites.FavoritesController
@@ -195,14 +195,14 @@ private fun DetailContent(
 ) {
     val selectedLine = state.selectedLine
     val synopsis = detail.synopsis?.takeIf { it.isNotBlank() }
-    val showInfo = detailInfoVisible(
+    val infoRows = detailInfoRows(
         director = detail.director,
         actor = detail.actor,
         area = detail.area,
         language = detail.language,
         pubdate = detail.pubdate,
     )
-    val detailKey = "${state.selectedSource?.ruleId}|${state.selectedVodId}"
+    val detailKey = state.detailKey ?: ""
     val lineIndex = state.selectedLineIndex
     val episodes = selectedLine?.episodes.orEmpty()
     val ranges = episodeRanges(episodes.size)
@@ -244,9 +244,9 @@ private fun DetailContent(
             }
         }
 
-        if (showInfo) {
+        if (infoRows.isNotEmpty()) {
             item(key = "detail-info") {
-                DetailInfoSection(detail = detail, detailKey = detailKey)
+                DetailInfoSection(rows = infoRows, detailKey = detailKey)
             }
         }
 
@@ -517,19 +517,25 @@ private fun SynopsisSection(synopsis: String) {
                 .clickable(enabled = toggleable) { expanded = !expanded },
         )
         if (toggleable) {
-            TextButton(
-                onClick = { expanded = !expanded },
-                contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp),
-            ) {
-                Text(
-                    text = stringResource(
-                        if (expanded) R.string.detail_synopsis_collapse
-                        else R.string.detail_synopsis_expand,
-                    ),
-                    style = MaterialTheme.typography.labelLarge,
-                )
-            }
+            ExpandCollapseButton(expanded = expanded, onToggle = { expanded = !expanded })
         }
+    }
+}
+
+/** 折叠区的「展开 / 收起」文字按钮，简介与详细信息共用。 */
+@Composable
+private fun ExpandCollapseButton(expanded: Boolean, onToggle: () -> Unit) {
+    TextButton(
+        onClick = onToggle,
+        contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp),
+    ) {
+        Text(
+            text = stringResource(
+                if (expanded) R.string.detail_synopsis_collapse
+                else R.string.detail_synopsis_expand,
+            ),
+            style = MaterialTheme.typography.labelLarge,
+        )
     }
 }
 
@@ -540,17 +546,10 @@ private fun SynopsisSection(synopsis: String) {
  */
 @Composable
 private fun DetailInfoSection(
-    detail: MovieDetail,
+    rows: List<DetailInfoRow>,
     detailKey: String,
 ) {
     var expanded by rememberSaveable(detailKey) { mutableStateOf(false) }
-    val rows = detailInfoRows(
-        director = detail.director,
-        actor = detail.actor,
-        area = detail.area,
-        language = detail.language,
-        pubdate = detail.pubdate,
-    )
 
     Column(
         modifier = Modifier
@@ -570,18 +569,7 @@ private fun DetailInfoSection(
                 color = MaterialTheme.colorScheme.onBackground,
                 modifier = Modifier.weight(1f),
             )
-            TextButton(
-                onClick = { expanded = !expanded },
-                contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp),
-            ) {
-                Text(
-                    text = stringResource(
-                        if (expanded) R.string.detail_synopsis_collapse
-                        else R.string.detail_synopsis_expand,
-                    ),
-                    style = MaterialTheme.typography.labelLarge,
-                )
-            }
+            ExpandCollapseButton(expanded = expanded, onToggle = { expanded = !expanded })
         }
         if (expanded) {
             Column(

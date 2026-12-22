@@ -188,6 +188,20 @@ class DetailRepositoryTest {
     }
 
     @Test
+    fun metadataUnicodeSpacesAreCompressedToSingleSpace() = runTest {
+        val api = ScriptedSourceApi(
+            responses = mapOf(
+                primaryUrl() to detailResponse(director = "张\u3000\u3000三", actor = "演员\u3000甲"),
+            ),
+        )
+
+        val detail = DetailRepository(api).fetchDetail(source, movieId)
+
+        assertEquals("张 三", detail.director)
+        assertEquals("演员 甲", detail.actor)
+    }
+
+    @Test
     fun pubdateIsKeptAsVerbatimTextWithoutDateFormatting() = runTest {
         for (raw in listOf("2024-01-01(中国大陆)", "2024", "2024-01-01", "2024年1月")) {
             val api = ScriptedSourceApi(
