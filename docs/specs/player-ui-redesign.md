@@ -58,6 +58,16 @@
 11. **`toggleControls` 暂停不隐藏**：隐藏条件为 `controlsVisible && (isPlaying || castActive)`；不满足时单击保持可见（#80 §7 单击语义；`castActive` 按 #83 等价播放中）。
 12. **「无覆盖层」** = `!showError && !allLinesFailed && !playbackEnded`（下文同名派生量同义）。
 
+**观影增强修订（2026-12-22，地图 #126 / 收口票 #132，详见 `docs/specs/viewing-enhancements.md`）**
+
+- §1.9 / §4 轻提示胶囊：除停止投屏两种文案外，增加 `ad_filter_applied_hint`「已过滤 %1$d 个广告分片」（2.5s）；停止投屏提示与广告过滤提示共用同一时刻唯一可见的槽位，新提示顶掉旧提示；覆盖层出现或投屏 Sheet 打开立即清空两者。
+- §5.2 设置 Sheet：内容行从三行变四行，在自动下一集之后新增「广告过滤」开关行（`ad_filter_title` 15sp + `ad_filter_summary` 11.5sp + 右侧 M3 `Switch`）。
+- §5.4 「更多」Popup：出现时在行序末尾追加「广告过滤」行（`filter_alt` 18dp 装饰图标 + `ad_filter_title`，`isSelected = adFilterEnabled`，开启时高亮 + 勾 + `selected` 语义），点击切换并关闭 Popup；不新增 `PlayerOverflow` 布尔。
+- §5.6 投屏 Sheet：`CastUiState.mode` 改为可空、默认 `null`（两胶囊均不选中）；未选方式时点设备不投屏并提示 `cast_mode_unselected_hint`；开启广告过滤时直投说明追加 `cast_direct_no_filter_note`。
+- §2.2 图标：新增矢量 `filter_alt`（`FilterAlt`，更多 Popup 广告过滤行，18dp 装饰 CD null）——矢量名 23 / 落位 25。
+- §8 字符串：除原有新增 2 外，观影增强新增 5 个 key（`ad_filter_title`、`ad_filter_summary`、`ad_filter_applied_hint`、`cast_direct_no_filter_note`、`cast_mode_unselected_hint`）；元数据 6 个与测速 12 个属详情页，不列在本表。
+- §10 测试：`CastLogicTest` / `CastControllerTest` 默认 `Direct` 断言改为 `null` 并补未选方式不投、直投提示、`adFilteredEvents`；`PlayerIconsTest` 断言 23 矢量 / 25 落位；`PlayerChromePolicyTest` 补提示显隐谓词。
+
 ## 1. 形态与布局数值
 
 ### 1.1 chrome 形态判定
@@ -148,8 +158,8 @@
 - 落位：顶部居中，`top = 顶栏底 + 12dp`，`start/end = 16dp`。
 - 形态：底 `0x99000000`、圆角 50、12sp 白、水平 16dp / 垂直 8dp；**不可点、不可关**。
 - 时长：3_000ms；淡入 200ms / 淡出 300ms；减少动画 0ms。
-- 文案：`cast_stopped_resumed` / `cast_stopped_can_resume`。不区分主动停止与连接断开（有意简化）。
-- 清空：覆盖层出现立即清空；`castController.open()` 调用点补 `dismissCastStopHint()`；`castStopHint` 三态仍归 `PlayerUiState`；锁定时不显示。
+- 文案：`cast_stopped_resumed` / `cast_stopped_can_resume`；观影增强修订追加 `ad_filter_applied_hint`「已过滤 %1$d 个广告分片」（2_500ms）。不区分主动停止与连接断开（有意简化）。
+- 清空：覆盖层出现立即清空；`castController.open()` 调用点补 `dismissCastStopHint()`；`castStopHint` 三态与 `adFilterHint: Int?` 归 `PlayerUiState`；两者共用同一时刻唯一可见槽位，新提示顶掉旧提示（观影增强修订）；锁定时不显示。
 
 ### 1.10 手势 HUD
 
@@ -383,7 +393,7 @@ fun shouldAutoHide(inputs: AutoHideInputs): Boolean
 | 锁定入口 | `phase == Fullscreen`（横屏全屏） | `phase == PlayerPhase.Fullscreen` |
 | 2dp 常驻条 | `!controlsVisible && !castActive && !locked && 无覆盖层` | `shouldShowPersistentProgressBar` |
 | 投屏状态 chip | `castConnected && !locked && !castSheetVisible && 无覆盖层`，且随 chrome 显隐 | `shouldShowCastChip` |
-| 轻提示胶囊 | `castStopHint != None && !locked && 无覆盖层` | `shouldShowCastStopHint` |
+| 轻提示胶囊 | 有任一提示（`castStopHint != None` 或 `adFilterHint != null`）&& `!locked` && 无覆盖层 | `shouldShowCastStopHint`（观影增强修订扩展） |
 | 缓冲指示 | `buffering && hasRenderedFirstFrame && !locked && !castActive && 无覆盖层` | `shouldShowBuffering` |
 | 手势 HUD | `gestureHud != null`（与任何浮层互斥） | Screen 本地状态 |
 | 自动隐藏 | `shouldAutoHide(AutoHideInputs)` | `shouldAutoHide` |
@@ -412,13 +422,14 @@ fun shouldAutoHide(inputs: AutoHideInputs): Boolean
 
 ### 5.2 设置 Sheet
 
-标题 `player_settings_title`（播放设置）。内容三行，顺序固定，行间距 12dp：
+标题 `player_settings_title`（播放设置）。内容四行（观影增强修订：原三行 + 广告过滤），顺序固定，行间距 12dp：
 
 | 行 | 结构 | 行为 |
 |---|---|---|
 | 音量 | `volume_up`/`volume_off` 18dp + M3 `Slider`（0..1） | 写 `PlayerUiState.volume`；生效到 `player.volume` |
 | 亮度 | `brightness_6` 18dp + M3 `Slider`（`MIN_BRIGHTNESS`..1） | 写 `PlayerUiState.brightness`（NaN → 非 NaN）；生效到 `window.attributes.screenBrightness`，离开页面恢复原值（`PlayerScreen.kt:246-261`） |
 | 自动下一集 | 左侧两行文字 `player_auto_next` 15sp + `player_auto_next_hint` 11.5sp/白 72%；右侧 M3 `Switch` | 立即落盘 `autoNextEpisode` |
+| 广告过滤（观影增强修订） | 左侧两行文字 `ad_filter_title` 15sp + `ad_filter_summary` 11.5sp/白 72%；右侧 M3 `Switch` | 写 `AdFilterPreference` 并落盘 `adFilterEnabled`；本机播放中切换立即重载并恢复位置 |
 
 - 滑杆用 **M3 原生 `Slider`**，不自绘细轨。
 - **没有倍速记忆区块**（倍速只有底栏 chip 一个入口）。
@@ -434,6 +445,7 @@ fun shouldAutoHide(inputs: AutoHideInputs): Boolean
 
 - 与倍速 Popup 同一几何规则（锚点上方右对齐 / 翻下方 / 4dp / 132–280dp）；行 = 18dp 图标 + 文字 13sp + 可选选中勾；项高 44dp。
 - 行序固定：`倍速（倍速 1X）` → `选集/换源` → `投屏` → `设置`；只列**实际迁入**的项。行点击关闭 Popup 并执行对应入口（同底栏/顶栏对应按钮）。
+- 观影增强修订：Popup 出现时在行序末尾追加「广告过滤」行（`filter_alt` 18dp 装饰图标 + `ad_filter_title`，`isSelected = adFilterEnabled`，开启时 `primaryContainer` 高亮 + `check` 勾 + `selected` 语义），点击切换开关并关闭 Popup；不新增 `PlayerOverflow` 布尔。
 - 「更多」按钮仅 `resolveOverflow(screenWidthDp).moreVisible` 时出现。
 
 ### 5.5 选集 / 换源面板
@@ -450,7 +462,7 @@ fun shouldAutoHide(inputs: AutoHideInputs): Boolean
 
 - **单层**，不分「设备列表」与「投屏中」两级。标题 `cast_sheet_title`（选择投屏设备）+ `cast_close`。**标题在投屏中不变**。
 - 投屏中：顶部多一行状态——`cast_status` + 方式徽标 `cast_mode_*`；底部动作区 `cast_recast`（`filled`，仅 `needsRecast` 时出现）+ `cast_stop`（`tonal`）；设备列表照常可直接点换目标。不再显示 `cast_stale_hint` 文案（已删）。
-- 未投屏：方式胶囊行（`cast_mode_title` + `FilterChip` `cast_mode_direct`/`cast_mode_relay`）→ 方式说明（`cast_direct_note` / `cast_relay_note`）→ 设备行（`tv` 20dp + 名称 + IP）。
+- 未投屏：方式胶囊行（`cast_mode_title` + `FilterChip` `cast_mode_direct`/`cast_mode_relay`）→ 方式说明（`cast_direct_note` / `cast_relay_note`）→ 设备行（`tv` 20dp + 名称 + IP）。观影增强修订：`CastUiState.mode` 可空、默认 `null`，两胶囊均不选中；未选方式时说明区显示 `cast_mode_unselected_hint`，点设备不发起投屏并提示；开启广告过滤时直投说明追加 `cast_direct_no_filter_note`。
 - 三态：搜索中 `cast_discovering`（spinner）；无设备 `cast_no_devices_title` + `_hint` + `cast_retry_discovery`；失败 banner `cast_failed_hint` / `cast_relay_unavailable_hint`。
 - 中转中追加 `cast_relay_active_note`。
 - 顶栏 cast 键在投屏中换 `cast_connected`（§2.2 #3）；Sheet 展开时 chip 隐藏（§1.8）。
@@ -536,7 +548,7 @@ fun shouldAutoHide(inputs: AutoHideInputs): Boolean
 
 ## 8. 字符串变更（`app/src/main/res/values/strings.xml`）
 
-**新增 2**
+**新增 2**（观影增强修订另新增 5：`ad_filter_title`、`ad_filter_summary`、`ad_filter_applied_hint`、`cast_direct_no_filter_note`、`cast_mode_unselected_hint`，详见 `docs/specs/viewing-enhancements.md` §4.6）
 
 | key | 中文 | 用途 |
 |---|---|---|
@@ -564,10 +576,10 @@ fun shouldAutoHide(inputs: AutoHideInputs): Boolean
 | 场景 | 复用 |
 |---|---|
 | 设置 Sheet 标题 / 关闭键 | `player_settings_title` / `player_panel_close` |
-| 设置三行 | `player_volume` / `player_brightness` / `player_auto_next` + `player_auto_next_hint` |
+| 设置四行 | `player_volume` / `player_brightness` / `player_auto_next` + `player_auto_next_hint` / `ad_filter_title` + `ad_filter_summary` |
 | 选集标题 / 关闭 / 空态 | `player_panel_title` / `player_panel_close` / `player_panel_no_episodes` |
 | 投屏 Sheet 标题 / 关闭 | `cast_sheet_title` / `cast_close` |
-| 投屏 方式 / 说明 / 三态 / 设备行 | `cast_mode_*` / `cast_direct_note`+`cast_relay_note` / `cast_discovering`+`cast_no_devices_*`+`cast_retry_discovery`+`cast_failed_hint`+`cast_relay_unavailable_hint` / `cast_casting_to`+`cast_cast_to`+`tv` |
+| 投屏 方式 / 说明 / 三态 / 设备行 | `cast_mode_*` / `cast_direct_note`+`cast_relay_note`+`cast_direct_no_filter_note`+`cast_mode_unselected_hint` / `cast_discovering`+`cast_no_devices_*`+`cast_retry_discovery`+`cast_failed_hint`+`cast_relay_unavailable_hint` / `cast_casting_to`+`cast_cast_to`+`tv` |
 | 投屏中状态 / 徽标 / 动作 | `cast_status` / `cast_mode_*` / `cast_recast`+`cast_stop`、`cast_relay_active_note` |
 | chip 尾键 CD | `cast_stop` |
 | 三态覆盖层 | `player_error_title`+`player_error_hint`、`player_all_lines_failed_title`+`_hint`、`player_ended_title`/`player_ended_last_title`+三条 `*_hint`、`player_retry_switch_line`+`player_retry_current`、`player_replay`、`player_back` |
@@ -630,7 +642,7 @@ fun setBrightness(brightness: Float)
 | `ui/player/PlayerGestureLogicTest.kt`（改） | 保留现有 `classifyDrag` 全部用例；新增：`gesturesAllowed` 在 `castActive=true` → false；`shouldSeekOnHorizontalDrag(0) == false`、`(1) == true`；`resolveScrubFraction` 越界夹到 0/1、正常比例；`PlayerGestureDragTracker` 归类锁存（一次拖动后段转向不改 mode，`reset` 后可重新归类）；`effectiveBrightness(NaN, -1f) == 1f`、`(NaN, 0.4f) == 0.4f`、`(0.3f, -1f) == 0.3f` |
 | `ui/player/PlayerCastCoexistenceLogicTest.kt`（改） | 沿用；新增：投屏中 `isPlaying=false, castActive=true` 时 `shouldAutoHide` 为 true（对照普通暂停为 false）；chip 主点击 `needsRecast=true → castTo(active.device)`、`false → open()`（经 `CastController`/纯映射断言）；`open()` 清空 `castStopHint`；停止投屏后 `castActive=false` |
 | `ui/player/PlayerLogicTest.kt`（改） | 沿用；新增：换线取同名集 / 找不到回第 0 集（已有，确认仍绿）；换集换线 `resetPlaybackProgress` 后 `hasRenderedFirstFrame == false` |
-| `ui/cast/CastControllerTest.kt`（沿用） | 不变 |
+| `ui/cast/CastControllerTest.kt`（改） | 观影增强修订：`mode` 默认 `null`；未选方式点设备不投屏并置提示；`selectMode` 清提示；选后本次会话保留；`adFilteredEvents` 每次中转会话只发一次；其余沿用 |
 
 要求：列表中的每个纯函数/谓词至少 1 个 JVM 断言；不新增测试库；维持 `./gradlew test`。
 

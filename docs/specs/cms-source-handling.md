@@ -107,7 +107,7 @@
   - 首条目 `vod_id`（原始字符串内容）trim 后必须等于请求 id（区分字符串/数字字面量，不做数值转换）；
   - `vod_name` trim 后非空；
   - **不校验 `code`**。
-- 可选字段缺失宽容：`vod_pic` → `CoverUrl.normalize(raw, api)`；`vod_content` → 现有 `stripHtml`；`vod_year` / `type_name` / `vod_remarks` trim 非空保留。
+- 可选字段缺失宽容：`vod_pic` → `CoverUrl.normalize(raw, api)`；`vod_content` → 现有 `stripHtml`；`vod_year` / `type_name` / `vod_remarks` trim 非空保留；`vod_director` / `vod_actor` / `vod_area` / `vod_lang` / `vod_pubdate` 经去 HTML 标签、解码 `&nbsp;` `&amp;` `&lt;` `&gt;`、空白压缩、trim 后非空保留，缺失 / `null` / 空白 / 非字符串为 null（修订：观影增强 #126 / #131；`vod_pubdate` 原样保留为文本，`vod_actor`/`vod_director` 不拆分，见 `docs/specs/viewing-enhancements.md` §1）。
 - 两次尝试都失败 → 抛 `DetailFetchException`（保留首次失败为 suppressed），UI 报错供重试。
 - 无仓库级缓存；沿用 `DetailController` 内存缓存，键改为 `(规则标识, vodId)`（#57 身份），候选去重与 `matches` 同样按 `(规则标识, vodId)`。
 
@@ -129,6 +129,7 @@
 - **可播地址**：`http(s)://` 开头且不含空白的地址（GLOSSARY）。可播集 = 绑定可播地址的集。
 - 搜索：没有任何可播集的条目直接过滤（§1.6）；详情：`vod_play_url` 缺失/脏 → 0 条线路，详情仍成功、`playable = false`（UI 显示无可播放线路），不算详情失败。
 - 不对地址做网络可用性预检；「地址可访问」不在解析期判断。
+- 修订（观影增强 #126 / #130）：本条规定的是**解析期不做自动预检**；**影片详情** 页可由用户手动触发 **线路测速**（见 `docs/specs/viewing-enhancements.md` §3），测速失败 / 不支持不计入 **播放失败**，不自动改变 **默认线路**。
 
 ### 2.4 播放页地址
 
@@ -180,11 +181,12 @@
 
 | 文件 | 变更 |
 |---|---|
-| `DetailRepository.kt` | 解码走 `CmsTextDecoder`；`parseDetail` 校验保持（根对象、list 数组、首条目对象、`vod_id` 相等、`vod_name` 非空、忽略 `code`）；每次尝试独立 8s 不变；不做 `vod_content` 正则兜底 |
+| `DetailRepository.kt` | 解码走 `CmsTextDecoder`；`parseDetail` 校验保持（根对象、list 数组、首条目对象、`vod_id` 相等、`vod_name` 非空、忽略 `code`）；每次尝试独立 8s 不变；不做 `vod_content` 正则兜底。修订（观影增强 #126 / #131）：`MovieDetail` 追加 `director`/`actor`/`area`/`language`/`pubdate` 5 个可空属性，`parseDetail` 解析 `vod_director`/`vod_actor`/`vod_area`/`vod_lang`/`vod_pubdate` 并清洗 |
 | `PlayLines.kt` | ① `isPlayableUrl` 收紧为 http(s)（忽略大小写、不含空白），`集名$地址` 分支同样校验；② 集名 trim + 空白压缩、空名自动 `第N集`；线路名 trim；③ 新增 `isSharePageUrl(url)` 与 `defaultLineIndex(lines)` 纯函数 |
 | `ui/detail/DetailController.kt` | 缓存键 `(ruleId, vodId)`；`DetailSourceOption.matches` 按 `(ruleId, vodId)`；加载/切源成功时 `selectedLineIndex = defaultLineIndex(detail.lines)`、集下标取该线第 0 集；`open` 增加 `posterCandidates` 入状态；`DetailUiState` 增加 `posterCandidates` |
 | `ui/player/PlaybackUrls.kt` | 逻辑不变（`/play/<单段>` 补 `/index.m3u8`）；确认仅 http/https 且 `/share/` 原样返回 |
-| `ui/screens/DetailScreen.kt` | 主海报与背景图按「详情封面 + 卡片封面候选」列表回退（复用 `PosterFallbackState`） |
+| `ui/screens/DetailScreen.kt` | 主海报与背景图按「详情封面 + 卡片封面候选」列表回退（复用 `PosterFallbackState`）；修订（观影增强 #126 / #131 / #130）：新增默认折叠的「详细信息」区（导演/主演/地区/语言/上映日期，全缺失不渲染），`LineTabs` 双行徽标 + 工具条（手动测速/取消/重新测速/选最快） |
+| `ui/detail/DetailPresentation.kt` | 修订（观影增强 #126 / #131）：新增 `DetailInfoRow` 与 `detailInfoRows(...)` 纯函数（多值按 `[,，、/]` 拆分后 ` / ` 连接、固定行序、缺失省略）；`detailMetadata` 不变 |
 | `ui/navigation/FreeTvNavHost.kt` | 详情内存交接（`candidatesByTarget`）同址携带 `posterCandidates` 并在 `detailController.open(...)` 传入；路由参数不变 |
 | 规则变更入口（#59 落地的 `RuleStore`/规则控制器） | 规则安装、覆盖更新、删除后调用 `searchRepository.invalidateRule(ruleId)`；启用/禁用/排序不调用 |
 
