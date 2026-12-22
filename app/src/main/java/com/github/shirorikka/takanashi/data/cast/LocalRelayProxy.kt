@@ -161,6 +161,14 @@ class LocalRelayProxy(context: Context) : RelayProxy {
             .followRedirects(true)
             .followSslRedirects(true)
             .build()
+
+        /**
+         * 常见手机浏览器 UA：采集站/媒体源常按 UA 拦截默认播放器或 OkHttp 的请求。
+         * 中转代理与线路测速共用此 UA（区别于采集站 JSON 请求用的桌面 `CmsUrls.BROWSER_USER_AGENT`）。
+         */
+        const val BROWSER_USER_AGENT =
+            "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 " +
+                "(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
     }
 }
 
@@ -353,7 +361,7 @@ private class RelayServer(
         }
         val request = Request.Builder()
             .url(httpUrl)
-            .header("User-Agent", BROWSER_USER_AGENT)
+            .header("User-Agent", LocalRelayProxy.BROWSER_USER_AGENT)
             .header("Referer", refererFor(httpUrl))
             .header("Accept", "*/*")
             .apply { if (range != null) header("Range", range) }
@@ -522,10 +530,5 @@ private class RelayServer(
         const val MAX_LINE_LENGTH = 16 * 1024
         const val MAX_FILE_NAME_LENGTH = 80
         const val COPY_BUFFER_SIZE = 16 * 1024
-
-        /** 常见手机浏览器 UA：采集站常按 UA 拦截默认播放器/OkHttp 的请求。 */
-        const val BROWSER_USER_AGENT =
-            "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 " +
-                "(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
     }
 }

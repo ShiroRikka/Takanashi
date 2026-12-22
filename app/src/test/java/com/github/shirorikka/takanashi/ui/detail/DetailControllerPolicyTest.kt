@@ -3,6 +3,8 @@ package com.github.shirorikka.takanashi.ui.detail
 import com.github.shirorikka.takanashi.data.config.PlaySource
 import com.github.shirorikka.takanashi.data.detail.DetailRepository
 import com.github.shirorikka.takanashi.data.source.ScriptedSourceApi
+import com.github.shirorikka.takanashi.data.speed.FakeSpeedProbeClient
+import com.github.shirorikka.takanashi.data.speed.LineSpeedTestRunner
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -18,6 +20,7 @@ class DetailControllerPolicyTest {
         name = "源A",
         api = "https://a.example.test/api.php/provide/vod",
     )
+    private val noopSpeedTestRunner = LineSpeedTestRunner(FakeSpeedProbeClient())
 
     private fun detailJson(
         lines: String = "线路一\$\$\$线路二",
@@ -35,7 +38,11 @@ class DetailControllerPolicyTest {
         val repo = DetailRepository(
             ScriptedSourceApi(mapOf(url to detailJson())),
         )
-        val controller = DetailController(repo, CoroutineScope(UnconfinedTestDispatcher()))
+        val controller = DetailController(
+            repository = repo,
+            speedTestRunner = noopSpeedTestRunner,
+            scope = CoroutineScope(UnconfinedTestDispatcher()),
+        )
         controller.open(source, "42")
         val state = controller.state.value
         assertEquals(1, state.selectedLineIndex)
@@ -51,7 +58,11 @@ class DetailControllerPolicyTest {
             "${sourceB.api}?ac=videolist&ids=99" to detailJson(pic = null),
         )
         val repo = DetailRepository(ScriptedSourceApi(map))
-        val controller = DetailController(repo, CoroutineScope(UnconfinedTestDispatcher()))
+        val controller = DetailController(
+            repository = repo,
+            speedTestRunner = noopSpeedTestRunner,
+            scope = CoroutineScope(UnconfinedTestDispatcher()),
+        )
         val candidates = listOf(
             com.github.shirorikka.takanashi.data.search.MovieSourceCandidate(
                 source = sourceB,
@@ -100,7 +111,11 @@ class DetailControllerPolicyTest {
             "${updatedSource.api}?ac=videolist&ids=99" to detailJson(pic = null),
         )
         val repo = DetailRepository(ScriptedSourceApi(map))
-        val controller = DetailController(repo, CoroutineScope(UnconfinedTestDispatcher()))
+        val controller = DetailController(
+            repository = repo,
+            speedTestRunner = noopSpeedTestRunner,
+            scope = CoroutineScope(UnconfinedTestDispatcher()),
+        )
         controller.open(source, "42")
         assertFalse(controller.state.value.error)
         // 同一 ruleId 但 API 变化：视为同一源身份，候选匹配与缓存不依赖 API
