@@ -83,24 +83,176 @@ class LineSpeedTestTest {
     }
 
     @Test
-    fun masterPlaylistIsRecognized() {
+    fun masterPlaylistParsesVariantsWithBandwidthAndResolutionAgainstFinalUrl() {
         val text = "#EXTM3U\n" +
-            "#EXT-X-STREAM-INF:BANDWIDTH=800000\n" +
-            "low.m3u8\n" +
-            "#EXT-X-STREAM-INF:BANDWIDTH=2000000\n" +
-            "high.m3u8\n"
+            "#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360\n" +
+            "low/index.m3u8\n" +
+            "#EXT-X-STREAM-INF:BANDWIDTH=2000000,RESOLUTION=1280x720,CODECS=\"avc1.4d401f,mp4a.40.2\"\n" +
+            "https://other.example/high.m3u8?token=1\n"
 
-        assertEquals(ParsedPlaylist.Master, parsePlaylist(text, baseUrl))
+        val parsed = parsePlaylist(text, baseUrl)
+
+        assertEquals(
+            ParsedPlaylist.Master(
+                variants = listOf(
+                    MasterVariant(
+                        url = "https://cdn.example/path/low/index.m3u8",
+                        bandwidthBps = 800_000,
+                        resolution = "640x360",
+                    ),
+                    MasterVariant(
+                        url = "https://other.example/high.m3u8?token=1",
+                        bandwidthBps = 2_000_000,
+                        resolution = "1280x720",
+                    ),
+                ),
+            ),
+            parsed,
+        )
     }
 
     @Test
-    fun byterangeLinesDoNotCrashParsing() {
-        val text = "#EXTM3U\n#EXTINF:4,\n#EXT-X-BYTERANGE:1000@0\nseg.ts\n"
+    fun masterPlaylistKeepsVariantsWithoutBandwidthAndOmitsResolutionWhenBandwidthMissing() {
+        val text = "#EXTM3U\n" +
+            "#EXT-X-STREAM-INF:RESOLUTION=640x360\n" +
+            "first.m3u8\n" +
+            "#EXT-X-STREAM-INF:BANDWIDTH=not-a-number\n" +
+            "second.m3u8\n"
 
-        val segments = (parsePlaylist(text, baseUrl) as ParsedPlaylist.Media).segments
+        val parsed = parsePlaylist(text, baseUrl) as ParsedPlaylist.Master
 
-        assertEquals(listOf("https://cdn.example/path/seg.ts"), segments.map { it.url })
+        assertEquals(
+            // 缺 BANDWIDTH 的变体不记录 RESOLUTION
+            listOf(
+                MasterVariant(url = "https://cdn.example/path/first.m3u8"),
+                MasterVariant(url = "https://cdn.example/path/second.m3u8"),
+            ),
+            parsed.variants,
+        )
     }
+
+    @Test
+    fun masterPlaylistIgnoresStreamInfWithoutFollowingUri() {
+        val text = "#EXTM3U\n" +
+            "#EXT-X-STREAM-INF:BANDWIDTH=9000000\n" +
+            "#EXT-X-STREAM-INF:BANDWIDTH=800000\n" +
+            "low.m3u8\n" +
+            "#EXT-X-STREAM-INF:BANDWIDTH=7000000\n"
+
+        val parsed = parsePlaylist(text, baseUrl) as ParsedPlaylist.Master
+
+        assertEquals(
+            listOf(MasterVariant(url = "https://cdn.example/path/low.m3u8", bandwidthBps = 800_000)),
+            parsed.variants,
+        )
+    }
+
+    @Test
+    fun selectMasterVariantPicksHighestBandwidthAndFallsBackToFirstValid() {
+        val high = MasterVariant("https://cdn.example/high.m3u8", bandwidthBps = 2_000_000, resolution = "1280x720")
+        val low = MasterVariant("https://cdn.example/low.m3u8", bandwidthBps = 800_000)
+        val noBandwidth = MasterVariant("https://cdn.example/unknown.m3u8")
+
+        assertEquals(high, selectMasterVariant(ParsedPlaylist.Master(listOf(low, high))))
+        assertEquals(high, selectMasterVariant(ParsedPlaylist.Master(listOf(high, low))))
+        // 并列取先出现者
+        assertEquals(
+            low,
+            selectMasterVariant(ParsedPlaylist.Master(listOf(low, low.copy(url = "https://cdn.example/tie.m3u8")))),
+        )
+        // 部分变体缺 BANDWIDTH：仍在有 BANDWIDTH 的变体中取最大
+        assertEquals(high, selectMasterVariant(ParsedPlaylist.Master(listOf(noBandwidth, low, high))))
+        // 全部缺 BANDWIDTH → 取第一个有效变体
+        assertEquals(noBandwidth, selectMasterVariant(ParsedPlaylist.Master(listOf(noBandwidth, low.copy(bandwidthBps = null)))))
+        assertEquals(noBandwidth, selectMasterVariant(ParsedPlaylist.Master(listOf(noBandwidth, noBandwidth.copy(url = "https://cdn.example/b.m3u8")))))
+        assertNull(selectMasterVariant(ParsedPlaylist.Master(emptyList())))
+    }
+
+    @Test
+    fun byterangeExplicitOffsetUsesOffsetDirectly() {
+        val text = "#EXTM3U\n#EXTINF:4,\n#EXT-X-BYTERANGE:1000@2000\nseg.ts\n"
+
+        val segments = mediaSegments(text)
+
+        assertEquals(listOf(MediaSegment("https://cdn.example/path/seg.ts", start = 2000, length = 1000)), segments)
+    }
+
+    @Test
+    fun byterangeOmittedOffsetAccumulatesPreviousSegmentEnd() {
+        val text = "#EXTM3U\n" +
+            "#EXTINF:4,\n#EXT-X-BYTERANGE:1000@0\nseg.ts\n" +
+            "#EXTINF:4,\n#EXT-X-BYTERANGE:1000\nseg.ts\n" +
+            "#EXTINF:4,\n#EXT-X-BYTERANGE:500\nseg.ts\n"
+
+        val segments = mediaSegments(text)
+
+        assertEquals(
+            listOf(
+                MediaSegment("https://cdn.example/path/seg.ts", start = 0, length = 1000),
+                MediaSegment("https://cdn.example/path/seg.ts", start = 1000, length = 1000),
+                MediaSegment("https://cdn.example/path/seg.ts", start = 2000, length = 500),
+            ),
+            segments,
+        )
+    }
+
+    @Test
+    fun byterangeOmittedOffsetOnFirstSegmentStartsAtZero() {
+        val text = "#EXTM3U\n#EXTINF:4,\n#EXT-X-BYTERANGE:1000\nseg.ts\n"
+
+        assertEquals(
+            listOf(MediaSegment("https://cdn.example/path/seg.ts", start = 0, length = 1000)),
+            mediaSegments(text),
+        )
+    }
+
+    @Test
+    fun byterangeAppliesAcrossInterleavedTagsAndExplicitOffsetResetsChain() {
+        val text = "#EXTM3U\n" +
+            "#EXT-X-BYTERANGE:1000@4000\n" +
+            "#EXTINF:4,\n" +
+            "seg.ts\n" +
+            "#EXTINF:4,\n" +
+            "#EXT-X-BYTERANGE:500\n" +
+            "seg.ts\n"
+
+        assertEquals(
+            listOf(
+                MediaSegment("https://cdn.example/path/seg.ts", start = 4000, length = 1000),
+                MediaSegment("https://cdn.example/path/seg.ts", start = 5000, length = 500),
+            ),
+            mediaSegments(text),
+        )
+    }
+
+    @Test
+    fun segmentsWithoutByterangeStartAtZeroWithUnknownLength() {
+        val text = "#EXTM3U\n#EXTINF:4,\nseg0.ts\n#EXTINF:4,\nseg1.ts\n"
+
+        assertEquals(
+            listOf(
+                MediaSegment("https://cdn.example/path/seg0.ts", start = 0, length = null),
+                MediaSegment("https://cdn.example/path/seg1.ts", start = 0, length = null),
+            ),
+            mediaSegments(text),
+        )
+    }
+
+    @Test
+    fun livePlaylistWithoutEndlistParsesCurrentSnapshotSegments() {
+        val text = "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n" +
+            "#EXTINF:4.0,\nseg0.ts\n#EXTINF:4.0,\nseg1.ts\n"
+
+        val segments = mediaSegments(text)
+
+        assertEquals(
+            listOf("https://cdn.example/path/seg0.ts", "https://cdn.example/path/seg1.ts"),
+            segments.map { it.url },
+        )
+    }
+
+    private fun mediaSegments(text: String): List<MediaSegment> =
+        (parsePlaylist(text, baseUrl) as ParsedPlaylist.Media).segments
 
     // ---- 徽标格式化 ----
 
