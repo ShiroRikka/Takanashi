@@ -73,7 +73,9 @@ import androidx.compose.ui.window.PopupProperties
 import com.github.shirorikka.takanashi.R
 import com.github.shirorikka.takanashi.data.cast.CastDevice
 import com.github.shirorikka.takanashi.data.user.UserData
+import com.github.shirorikka.takanashi.ui.cast.CastLogic
 import com.github.shirorikka.takanashi.ui.cast.CastMode
+import com.github.shirorikka.takanashi.ui.cast.CastModeNote
 import com.github.shirorikka.takanashi.ui.cast.CastUiState
 import com.github.shirorikka.takanashi.ui.player.PlayerGestureLogic
 import com.github.shirorikka.takanashi.ui.player.PlayerIcon
@@ -583,13 +585,15 @@ private fun PanelEpisodeCell(
  * 关闭键 CD `cast_close`。
  * - 投屏中：顶部状态行（`cast_status` + 方式徽标）、底部动作区（`cast_recast` 仅
  *   `needsRecast` 时出现 + `cast_stop`），设备列表照常可点换目标；不再展示 `cast_stale_hint`；
- * - 未投屏：方式胶囊行 + 方式说明 + 设备列表（搜索中 / 无设备可重试 / 失败提示）。
+ * - 未投屏：方式胶囊行 + 方式说明 + 设备列表（搜索中 / 无设备可重试 / 失败提示）；
+ *   方式胶囊不默认选中，未选方式时说明区提示先选择投屏方式。
  */
 @Composable
 internal fun PlayerCastSheet(
     visible: Boolean,
     sidebar: Boolean,
     cast: CastUiState,
+    adFilterEnabled: Boolean,
     onModeSelect: (CastMode) -> Unit,
     onSelectDevice: (CastDevice) -> Unit,
     onRediscover: () -> Unit,
@@ -606,6 +610,7 @@ internal fun PlayerCastSheet(
     ) {
         CastSheetContent(
             cast = cast,
+            adFilterEnabled = adFilterEnabled,
             onModeSelect = onModeSelect,
             onSelectDevice = onSelectDevice,
             onRediscover = onRediscover,
@@ -618,6 +623,7 @@ internal fun PlayerCastSheet(
 @Composable
 private fun CastSheetContent(
     cast: CastUiState,
+    adFilterEnabled: Boolean,
     onModeSelect: (CastMode) -> Unit,
     onSelectDevice: (CastDevice) -> Unit,
     onRediscover: () -> Unit,
@@ -680,15 +686,26 @@ private fun CastSheetContent(
                     }
                 }
             }
+            val note = CastLogic.modeNote(cast.mode, adFilterEnabled)
+            // 未选方式就点设备后强调「请先选择投屏方式」提示
+            val emphasized = note is CastModeNote.Unselected && cast.modeUnselectedHint
             Surface(
                 shape = MaterialTheme.shapes.small,
-                color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if (emphasized) {
+                    MaterialTheme.colorScheme.secondaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerHighest
+                },
+                contentColor = if (emphasized) {
+                    MaterialTheme.colorScheme.onSecondaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
                 tonalElevation = 0.dp,
                 shadowElevation = 0.dp,
             ) {
                 Text(
-                    text = stringResource(cast.mode.noteRes()),
+                    text = note.text(),
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -795,10 +812,19 @@ internal fun CastMode.labelRes(): Int = when (this) {
     CastMode.Relay -> R.string.cast_mode_relay
 }
 
-/** 面板里选中该模式时展示的说明/代价提示。 */
-private fun CastMode.noteRes(): Int = when (this) {
-    CastMode.Direct -> R.string.cast_direct_note
-    CastMode.Relay -> R.string.cast_relay_note
+/** 方式说明区文案：未选方式提示先选择；直投在开启广告过滤时追加「直投不经过手机」附注。 */
+@Composable
+private fun CastModeNote.text(): String = when (this) {
+    CastModeNote.Unselected -> stringResource(R.string.cast_mode_unselected_hint)
+    is CastModeNote.Direct -> {
+        val direct = stringResource(R.string.cast_direct_note)
+        if (noFilterNote) {
+            direct + "\n" + stringResource(R.string.cast_direct_no_filter_note)
+        } else {
+            direct
+        }
+    }
+    CastModeNote.Relay -> stringResource(R.string.cast_relay_note)
 }
 
 /** 投屏设备行：`tv` 20dp 装饰图标（CD null）+ 名称 + IP；正在投出该设备时尾部转圈。 */

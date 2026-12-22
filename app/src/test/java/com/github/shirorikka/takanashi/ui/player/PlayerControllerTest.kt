@@ -7,10 +7,12 @@ import com.github.shirorikka.takanashi.data.cast.DlnaCastApi
 import com.github.shirorikka.takanashi.data.cast.RelayProxy
 import com.github.shirorikka.takanashi.data.detail.Episode
 import com.github.shirorikka.takanashi.data.detail.PlayLine
+import com.github.shirorikka.takanashi.data.user.AdFilterPreference
 import com.github.shirorikka.takanashi.data.user.InMemoryUserDataStore
 import com.github.shirorikka.takanashi.data.user.UserData
 import com.github.shirorikka.takanashi.data.user.UserDataStore
 import com.github.shirorikka.takanashi.ui.cast.CastController
+import com.github.shirorikka.takanashi.ui.cast.CastMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.flowOf
@@ -126,6 +128,25 @@ class PlayerControllerTest {
         val expected = "https://hd.kuktxu.com/play/bW6jL74a/index.m3u8"
         assertEquals(expected, fake.mediaUrls.last())
         assertEquals(expected, cast.state.value.mediaUrl)
+    }
+
+    /** 投屏 Sheet 直投说明读取同一份广告过滤开关：外部切换后播放页控制器立即可见。 */
+    @Test
+    fun adFilterEnabledReflectsInjectedPreference() = runTest {
+        val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
+        val store = InMemoryUserDataStore()
+        val preference = AdFilterPreference(store, scope)
+        val controller = PlayerController(
+            castController = castController(scope),
+            userDataStore = store,
+            scope = scope,
+            adFilterPreference = preference,
+        )
+
+        assertTrue(controller.adFilterEnabled.value)
+        preference.setEnabled(false)
+        assertFalse(controller.adFilterEnabled.value)
+        assertFalse(store.read().adFilterEnabled)
     }
 
     @Test
@@ -759,6 +780,7 @@ class PlayerControllerTest {
         val controller = PlayerController(cast, InMemoryUserDataStore(), scope)
         controller.start(listOf(line1, multiLine), 0, 0)
         cast.open()
+        cast.selectMode(CastMode.Direct)
         cast.castTo(tv)
         assertTrue(cast.state.value.castConnected)
         assertEquals("https://a/1.m3u8", cast.state.value.active?.url)
@@ -1160,6 +1182,7 @@ class PlayerControllerTest {
 
         // 真实流程：投屏成功 → 页面观察 castConnected 变化并通知控制器
         cast.open()
+        cast.selectMode(CastMode.Direct)
         cast.castTo(tv)
         assertTrue(cast.state.value.castConnected)
         controller.onCastActiveChanged(cast.state.value.castConnected)
@@ -1213,6 +1236,7 @@ class PlayerControllerTest {
         controller.attach(fake.player)
         fake.emitIsPlaying(true)
         cast.open()
+        cast.selectMode(CastMode.Direct)
         cast.castTo(tv)
         controller.onCastActiveChanged(cast.state.value.castConnected)
         val preparesBefore = fake.prepareCount
@@ -1247,6 +1271,7 @@ class PlayerControllerTest {
         controller.attach(fake.player)
         fake.emitIsPlaying(true)
         cast.open()
+        cast.selectMode(CastMode.Direct)
         cast.castTo(tv)
         controller.onCastActiveChanged(cast.state.value.castConnected)
 
@@ -1358,6 +1383,7 @@ class PlayerControllerTest {
         val cast = castController(scope)
         cast.onMediaChanged("https://a/1.m3u8", "第01集 · 线路1")
         cast.open()
+        cast.selectMode(CastMode.Direct)
         cast.castTo(tv)
         assertTrue(cast.state.value.castConnected)
 

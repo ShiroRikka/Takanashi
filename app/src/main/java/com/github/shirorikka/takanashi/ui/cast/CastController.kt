@@ -97,6 +97,11 @@ class CastController(
         val url = _state.value.mediaUrl ?: return
         val title = _state.value.title
         val mode = _state.value.mode
+        if (mode == null) {
+            // 未选方式不发起投屏：只提示先选择投屏方式，不进入 casting、不调 DLNA/代理
+            _state.update { CastLogic.modeUnselected(it) }
+            return
+        }
         castJob?.cancel()
         _state.update { CastLogic.castStarted(it, device) }
         castJob = scope.launch {

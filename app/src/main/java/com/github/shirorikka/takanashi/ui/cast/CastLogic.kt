@@ -29,13 +29,29 @@ data class ActiveCast(
 )
 
 /**
+ * 投屏方式说明区要展示的文案（由 UI 映射到字符串资源）：未选方式时提示先选择；
+ * [Direct] 在开启广告过滤时追加「直投不经过手机，不应用广告过滤」的附注；
+ * [Relay] 不受广告过滤开关影响。
+ */
+sealed interface CastModeNote {
+    /** 尚未选择投屏方式：说明区提示先选择投屏方式，而不是任一种方式的说明。 */
+    data object Unselected : CastModeNote
+
+    /** 直投说明；[noFilterNote] 为 true 时追加广告过滤附注。 */
+    data class Direct(val noFilterNote: Boolean) : CastModeNote
+
+    /** 中转投屏说明。 */
+    data object Relay : CastModeNote
+}
+
+/**
  * 播放页投屏状态（纯数据，可在 JVM 上测）。
  *
  * @param sheetVisible 投屏面板是否展开（设备选择列表）。
  * @param discovering 正在搜索局域网内的投屏设备。
  * @param devices 已发现的投屏设备，按设备名稳定排序。
  * @param noDevicesFound 搜索已完成但一台设备都没发现——UI 显示明确提示而非空白。
- * @param mode 用户在投屏入口选择的投屏方式；默认直投，选择在本次会话内保留。
+ * @param mode 用户在投屏入口选择的投屏方式；不默认选中，选择在本次会话内保留。
  * @param casting 正在把地址推给某台设备。
  * @param castingTo 正在投屏的目标设备；仅在 [casting] 期间有值。
  * @param castFailed 设备拒绝投屏或请求失败；面板保留供用户改选设备。
@@ -44,13 +60,14 @@ data class ActiveCast(
  * @param mediaUrl 当前集的可播地址；null 表示没有可投的内容。
  * @param title 电视上显示的媒体名（集名 + 线路名）。
  * @param active 当前正在投屏的设备与地址；null 表示未投屏。
+ * @param modeUnselectedHint 未选择投屏方式就点了设备：提示先选择投屏方式。
  */
 data class CastUiState(
     val sheetVisible: Boolean = false,
     val discovering: Boolean = false,
     val devices: List<CastDevice> = emptyList(),
     val noDevicesFound: Boolean = false,
-    val mode: CastMode = CastMode.Direct,
+    val mode: CastMode? = null,
     val casting: Boolean = false,
     val castingTo: CastDevice? = null,
     val castFailed: Boolean = false,
@@ -58,6 +75,7 @@ data class CastUiState(
     val mediaUrl: String? = null,
     val title: String? = null,
     val active: ActiveCast? = null,
+    val modeUnselectedHint: Boolean = false,
 ) {
     /** 有可投的地址（已选集）才能发起投屏。 */
     val canCast: Boolean get() = mediaUrl != null
@@ -95,6 +113,7 @@ object CastLogic {
         castingTo = null,
         castFailed = false,
         relayUnavailable = false,
+        modeUnselectedHint = false,
     )
 
     /**
@@ -107,7 +126,29 @@ object CastLogic {
             mode = mode,
             castFailed = false,
             relayUnavailable = false,
+            modeUnselectedHint = false,
         )
+    }
+
+    /**
+     * 未选择投屏方式就点了设备：不发起投屏，只提示先选择投屏方式。
+     * 复用面板内提示位，清掉上一次的失败/不可用提示。
+     */
+    fun modeUnselected(state: CastUiState): CastUiState = state.copy(
+        modeUnselectedHint = true,
+        castFailed = false,
+        relayUnavailable = false,
+    )
+
+    /**
+     * 投屏 Sheet 方式说明区要展示哪种文案：未选方式时提示先选择；
+     * 直投且开启广告过滤时追加「直投不经过手机，不应用广告过滤」的附注；
+     * 中转投屏不受广告过滤影响。
+     */
+    fun modeNote(mode: CastMode?, adFilterEnabled: Boolean): CastModeNote = when (mode) {
+        null -> CastModeNote.Unselected
+        CastMode.Direct -> CastModeNote.Direct(noFilterNote = adFilterEnabled)
+        CastMode.Relay -> CastModeNote.Relay
     }
 
     /**
