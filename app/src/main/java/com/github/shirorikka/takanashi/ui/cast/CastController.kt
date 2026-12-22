@@ -43,7 +43,7 @@ class CastController(
     /**
      * 中转投屏代理侧广告过滤结果（删除的广告分片数，恒 > 0）：
      * 每次投屏会话（每次 [castRelay]）内只上报首次 `count > 0`，经控制器自身
-     * [scope] 发出；无订阅者时值为丢弃（播放页控制器构造即收集）。
+     * [scope] 发出；无订阅者时值会被丢弃（播放页控制器构造即收集）。
      */
     private val _adFilteredEvents = MutableSharedFlow<Int>(extraBufferCapacity = 1)
     val adFilteredEvents: SharedFlow<Int> = _adFilteredEvents.asSharedFlow()

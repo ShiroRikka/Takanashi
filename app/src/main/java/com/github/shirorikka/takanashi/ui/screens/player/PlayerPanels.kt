@@ -849,7 +849,7 @@ private fun CastModeNote.text(): String = when (this) {
     CastModeNote.Unselected -> stringResource(R.string.cast_mode_unselected_hint)
     is CastModeNote.Direct -> {
         val direct = stringResource(R.string.cast_direct_note)
-        if (noFilterNote) {
+        if (showNoFilterNote) {
             direct + "\n" + stringResource(R.string.cast_direct_no_filter_note)
         } else {
             direct

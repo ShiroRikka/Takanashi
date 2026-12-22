@@ -575,9 +575,9 @@ private val CAST_STOP_HINT_BACKGROUND = Color(0x99000000)
 private const val CAST_STOP_HINT_FADE_IN_MILLIS = 200
 private const val CAST_STOP_HINT_FADE_OUT_MILLIS = 300
 
-/** 轻提示胶囊展示的内容：停止投屏结果或广告过滤计数（两者共用单一槽位）。 */
+/** 轻提示胶囊展示的内容：停止投屏结果（已恢复播放 / 可继续播放）或广告过滤计数（两者共用单一槽位）。 */
 private sealed interface PlayerHintContent {
-    data class CastStop(val hint: CastStopHint) : PlayerHintContent
+    data class CastStop(val resumed: Boolean) : PlayerHintContent
     data class AdFilter(val count: Int) : PlayerHintContent
 }
 
@@ -600,7 +600,8 @@ internal fun PlayerHintCapsule(
     val reduceMotion = LocalReduceMotion.current
     val current: PlayerHintContent? = when {
         adFilterHint != null && adFilterHint > 0 -> PlayerHintContent.AdFilter(adFilterHint)
-        castStopHint != CastStopHint.None -> PlayerHintContent.CastStop(castStopHint)
+        castStopHint == CastStopHint.Resumed -> PlayerHintContent.CastStop(resumed = true)
+        castStopHint == CastStopHint.CanResume -> PlayerHintContent.CastStop(resumed = false)
         else -> null
     }
     var retained by remember { mutableStateOf<PlayerHintContent?>(null) }
@@ -624,11 +625,9 @@ internal fun PlayerHintCapsule(
     val content = current ?: retained ?: return
     if (!visible && alpha <= 0f) return
     val text = when (content) {
-        is PlayerHintContent.CastStop -> when (content.hint) {
-            CastStopHint.Resumed -> stringResource(R.string.cast_stopped_resumed)
-            CastStopHint.CanResume -> stringResource(R.string.cast_stopped_can_resume)
-            CastStopHint.None -> return
-        }
+        is PlayerHintContent.CastStop -> stringResource(
+            if (content.resumed) R.string.cast_stopped_resumed else R.string.cast_stopped_can_resume,
+        )
         is PlayerHintContent.AdFilter -> stringResource(R.string.ad_filter_applied_hint, content.count)
     }
     Box(

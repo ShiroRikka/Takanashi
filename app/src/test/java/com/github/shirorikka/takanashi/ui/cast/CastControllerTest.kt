@@ -5,6 +5,8 @@ import com.github.shirorikka.takanashi.data.cast.DlnaCastApi
 import com.github.shirorikka.takanashi.data.cast.RelayProxy
 import com.github.shirorikka.takanashi.data.detail.Episode
 import com.github.shirorikka.takanashi.data.detail.PlayLine
+import com.github.shirorikka.takanashi.data.user.AdFilterPreference
+import com.github.shirorikka.takanashi.data.user.InMemoryUserDataStore
 import com.github.shirorikka.takanashi.ui.player.PlayerController
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -120,14 +122,14 @@ class CastControllerTest {
         var stopCalls = 0
 
         /** 最近一次 [proxyUrlFor] 传入的广告过滤回调；测试模拟代理工作线程在电视拉取播放列表时调用。 */
-        var onAdFiltered: ((Int) -> Unit)? = null
+        var lastOnAdFiltered: ((Int) -> Unit)? = null
 
         override suspend fun proxyUrlFor(
             mediaUrl: String,
             onAdFiltered: ((Int) -> Unit)?,
         ): String? {
             requestedUrls += mediaUrl
-            this.onAdFiltered = onAdFiltered
+            lastOnAdFiltered = onAdFiltered
             if (!available) return null
             return PROXY_BASE + requestedUrls.size
         }
@@ -445,7 +447,14 @@ class CastControllerTest {
         controller.state.first { !it.casting }
 
         // 播放失败后一键切换线路：投屏状态标记为过期
-        val player = PlayerController(controller)
+        val playerStore = InMemoryUserDataStore()
+        val playerScope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
+        val player = PlayerController(
+            castController = controller,
+            userDataStore = playerStore,
+            scope = playerScope,
+            adFilterPreference = AdFilterPreference(playerStore, playerScope),
+        )
         player.start(listOf(line1, line2), 0, 0)
         player.retryAndSwitchLine()
         assertTrue(controller.state.value.needsRecast)
@@ -600,7 +609,7 @@ class CastControllerTest {
         controller.castTo(tv)
         controller.state.first { !it.casting }
 
-        val callback = relay.onAdFiltered
+        val callback = relay.lastOnAdFiltered
         assertTrue(callback != null)
         val emitted = async(UnconfinedTestDispatcher(testScheduler)) {
             controller.adFilteredEvents.first()
@@ -631,7 +640,7 @@ class CastControllerTest {
         val collector = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
             controller.adFilteredEvents.collect { events += it }
         }
-        val firstSession = relay.onAdFiltered
+        val firstSession = relay.lastOnAdFiltered
         assertTrue(firstSession != null)
 
         firstSession!!(0)
@@ -652,7 +661,7 @@ class CastControllerTest {
         // 重新投屏 = 新会话：新回调可再次上报一次
         controller.castTo(tv)
         controller.state.first { !it.casting }
-        val secondSession = relay.onAdFiltered
+        val secondSession = relay.lastOnAdFiltered
         assertTrue(secondSession != null)
         assertTrue(secondSession !== firstSession)
 

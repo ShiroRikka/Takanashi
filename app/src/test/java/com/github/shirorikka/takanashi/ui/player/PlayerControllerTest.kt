@@ -123,6 +123,18 @@ class PlayerControllerTest {
         adFilterPreference = adFilterPreference ?: AdFilterPreference(store, scope),
     )
 
+    /** 注入投屏控制器的测试构造：显式共享同一 [AdFilterPreference] 真源（不做隐式默认）。 */
+    private fun controller(
+        cast: CastController,
+        store: UserDataStore,
+        scope: CoroutineScope,
+    ): PlayerController = PlayerController(
+        castController = cast,
+        userDataStore = store,
+        scope = scope,
+        adFilterPreference = AdFilterPreference(store, scope),
+    )
+
     /** 可发现并接受投屏的投屏控制器：用于验证选集/换源后投屏媒体信息同步与过期标记。 */
     private fun castController(scope: CoroutineScope): CastController = CastController(
         castApi = object : DlnaCastApi {
@@ -142,11 +154,7 @@ class PlayerControllerTest {
     fun playPageEpisodeUrlGetsIndexM3u8FallbackForPlayerAndCast() = runTest {
         val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
         val cast = castController(scope)
-        val controller = PlayerController(
-            castController = cast,
-            userDataStore = InMemoryUserDataStore(),
-            scope = scope,
-        )
+        val controller = controller(cast, InMemoryUserDataStore(), scope)
         val fake = FakePlayer()
         controller.attach(fake.player)
         val line = PlayLine(
@@ -747,7 +755,7 @@ class PlayerControllerTest {
     fun selectEpisodeLoadsNewUrlImmediatelyAndNotifiesCast() = runTest {
         val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
         val cast = castController(scope)
-        val controller = PlayerController(cast, InMemoryUserDataStore(), scope)
+        val controller = controller(cast, InMemoryUserDataStore(), scope)
         val fake = FakePlayer()
         controller.start(listOf(line1, multiLine), 0, 0)
         controller.attach(fake.player)
@@ -768,7 +776,7 @@ class PlayerControllerTest {
     fun selectLineKeepsSameNamedEpisodeAndLoadsNewLineUrl() = runTest {
         val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
         val cast = castController(scope)
-        val controller = PlayerController(cast, InMemoryUserDataStore(), scope)
+        val controller = controller(cast, InMemoryUserDataStore(), scope)
         val fake = FakePlayer()
         controller.start(listOf(line1, multiLine, shortLine), 0, 1)
         controller.attach(fake.player)
@@ -789,7 +797,7 @@ class PlayerControllerTest {
     fun selectLineWithoutSameEpisodeFallsBackToFirstEpisode() = runTest {
         val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
         val cast = castController(scope)
-        val controller = PlayerController(cast, InMemoryUserDataStore(), scope)
+        val controller = controller(cast, InMemoryUserDataStore(), scope)
         val fake = FakePlayer()
         controller.start(listOf(line1, multiLine, shortLine), 0, 1)
         controller.attach(fake.player)
@@ -808,7 +816,7 @@ class PlayerControllerTest {
     fun switchingLineMarksActiveCastAsStaleWithNewMediaInfo() = runTest {
         val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
         val cast = castController(scope)
-        val controller = PlayerController(cast, InMemoryUserDataStore(), scope)
+        val controller = controller(cast, InMemoryUserDataStore(), scope)
         controller.start(listOf(line1, multiLine), 0, 0)
         cast.open()
         cast.selectMode(CastMode.Direct)
@@ -847,7 +855,7 @@ class PlayerControllerTest {
     fun outOfRangeOrEmptyLineSelectionsAreIgnored() = runTest {
         val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
         val cast = castController(scope)
-        val controller = PlayerController(cast, InMemoryUserDataStore(), scope)
+        val controller = controller(cast, InMemoryUserDataStore(), scope)
         val fake = FakePlayer()
         controller.start(listOf(line1, emptyLine), 0, 0)
         controller.attach(fake.player)
@@ -947,7 +955,7 @@ class PlayerControllerTest {
     fun autoNextAdvancesOnPlaybackEndedAndReloadsNextMedia() = runTest {
         val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
         val cast = castController(scope)
-        val controller = PlayerController(cast, InMemoryUserDataStore(), scope)
+        val controller = controller(cast, InMemoryUserDataStore(), scope)
         val fake = FakePlayer()
         controller.start(listOf(line1, multiLine), 0, 0)
         controller.attach(fake.player)
@@ -972,7 +980,7 @@ class PlayerControllerTest {
     fun repeatedEndedEventsDoNotDoubleAdvanceAndLastEpisodeStops() = runTest {
         val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
         val cast = castController(scope)
-        val controller = PlayerController(cast, InMemoryUserDataStore(), scope)
+        val controller = controller(cast, InMemoryUserDataStore(), scope)
         val fake = FakePlayer()
         controller.start(listOf(multiLine), 0, 0)
         controller.attach(fake.player)
@@ -1018,7 +1026,7 @@ class PlayerControllerTest {
     fun lastEpisodeEndedShowsEndedWithoutLoopingOrReloading() = runTest {
         val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
         val cast = castController(scope)
-        val controller = PlayerController(cast, InMemoryUserDataStore(), scope)
+        val controller = controller(cast, InMemoryUserDataStore(), scope)
         val fake = FakePlayer()
         controller.start(listOf(line1, multiLine), 0, 1) // 线路1第02集 = 最后一集
         controller.attach(fake.player)
@@ -1045,7 +1053,7 @@ class PlayerControllerTest {
         val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
         val cast = castController(scope)
         val store = InMemoryUserDataStore(UserData(autoNextEpisode = false))
-        val controller = PlayerController(cast, store, scope)
+        val controller = controller(cast, store, scope)
         val fake = FakePlayer()
         controller.start(listOf(multiLine), 0, 0)
         controller.attach(fake.player)
@@ -1094,7 +1102,7 @@ class PlayerControllerTest {
     fun replayRestartsCurrentEpisodeAndAllowsEndingAgain() = runTest {
         val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
         val cast = castController(scope)
-        val controller = PlayerController(cast, InMemoryUserDataStore(), scope)
+        val controller = controller(cast, InMemoryUserDataStore(), scope)
         val fake = FakePlayer(durationMs = 10_000, positionMs = 10_000)
         controller.start(listOf(line1), 0, 1)
         controller.attach(fake.player)
@@ -1149,7 +1157,7 @@ class PlayerControllerTest {
     fun manualEpisodeSwitchAfterEndedClearsEndedAndAutoNextUsesNewPosition() = runTest {
         val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
         val cast = castController(scope)
-        val controller = PlayerController(cast, InMemoryUserDataStore(), scope)
+        val controller = controller(cast, InMemoryUserDataStore(), scope)
         val fake = FakePlayer()
         controller.start(listOf(line1), 0, 1) // 最后一集
         controller.attach(fake.player)
@@ -1175,7 +1183,7 @@ class PlayerControllerTest {
     fun manualLineSwitchAfterEndedClearsEndedAndAutoNextWorksOnNewLine() = runTest {
         val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
         val cast = castController(scope)
-        val controller = PlayerController(cast, InMemoryUserDataStore(), scope)
+        val controller = controller(cast, InMemoryUserDataStore(), scope)
         val fake = FakePlayer()
         controller.start(listOf(shortLine, multiLine), 0, 0) // 线路三只有一集
         controller.attach(fake.player)
@@ -1204,7 +1212,7 @@ class PlayerControllerTest {
     fun castingPausesLocalPlaybackAndStoppingResumesIt() = runTest {
         val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
         val cast = castController(scope)
-        val controller = PlayerController(cast, InMemoryUserDataStore(), scope)
+        val controller = controller(cast, InMemoryUserDataStore(), scope)
         val fake = FakePlayer()
         controller.start(listOf(line1, multiLine), 0, 0)
         controller.attach(fake.player)
@@ -1237,7 +1245,7 @@ class PlayerControllerTest {
     fun stoppingCastAfterPausedPlaybackKeepsPausedAndShowsCanResumeHint() = runTest {
         val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
         val cast = castController(scope)
-        val controller = PlayerController(cast, InMemoryUserDataStore(), scope)
+        val controller = controller(cast, InMemoryUserDataStore(), scope)
         val fake = FakePlayer()
         controller.start(listOf(line1, multiLine), 0, 0)
         controller.attach(fake.player)
@@ -1261,7 +1269,7 @@ class PlayerControllerTest {
     fun switchingEpisodeWhileCastingPreparesNewMediaPausedAndResumesOnStop() = runTest {
         val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
         val cast = castController(scope)
-        val controller = PlayerController(cast, InMemoryUserDataStore(), scope)
+        val controller = controller(cast, InMemoryUserDataStore(), scope)
         val fake = FakePlayer()
         controller.start(listOf(line1, multiLine), 0, 0)
         controller.attach(fake.player)
@@ -1296,7 +1304,7 @@ class PlayerControllerTest {
     fun switchingLineWhileCastingKeepsLocalPausedAndKeepsCastStaleSemantics() = runTest {
         val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
         val cast = castController(scope)
-        val controller = PlayerController(cast, InMemoryUserDataStore(), scope)
+        val controller = controller(cast, InMemoryUserDataStore(), scope)
         val fake = FakePlayer()
         controller.start(listOf(line1, multiLine), 0, 0)
         controller.attach(fake.player)
@@ -1325,7 +1333,7 @@ class PlayerControllerTest {
     fun castingDuringPlaybackFailureDoesNotAutoPlayAfterStop() = runTest {
         val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
         val cast = castController(scope)
-        val controller = PlayerController(cast, InMemoryUserDataStore(), scope)
+        val controller = controller(cast, InMemoryUserDataStore(), scope)
         val fake = FakePlayer()
         controller.start(listOf(line1, multiLine), 0, 0)
         controller.attach(fake.player)
@@ -1347,7 +1355,7 @@ class PlayerControllerTest {
     fun stopCastAfterPlaybackEndedDoesNotAutoPlay() = runTest {
         val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
         val cast = castController(scope)
-        val controller = PlayerController(cast, InMemoryUserDataStore(), scope)
+        val controller = controller(cast, InMemoryUserDataStore(), scope)
         val fake = FakePlayer()
         controller.start(listOf(line1), 0, 1)
         controller.attach(fake.player)
@@ -1368,7 +1376,7 @@ class PlayerControllerTest {
     fun togglePlayPauseDuringCastDoesNotStartLocalPlayback() = runTest {
         val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
         val cast = castController(scope)
-        val controller = PlayerController(cast, InMemoryUserDataStore(), scope)
+        val controller = controller(cast, InMemoryUserDataStore(), scope)
         val fake = FakePlayer()
         controller.start(listOf(line1, multiLine), 0, 0)
         controller.attach(fake.player)
@@ -1393,7 +1401,7 @@ class PlayerControllerTest {
     fun manualPlayAfterCastStopsClearsCanResumeHint() = runTest {
         val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
         val cast = castController(scope)
-        val controller = PlayerController(cast, InMemoryUserDataStore(), scope)
+        val controller = controller(cast, InMemoryUserDataStore(), scope)
         val fake = FakePlayer()
         controller.start(listOf(line1, multiLine), 0, 0)
         controller.attach(fake.player)
@@ -1418,7 +1426,7 @@ class PlayerControllerTest {
         cast.castTo(tv)
         assertTrue(cast.state.value.castConnected)
 
-        val controller = PlayerController(cast, InMemoryUserDataStore(), scope)
+        val controller = controller(cast, InMemoryUserDataStore(), scope)
         val fake = FakePlayer()
         controller.start(listOf(line1, multiLine), 0, 0)
         controller.attach(fake.player)
@@ -1447,7 +1455,7 @@ class PlayerControllerTest {
     fun replayDuringCastSeeksWithoutStartingLocalPlayback() = runTest {
         val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
         val cast = castController(scope)
-        val controller = PlayerController(cast, InMemoryUserDataStore(), scope)
+        val controller = controller(cast, InMemoryUserDataStore(), scope)
         val fake = FakePlayer(durationMs = 10_000, positionMs = 10_000)
         controller.start(listOf(line1), 0, 1)
         controller.attach(fake.player)
@@ -1687,7 +1695,7 @@ class PlayerControllerTest {
             override suspend fun idle() = Unit
         }
         val cast = CastController(castApi, relay, scope)
-        val controller = PlayerController(cast, InMemoryUserDataStore(), scope)
+        val controller = controller(cast, InMemoryUserDataStore(), scope)
         val fake = FakePlayer()
         controller.attach(fake.player)
         controller.start(listOf(line1), 0, 0)
@@ -1968,6 +1976,67 @@ class PlayerControllerTest {
         assertEquals(preparesBefore, fake.prepareCount)
         assertEquals(mediaBefore, fake.mediaUrls)
         assertEquals(callsBeforeToggle, fake.calls.size)
+    }
+
+    /**
+     * 广告过滤重载期间出错（READY 不会到达）：清掉重载抑制标志，之后的进度保存不再被跳过
+     * （退出/释放时保存最新位置，而非一直保留旧记录）。
+     */
+    @Test
+    fun adFilterReloadFailureResetsSuppressionSoProgressIsSavedAfterError() = runTest {
+        val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
+        val store = CountingStore(UserData(playRecords = listOf(savedRecord(positionMs = 120_000L))))
+        val controller = controller(store, scope)
+        val fake = FakePlayer(durationMs = 1_000_000L)
+        controller.start(listOf(line1, line2), 0, 0, movie)
+        controller.attach(fake.player)
+        fake.emitPlaybackState(Player.STATE_READY)
+        fake.emitIsPlaying(true)
+        assertEquals(120_000L, fake.positionMs)
+
+        controller.setAdFilterEnabled(false)
+        // setMediaItem 把位置瞬时归零；新源 READY 前播放出错
+        assertEquals(0L, fake.positionMs)
+        fake.positionMs = 30_000L
+        fake.emitError()
+        assertTrue(controller.state.value.showError)
+
+        // 失败后仍能保存进度：释放时写入当前位置，而不是因重载标志粘滞继续跳过
+        controller.release()
+        assertEquals(30_000L, store.read().playRecords.single().positionMs)
+    }
+
+    /** 重载缓冲期间用户主动点播放：READY 后不覆盖用户的播放操作（仍保持播放）。 */
+    @Test
+    fun userResumeDuringAdFilterReloadIsNotOverriddenWhenReady() = runTest {
+        val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
+        val controller = controller(InMemoryUserDataStore(), scope)
+        val fake = FakePlayer(durationMs = 1_000_000L)
+        controller.start(listOf(line1, line2), 0, 0)
+        controller.attach(fake.player)
+        fake.emitPlaybackState(Player.STATE_READY)
+        fake.positionMs = 40_000L
+        controller.refreshProgress()
+
+        // 原本暂停：切换开关重载后仍为暂停
+        controller.setAdFilterEnabled(false)
+        assertFalse(fake.playWhenReady)
+        assertFalse(fake.playing)
+
+        // 重载缓冲期间用户主动点播放
+        controller.togglePlayPause()
+        assertTrue(fake.playing)
+        assertTrue(fake.playWhenReady)
+        assertTrue(controller.state.value.isPlaying)
+
+        fake.emitPlaybackState(Player.STATE_READY)
+
+        assertEquals(40_000L, fake.seekTargets.last())
+        assertEquals(40_000L, fake.positionMs)
+        // READY 后保持用户恢复的播放态，不重新暂停
+        assertTrue(fake.playWhenReady)
+        assertTrue(fake.playing)
+        assertTrue(controller.state.value.isPlaying)
     }
 
     /** 计数包装的内存存储：回放每次写回后的播放记录，用于断言没有写入 0 进度。 */

@@ -146,7 +146,6 @@ fun PlayerScreen(
 ) {
     val state by controller.state.collectAsState()
     val cast by castController.state.collectAsState()
-    val adFilterEnabled by controller.adFilterEnabled.collectAsState()
     val context = LocalContext.current
     val composeAccessibilityManager = LocalAccessibilityManager.current
     val touchExplorationManager = remember(context) {
@@ -215,7 +214,7 @@ fun PlayerScreen(
             .setMediaSourceFactory(
                 AdFilterMediaSourceFactory(
                     context = context.applicationContext,
-                    filterEnabled = { controller.adFilterEnabled.value },
+                    adFilterEnabledProvider = { controller.adFilterEnabled.value },
                     generationProvider = { controller.mediaLoadGeneration },
                     onAdFiltered = controller::onAdFiltered,
                 ),
@@ -1150,7 +1149,7 @@ fun PlayerScreen(
                         onMoreAdFilterClick = {
                             touch()
                             moreMenuOpen = false
-                            controller.setAdFilterEnabled(!adFilterEnabled)
+                            controller.setAdFilterEnabled(!state.adFilterEnabled)
                         },
                         onOpenPanel = { toggleEpisodePanel() },
                         onToggleFullscreen = {
@@ -1223,7 +1222,7 @@ fun PlayerScreen(
             volume = state.volume,
             brightness = effectiveBrightness,
             autoNextEpisode = state.autoNextEpisode,
-            adFilterEnabled = adFilterEnabled,
+            adFilterEnabled = state.adFilterEnabled,
             onVolumeChange = {
                 touch()
                 controller.setVolume(it)
@@ -1257,7 +1256,7 @@ fun PlayerScreen(
             visible = castSheetVisible,
             sidebar = isSidebarMode,
             cast = cast,
-            adFilterEnabled = adFilterEnabled,
+            adFilterEnabled = state.adFilterEnabled,
             onModeSelect = { mode ->
                 if (mode == CastMode.Relay &&
                     NotificationPermissionPolicy.shouldRequest() &&

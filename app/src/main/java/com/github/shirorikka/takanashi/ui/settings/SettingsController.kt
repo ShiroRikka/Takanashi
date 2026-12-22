@@ -30,13 +30,14 @@ data class AppearanceUiState(
 )
 
 /**
- * 外观设置、全局主题与缓存清理状态持有者。每个设置项立即生效并异步持久化到 [UserDataStore]。
+ * 外观设置、广告过滤开关、全局主题与缓存清理状态持有者。每个设置项立即生效并异步持久化到 [UserDataStore]；
+ * 广告过滤开关委托注入的 [AdFilterPreference] 单一真源（与播放器、中转投屏共用同一实例）。
  */
 class SettingsController(
     private val userDataStore: UserDataStore,
     private val cacheCleaner: ImageCacheCleaner,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
-    private val adFilterPreference: AdFilterPreference = AdFilterPreference(userDataStore, scope),
+    private val adFilterPreference: AdFilterPreference,
 ) {
 
     /** 广告过滤开关：与播放器、中转投屏共用同一个 [AdFilterPreference] 真源。 */

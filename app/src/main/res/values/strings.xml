@@ -194,7 +194,7 @@
     <string name="cast_mode_unselected_hint">请先选择投屏方式</string>
     <string name="cast_direct_note">直投：电视直接从播放源拉流，投出后手机可以离开局域网、锁屏；若电视提示无法播放，多为该播放源限制了外部拉流。</string>
     <string name="cast_direct_no_filter_note">直投不经过手机，不应用广告过滤</string>
-    <string name="cast_relay_note">中转投屏：手机仅转发播放流（可绕过防盗链），搜索与详情不经过手机。手机须留在局域网且保持前台，灭屏/杀后台/离开会中断播放。</string>
+    <string name="cast_relay_note">中转投屏：手机转发播放流，并可按内置规则过滤播放列表中的广告分片（可绕过防盗链），搜索与详情不经过手机。手机须留在局域网且保持前台，灭屏/杀后台/离开会中断播放。</string>
     <string name="cast_relay_active_note">中转投屏中：手机须留在局域网且保持前台，灭屏/杀后台/离开会中断播放。</string>
     <string name="cast_relay_unavailable_hint">无法建立中转投屏，请确认手机已连接与电视相同的局域网 Wi-Fi 后重试。</string>
     <string name="cast_stopped_resumed">已停止投屏，已恢复本地播放</string>

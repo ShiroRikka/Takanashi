@@ -37,8 +37,8 @@ sealed interface CastModeNote {
     /** 尚未选择投屏方式：说明区提示先选择投屏方式，而不是任一种方式的说明。 */
     data object Unselected : CastModeNote
 
-    /** 直投说明；[noFilterNote] 为 true 时追加广告过滤附注。 */
-    data class Direct(val noFilterNote: Boolean) : CastModeNote
+    /** 直投说明；[showNoFilterNote] 为 true 时追加广告过滤附注。 */
+    data class Direct(val showNoFilterNote: Boolean) : CastModeNote
 
     /** 中转投屏说明。 */
     data object Relay : CastModeNote
@@ -147,7 +147,7 @@ object CastLogic {
      */
     fun modeNote(mode: CastMode?, adFilterEnabled: Boolean): CastModeNote = when (mode) {
         null -> CastModeNote.Unselected
-        CastMode.Direct -> CastModeNote.Direct(noFilterNote = adFilterEnabled)
+        CastMode.Direct -> CastModeNote.Direct(showNoFilterNote = adFilterEnabled)
         CastMode.Relay -> CastModeNote.Relay
     }
 

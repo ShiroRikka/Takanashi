@@ -18,31 +18,24 @@ internal data class RelayPlaylistOutcome(
  */
 internal object RelayAdFiltering {
 
-    /** 非法 UTF-8 解码失败留下的替换字符。 */
-    private const val REPLACEMENT_CHAR = '\uFFFD'
-
     /**
      * 先过滤再代理改写：删除的广告分片 URI 不会进入 [rewrite]（代理白名单）。
      *
-     * - [enabledProvider] 每次请求实时读取（切换开关只影响后续拉取），不在会话/服务器创建时快照；
-     * - 文本解码出现替换字符（非法 UTF-8 残留）时按原文 [rewrite]（fail-open，计数 0）；
+     * - [adFilterEnabledProvider] 每次请求实时读取（切换开关只影响后续拉取），不在会话/服务器创建时快照；
+     * - 文本含替换字符（非法 UTF-8 残留）等无法安全处理的情况由 [HlsAdFilter] 守卫 3 返回原文（计数 0）；
      * - 读取开关或过滤抛出任何异常时同样按原文 [rewrite]（fail-open，计数 0）；
      * - 未过滤出分片时原文交给 [rewrite]，行为与未接入过滤前一致。
      */
     fun filterThenRewrite(
         text: String,
         finalUrl: String,
-        enabledProvider: () -> Boolean,
+        adFilterEnabledProvider: () -> Boolean,
         rewrite: (String, String) -> String,
     ): RelayPlaylistOutcome {
-        val filtered: FilterResult = if (text.indexOf(REPLACEMENT_CHAR) >= 0) {
+        val filtered: FilterResult = try {
+            HlsAdFilter.filterWithResult(text, finalUrl, adFilterEnabledProvider())
+        } catch (_: Exception) {
             FilterResult(text, 0)
-        } else {
-            try {
-                HlsAdFilter.filterWithResult(text, finalUrl, enabledProvider())
-            } catch (_: Exception) {
-                FilterResult(text, 0)
-            }
         }
         return RelayPlaylistOutcome(
             text = rewrite(filtered.text, finalUrl),

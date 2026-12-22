@@ -5,6 +5,8 @@ import com.github.shirorikka.takanashi.data.cast.DlnaCastApi
 import com.github.shirorikka.takanashi.data.cast.RelayProxy
 import com.github.shirorikka.takanashi.data.detail.Episode
 import com.github.shirorikka.takanashi.data.detail.PlayLine
+import com.github.shirorikka.takanashi.data.user.AdFilterPreference
+import com.github.shirorikka.takanashi.data.user.InMemoryUserDataStore
 import com.github.shirorikka.takanashi.ui.cast.CastController
 import com.github.shirorikka.takanashi.ui.cast.CastMode
 import kotlinx.coroutines.CoroutineScope
@@ -202,6 +204,17 @@ class PlayerCastCoexistenceLogicTest {
         override fun stop() = Unit
     }
 
+    private fun kotlinx.coroutines.test.TestScope.newPlayerController(cast: CastController): PlayerController {
+        val store = InMemoryUserDataStore()
+        val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
+        return PlayerController(
+            castController = cast,
+            userDataStore = store,
+            scope = scope,
+            adFilterPreference = AdFilterPreference(store, scope),
+        )
+    }
+
     private fun kotlinx.coroutines.test.TestScope.newCastController(api: DlnaCastApi): CastController =
         CastController(
             castApi = api,
@@ -238,7 +251,7 @@ class PlayerCastCoexistenceLogicTest {
     fun castChipClickRecastsWhenNeedsRecastAndOpensSheetOtherwise() = runTest {
         val api = FakeDlnaCastApi(devices = listOf(tv))
         val cast = newCastController(api)
-        val player = PlayerController(cast)
+        val player = newPlayerController(cast)
         player.start(listOf(lineA), lineIndex = 0, episodeIndex = 0)
         cast.open()
         cast.state.first { !it.discovering }
@@ -272,7 +285,7 @@ class PlayerCastCoexistenceLogicTest {
     fun openingCastSheetClearsStopHintAndStoppingResetsCastActive() = runTest {
         val api = FakeDlnaCastApi(devices = listOf(tv))
         val cast = newCastController(api)
-        val player = PlayerController(cast)
+        val player = newPlayerController(cast)
         player.start(listOf(lineA), lineIndex = 0, episodeIndex = 0)
         cast.open()
         cast.state.first { !it.discovering }

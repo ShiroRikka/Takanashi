@@ -35,7 +35,8 @@ import com.github.shirorikka.takanashi.ui.history.formatPlaybackClock
  * @param brightness 窗口亮度（[PlayerGestureLogic.MIN_BRIGHTNESS]..1）；`Float.NaN` 表示
  *   未手动调过、跟随系统。
  * @param hasRenderedFirstFrame 当前媒体是否已渲染首帧（换集/换线/重试/重播时清零）。
- * @param adFilterEnabled 广告过滤开关（来自 [UserData.adFilterEnabled] 偏好的当前值）。
+ * @param adFilterEnabled 广告过滤开关（来自 [com.github.shirorikka.takanashi.data.user.AdFilterPreference]
+ *   单一真源的当前值，随其 `enabled` 流同步）。
  * @param adFilterHint 广告过滤轻提示计数（删除的广告分片数）；与 [castStopHint] 共用单一槽位，
  *   null 表示无提示。
  */

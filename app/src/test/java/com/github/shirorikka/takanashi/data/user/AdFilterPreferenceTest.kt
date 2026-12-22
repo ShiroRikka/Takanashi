@@ -22,11 +22,11 @@ class AdFilterPreferenceTest {
 
     @Test
     fun adFilterDefaultsToEnabled() = runTest {
-        assertEquals(true, UserData().adFilterEnabled)
-        assertEquals(true, UserData.DEFAULT_AD_FILTER_ENABLED)
-        assertEquals(true, InMemoryUserDataStore().read().adFilterEnabled)
-        assertEquals(true, SharedPrefsUserDataStore(FakeSharedPreferences()).read().adFilterEnabled)
-        assertEquals(true, AdFilterPreference(InMemoryUserDataStore()).enabled.value)
+        assertTrue(UserData().adFilterEnabled)
+        assertTrue(UserData.DEFAULT_AD_FILTER_ENABLED)
+        assertTrue(InMemoryUserDataStore().read().adFilterEnabled)
+        assertTrue(SharedPrefsUserDataStore(FakeSharedPreferences()).read().adFilterEnabled)
+        assertTrue(AdFilterPreference(InMemoryUserDataStore()).enabled.value)
     }
 
     @Test

@@ -324,11 +324,11 @@ class CastLogicTest {
             CastLogic.modeNote(mode = null, adFilterEnabled = false),
         )
         assertEquals(
-            CastModeNote.Direct(noFilterNote = true),
+            CastModeNote.Direct(showNoFilterNote = true),
             CastLogic.modeNote(CastMode.Direct, adFilterEnabled = true),
         )
         assertEquals(
-            CastModeNote.Direct(noFilterNote = false),
+            CastModeNote.Direct(showNoFilterNote = false),
             CastLogic.modeNote(CastMode.Direct, adFilterEnabled = false),
         )
         assertEquals(

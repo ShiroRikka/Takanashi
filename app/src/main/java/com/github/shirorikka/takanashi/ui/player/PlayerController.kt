@@ -65,15 +65,16 @@ import kotlinx.coroutines.launch
  * @param scope 读取/写入偏好的协程作用域；生产由 Activity 注入主线程作用域，
  *   确保对播放器的调用发生在 ExoPlayer 的 applicaton 线程上。
  * @param nowMillis 当前时间（毫秒），用于记录更新时间与周期保存节流；测试可注入假时钟。
- * @param adFilterPreference 广告过滤全局开关的单一真源；状态同步观察其 `enabled` 流，
- *   本机解析器经 [adFilterEnabled] 实时读取开关；投屏 Sheet 直投说明据此追加附注。
+ * @param adFilterPreference 广告过滤全局开关的单一真源（须由调用方显式注入，避免绕过共享实例）；
+ *   状态同步观察其 `enabled` 流，本机解析器经 [adFilterEnabled] 实时读取开关；
+ *   投屏 Sheet 直投说明据此追加附注。
  */
 class PlayerController(
     private val castController: CastController,
     private val userDataStore: UserDataStore = InMemoryUserDataStore(),
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
     private val nowMillis: () -> Long = { System.currentTimeMillis() },
-    private val adFilterPreference: AdFilterPreference = AdFilterPreference(userDataStore, scope),
+    private val adFilterPreference: AdFilterPreference,
 ) {
 
     /** 广告过滤开关（与设置页、中转投屏共用的单一真源）：状态同步观察其 `enabled` 流；
@@ -281,6 +282,8 @@ class PlayerController(
      * 等待用户决定是否切换线路。全部线路失败时置 allLinesFailed。
      */
     fun onPlaybackFailed() {
+        // 广告过滤重载期间出错时 READY 不会到达：清掉重载抑制标志，失败后仍可保存进度
+        resetAdFilterReload()
         _state.value = PlayerLogic.markCurrentLineFailed(_state.value)
         if (_state.value.allLinesFailed) player?.stop()
     }
@@ -735,21 +738,19 @@ class PlayerController(
 
     /**
      * 广告过滤重载的新媒体源 READY 且已 seek 回原位置：恢复切换前的播放意图——
-     * 原在播继续播，原暂停保持暂停（`playWhenReady = false`）。
+     * 原在播继续播；原暂停不额外操作（[loadCurrent] 重载时已把 `playWhenReady` 设为 false，
+     * 若重载缓冲期间用户主动点播放，不覆盖用户操作，保持其播放态）。
      */
     private fun finishAdFilterReloadIfReady() {
         if (!reloadingForAdFilter) return
         reloadingForAdFilter = false
         val shouldResume = resumePlaybackAfterAdFilterReload
         resumePlaybackAfterAdFilterReload = false
+        if (!shouldResume) return
         val target = player ?: return
-        if (shouldResume) {
-            target.play()
-            lastPeriodicSaveAtMs = nowMillis()
-            _state.update { PlayerLogic.setPlaying(it, true) }
-        } else {
-            target.playWhenReady = false
-        }
+        target.play()
+        lastPeriodicSaveAtMs = nowMillis()
+        _state.update { PlayerLogic.setPlaying(it, true) }
     }
 
     /**

@@ -64,11 +64,11 @@ class LocalRelayProxy(context: Context) : RelayProxy {
      * [setAdFilterEnabledProvider] 重设，旋转重建后仍指向当前偏好实例。
      */
     @Volatile
-    private var adFilterEnabled: () -> Boolean = { true }
+    private var adFilterEnabledProvider: () -> Boolean = { true }
 
-    /** 设置广告过滤开关的实时读取源（见 [adFilterEnabled]）。 */
+    /** 设置广告过滤开关的实时读取源（见 [adFilterEnabledProvider]）。 */
     fun setAdFilterEnabledProvider(provider: () -> Boolean) {
-        adFilterEnabled = provider
+        adFilterEnabledProvider = provider
     }
 
     override suspend fun proxyUrlFor(
@@ -95,7 +95,7 @@ class LocalRelayProxy(context: Context) : RelayProxy {
                 }
                 try {
                     // 开关 provider 每次请求读取：闭包读 LocalRelayProxy 的当前字段（可被 MainActivity 重设）
-                    val started = RelayServer(host, client) { adFilterEnabled() }
+                    val started = RelayServer(host, client) { adFilterEnabledProvider() }
                     started.start()
                     server = started
                     started.retarget(mediaUrl, onAdFiltered)
@@ -197,7 +197,7 @@ class LocalRelayProxy(context: Context) : RelayProxy {
 private class RelayServer(
     val host: String,
     private val client: OkHttpClient,
-    private val adFilterEnabled: () -> Boolean,
+    private val adFilterEnabledProvider: () -> Boolean,
 ) {
 
     private val token = UUID.randomUUID().toString().replace("-", "")
@@ -408,7 +408,7 @@ private class RelayServer(
                 val outcome = RelayAdFiltering.filterThenRewrite(
                     text = body.string(),
                     finalUrl = finalUrl,
-                    enabledProvider = adFilterEnabled,
+                    adFilterEnabledProvider = adFilterEnabledProvider,
                     rewrite = ::rewritePlaylist,
                 )
                 if (outcome.removedSegments > 0) adReportGate.report(outcome.removedSegments)

@@ -35,7 +35,7 @@ class RelayAdFilteringTest {
         val outcome = RelayAdFiltering.filterThenRewrite(
             text = adPlaylist,
             finalUrl = finalUrl,
-            enabledProvider = { enabledReads++; true },
+            adFilterEnabledProvider = { enabledReads++; true },
             rewrite = { text, base ->
                 rewriteInput = text
                 rewriteBase = base
@@ -60,13 +60,13 @@ class RelayAdFilteringTest {
     }
 
     @Test
-    fun enabledProviderIsReadPerInvocationSoToggleOnlyAffectsLaterFetches() {
+    fun adFilterEnabledProviderIsReadPerInvocationSoToggleOnlyAffectsLaterFetches() {
         var enabled = false
         val seenByRewrite = mutableListOf<String>()
         fun run(): RelayPlaylistOutcome = RelayAdFiltering.filterThenRewrite(
             text = adPlaylist,
             finalUrl = finalUrl,
-            enabledProvider = { enabled },
+            adFilterEnabledProvider = { enabled },
             rewrite = { text, _ ->
                 seenByRewrite += text
                 text
@@ -90,7 +90,7 @@ class RelayAdFilteringTest {
     }
 
     @Test
-    fun replacementCharacterFallsBackToOriginalTextWithoutFiltering() {
+    fun replacementCharacterFallsBackToOriginalTextWithZeroCount() {
         val broken = adPlaylist.replace("seg3.ts", "seg3\uFFFD.ts")
         var enabledReads = 0
         var rewriteInput: String? = null
@@ -98,7 +98,7 @@ class RelayAdFilteringTest {
         val outcome = RelayAdFiltering.filterThenRewrite(
             text = broken,
             finalUrl = finalUrl,
-            enabledProvider = { enabledReads++; true },
+            adFilterEnabledProvider = { enabledReads++; true },
             rewrite = { text, _ ->
                 rewriteInput = text
                 text
@@ -107,7 +107,8 @@ class RelayAdFilteringTest {
 
         assertEquals(broken, rewriteInput)
         assertEquals(0, outcome.removedSegments)
-        assertEquals(0, enabledReads)
+        // 开关 provider 照常每次请求读取一次；替换字符由 HlsAdFilter 守卫 3 回落原文（计数 0）
+        assertEquals(1, enabledReads)
     }
 
     @Test
@@ -117,7 +118,7 @@ class RelayAdFilteringTest {
         val outcome = RelayAdFiltering.filterThenRewrite(
             text = adPlaylist,
             finalUrl = finalUrl,
-            enabledProvider = { throw IllegalStateException("preference unavailable") },
+            adFilterEnabledProvider = { throw IllegalStateException("preference unavailable") },
             rewrite = { text, _ ->
                 rewriteInput = text
                 text
@@ -135,7 +136,7 @@ class RelayAdFilteringTest {
         val outcome = RelayAdFiltering.filterThenRewrite(
             text = noAds,
             finalUrl = finalUrl,
-            enabledProvider = { true },
+            adFilterEnabledProvider = { true },
             rewrite = { text, _ -> "proxied:$text" },
         )
 

@@ -39,11 +39,15 @@ class SettingsControllerTest {
         store: UserDataStore,
         cleaner: ImageCacheCleaner = FakeCacheCleaner(),
         dispatcher: CoroutineDispatcher = UnconfinedTestDispatcher(testScheduler),
-    ): SettingsController = SettingsController(
-        userDataStore = store,
-        cacheCleaner = cleaner,
-        scope = CoroutineScope(dispatcher),
-    )
+    ): SettingsController {
+        val scope = CoroutineScope(dispatcher)
+        return SettingsController(
+            userDataStore = store,
+            cacheCleaner = cleaner,
+            scope = scope,
+            adFilterPreference = AdFilterPreference(store, scope),
+        )
+    }
 
     @Test
     fun themeDefaultsToFollowSystemOnEmptyStore() = runTest {

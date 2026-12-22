@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-3.0-only
 package com.github.shirorikka.takanashi.data.hls
 
 import java.net.URI
