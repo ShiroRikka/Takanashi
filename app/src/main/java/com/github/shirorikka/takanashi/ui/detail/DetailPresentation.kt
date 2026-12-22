@@ -1,5 +1,8 @@
 package com.github.shirorikka.takanashi.ui.detail
 
+import androidx.annotation.StringRes
+import com.github.shirorikka.takanashi.R
+
 /** 详情页选集网格每页集数：长剧集（100+ 集）按 50 集分段，避免一次构建整页网格。 */
 const val EPISODE_PAGE_SIZE = 50
 
@@ -19,6 +22,52 @@ data class EpisodeRange(val start: Int, val end: Int) {
 fun detailMetadata(year: String?, category: String?, remarks: String?): List<String> =
     listOf(year, category, remarks)
         .mapNotNull { it?.trim()?.takeIf(String::isNotEmpty) }
+
+/**
+ * 「详细信息」区的一行：字段标签文案资源 + 展示层格式化后的值。
+ * UI 按「标签：值」渲染并合并为一个语义节点。
+ */
+data class DetailInfoRow(@StringRes val labelRes: Int, val value: String)
+
+/**
+ * 详情页「详细信息」区的纯函数展示映射：
+ *
+ * - 行序固定：导演、主演、地区、语言、上映日期；缺失/空白字段整行省略，全缺失返回空列表；
+ * - 多值字段（导演、主演、地区）按 `[,，、/]` 拆分、去空白、丢空项后用 ` / ` 连接，
+ *   保留原序不去重；
+ * - 语言、上映日期原样展示（仅 trim）。
+ */
+fun detailInfoRows(
+    director: String?,
+    actor: String?,
+    area: String?,
+    language: String?,
+    pubdate: String?,
+): List<DetailInfoRow> = buildList {
+    multiValueText(director)?.let { add(DetailInfoRow(R.string.detail_info_director, it)) }
+    multiValueText(actor)?.let { add(DetailInfoRow(R.string.detail_info_actor, it)) }
+    multiValueText(area)?.let { add(DetailInfoRow(R.string.detail_info_area, it)) }
+    language?.trim()?.takeIf(String::isNotEmpty)?.let { add(DetailInfoRow(R.string.detail_info_lang, it)) }
+    pubdate?.trim()?.takeIf(String::isNotEmpty)?.let { add(DetailInfoRow(R.string.detail_info_pubdate, it)) }
+}
+
+/** 「详细信息」区是否应渲染：5 个字段任一有非空内容即展示，全缺失整区不渲染。 */
+fun detailInfoVisible(
+    director: String?,
+    actor: String?,
+    area: String?,
+    language: String?,
+    pubdate: String?,
+): Boolean = detailInfoRows(director, actor, area, language, pubdate).isNotEmpty()
+
+private val INFO_MULTI_VALUE_SEPARATOR = Regex("[,，、/]")
+
+private fun multiValueText(raw: String?): String? =
+    raw?.split(INFO_MULTI_VALUE_SEPARATOR)
+        ?.map(String::trim)
+        ?.filter(String::isNotEmpty)
+        ?.takeIf { it.isNotEmpty() }
+        ?.joinToString(" / ")
 
 /**
  * 把 [total] 集按每页 [pageSize] 集切分为若干 [EpisodeRange]。
