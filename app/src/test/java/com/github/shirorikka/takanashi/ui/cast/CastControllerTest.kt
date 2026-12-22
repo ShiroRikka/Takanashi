@@ -5,15 +5,20 @@ import com.github.shirorikka.takanashi.data.cast.DlnaCastApi
 import com.github.shirorikka.takanashi.data.cast.RelayProxy
 import com.github.shirorikka.takanashi.data.detail.Episode
 import com.github.shirorikka.takanashi.data.detail.PlayLine
+import com.github.shirorikka.takanashi.data.user.AdFilterPreference
+import com.github.shirorikka.takanashi.data.user.InMemoryUserDataStore
 import com.github.shirorikka.takanashi.ui.player.PlayerController
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.onCompletion
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -116,8 +121,15 @@ class CastControllerTest {
         val requestedUrls = mutableListOf<String>()
         var stopCalls = 0
 
-        override suspend fun proxyUrlFor(mediaUrl: String): String? {
+        /** 最近一次 [proxyUrlFor] 传入的广告过滤回调；测试模拟代理工作线程在电视拉取播放列表时调用。 */
+        var lastOnAdFiltered: ((Int) -> Unit)? = null
+
+        override suspend fun proxyUrlFor(
+            mediaUrl: String,
+            onAdFiltered: ((Int) -> Unit)?,
+        ): String? {
             requestedUrls += mediaUrl
+            lastOnAdFiltered = onAdFiltered
             if (!available) return null
             return PROXY_BASE + requestedUrls.size
         }
@@ -270,6 +282,7 @@ class CastControllerTest {
         controller.onMediaChanged("https://a/1.m3u8", "第01集 · 线路1")
         controller.open()
         controller.discoveredState()
+        controller.selectMode(CastMode.Direct)
         controller.castTo(tv)
         controller.state.first { !it.casting }
 
@@ -287,6 +300,7 @@ class CastControllerTest {
         controller.onMediaChanged("https://a/1.m3u8", "第01集 · 线路1")
         controller.open()
         controller.discoveredState()
+        controller.selectMode(CastMode.Direct)
         controller.castTo(tv)
         controller.state.first { !it.casting }
 
@@ -333,6 +347,7 @@ class CastControllerTest {
         controller.onMediaChanged("https://a/1.m3u8", "第01集 · 线路1")
         controller.open()
         controller.discoveredState()
+        controller.selectMode(CastMode.Direct)
         controller.castTo(tv)
         controller.state.first { !it.casting }
         val gate = CompletableDeferred<Unit>()
@@ -389,6 +404,7 @@ class CastControllerTest {
 
         controller.open()
         controller.discoveredState()
+        controller.selectMode(CastMode.Direct)
         controller.castTo(tv)
         val state = controller.state.first { !it.casting }
 
@@ -408,6 +424,7 @@ class CastControllerTest {
 
         controller.open()
         controller.discoveredState()
+        controller.selectMode(CastMode.Direct)
         controller.castTo(tv)
         val state = controller.state.first { !it.casting }
 
@@ -425,11 +442,19 @@ class CastControllerTest {
 
         controller.open()
         controller.discoveredState()
+        controller.selectMode(CastMode.Direct)
         controller.castTo(tv)
         controller.state.first { !it.casting }
 
         // 播放失败后一键切换线路：投屏状态标记为过期
-        val player = PlayerController(controller)
+        val playerStore = InMemoryUserDataStore()
+        val playerScope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
+        val player = PlayerController(
+            castController = controller,
+            userDataStore = playerStore,
+            scope = playerScope,
+            adFilterPreference = AdFilterPreference(playerStore, playerScope),
+        )
         player.start(listOf(line1, line2), 0, 0)
         player.retryAndSwitchLine()
         assertTrue(controller.state.value.needsRecast)
@@ -452,6 +477,7 @@ class CastControllerTest {
         controller.onMediaChanged("https://a/1.m3u8", "第01集 · 线路1")
         controller.open()
         controller.discoveredState()
+        controller.selectMode(CastMode.Direct)
         controller.castTo(tv)
         controller.state.first { !it.casting }
 
@@ -463,14 +489,84 @@ class CastControllerTest {
         assertEquals(1, api.stopCalls)
     }
 
-    /** 用户切换投屏方式反映到状态；直投默认不启动中转代理。 */
+    /** 投屏方式不默认选中，用户切换后反映到状态。 */
     @Test
     fun selectingModeIsReflectedInState() = runTest {
         val controller = controller(ScriptedDlnaCastApi())
 
-        assertEquals(CastMode.Direct, controller.state.value.mode)
+        assertNull(controller.state.value.mode)
+        assertFalse(controller.state.value.modeUnselectedHint)
         controller.selectMode(CastMode.Relay)
         assertEquals(CastMode.Relay, controller.state.value.mode)
+        controller.selectMode(CastMode.Direct)
+        assertEquals(CastMode.Direct, controller.state.value.mode)
+    }
+
+    /** 未选方式就点设备：不发起投屏、不调 DLNA，只置“请先选择投屏方式”提示。 */
+    @Test
+    fun castingWithoutSelectedModeDoesNotCastAndShowsHint() = runTest {
+        val api = ScriptedDlnaCastApi(devices = listOf(tv))
+        val relay = ScriptedRelayProxy()
+        val controller = controller(api, relay)
+        controller.onMediaChanged("https://a/1.m3u8", "第01集 · 线路1")
+        controller.open()
+        controller.discoveredState()
+
+        controller.castTo(tv)
+        val state = controller.state.value
+
+        assertTrue(state.modeUnselectedHint)
+        assertFalse(state.casting)
+        assertNull(state.active)
+        assertTrue(state.sheetVisible)
+        assertNull(state.mode)
+        assertTrue(api.castCalls.isEmpty())
+        assertTrue(relay.requestedUrls.isEmpty())
+    }
+
+    /** 选了方式或重新打开面板都清掉提示；随后按所选方式正常投出。 */
+    @Test
+    fun selectingModeClearsUnselectedHintAndRetainsModeForSession() = runTest {
+        val api = ScriptedDlnaCastApi(devices = listOf(tv))
+        val controller = controller(api)
+        controller.onMediaChanged("https://a/1.m3u8", "第01集 · 线路1")
+        controller.open()
+        controller.discoveredState()
+        controller.castTo(tv)
+        assertTrue(controller.state.value.modeUnselectedHint)
+
+        controller.selectMode(CastMode.Direct)
+        assertFalse(controller.state.value.modeUnselectedHint)
+        assertEquals(CastMode.Direct, controller.state.value.mode)
+
+        controller.close()
+        controller.open()
+        assertEquals(CastMode.Direct, controller.state.value.mode)
+        assertFalse(controller.state.value.modeUnselectedHint)
+        controller.discoveredState()
+
+        controller.castTo(tv)
+        val state = controller.state.first { !it.casting }
+        assertTrue(state.castConnected)
+        assertEquals(CastMode.Direct, state.active?.mode)
+    }
+
+    /** 再次打开面板会清掉上次遗留的未选方式提示。 */
+    @Test
+    fun reopeningSheetClearsUnselectedHint() = runTest {
+        val api = ScriptedDlnaCastApi(devices = listOf(tv))
+        val controller = controller(api)
+        controller.onMediaChanged("https://a/1.m3u8", "第01集 · 线路1")
+        controller.open()
+        controller.discoveredState()
+        controller.castTo(tv)
+        assertTrue(controller.state.value.modeUnselectedHint)
+
+        controller.close()
+        controller.open()
+        val state = controller.discoveredState()
+
+        assertFalse(state.modeUnselectedHint)
     }
 
     /** 中转投屏：先向本机代理换出电视可拉的地址，实际推给电视的是代理地址。 */
@@ -498,6 +594,86 @@ class CastControllerTest {
     }
 
     /**
+     * 中转投屏：代理侧过滤掉广告分片后经回调上报计数，控制器经自身 scope 发到
+     * [CastController.adFilteredEvents]，供播放页触发同一轻提示。
+     */
+    @Test
+    fun relayAdFilteredCallbackEmitsCountToAdFilteredEvents() = runTest {
+        val api = ScriptedDlnaCastApi(devices = listOf(tv))
+        val relay = ScriptedRelayProxy()
+        val controller = controller(api, relay)
+        controller.onMediaChanged("https://a/1.m3u8", "第01集 · 线路1")
+        controller.selectMode(CastMode.Relay)
+        controller.open()
+        controller.discoveredState()
+        controller.castTo(tv)
+        controller.state.first { !it.casting }
+
+        val callback = relay.lastOnAdFiltered
+        assertTrue(callback != null)
+        val emitted = async(UnconfinedTestDispatcher(testScheduler)) {
+            controller.adFilteredEvents.first()
+        }
+        callback!!(3)
+
+        assertEquals(3, emitted.await())
+        assertEquals(CastMode.Relay, controller.state.value.active?.mode)
+    }
+
+    /**
+     * 每次投屏会话（每次 castRelay）内 `adFilteredEvents` 只上报首次 `count > 0`：
+     * 非正计数、同一回调的重复/后续调用都被忽略；重新投屏开始新会话可再次上报一次。
+     */
+    @Test
+    fun adFilteredEventsReportOnlyOncePerRelaySession() = runTest {
+        val api = ScriptedDlnaCastApi(devices = listOf(tv))
+        val relay = ScriptedRelayProxy()
+        val controller = controller(api, relay)
+        controller.onMediaChanged("https://a/1.m3u8", "第01集 · 线路1")
+        controller.selectMode(CastMode.Relay)
+        controller.open()
+        controller.discoveredState()
+        controller.castTo(tv)
+        controller.state.first { !it.casting }
+
+        val events = mutableListOf<Int>()
+        val collector = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            controller.adFilteredEvents.collect { events += it }
+        }
+        val firstSession = relay.lastOnAdFiltered
+        assertTrue(firstSession != null)
+
+        firstSession!!(0)
+        firstSession(-2)
+        testScheduler.advanceUntilIdle()
+        assertTrue(events.isEmpty())
+
+        firstSession(3)
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf(3), events)
+
+        // 同一会话内后续播放列表刷新/并发请求再回调：不重复上报、不覆盖首次计数
+        firstSession(5)
+        firstSession(1)
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf(3), events)
+
+        // 重新投屏 = 新会话：新回调可再次上报一次
+        controller.castTo(tv)
+        controller.state.first { !it.casting }
+        val secondSession = relay.lastOnAdFiltered
+        assertTrue(secondSession != null)
+        assertTrue(secondSession !== firstSession)
+
+        secondSession!!(4)
+        secondSession(6)
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf(3, 4), events)
+
+        collector.cancel()
+    }
+
+    /**
      * 直投不启动中转代理，推给电视的仍是播放源原地址；成功后会通知代理停止，
      * 清掉可能残留的中转会话（没有运行时是空操作）。
      */
@@ -510,6 +686,7 @@ class CastControllerTest {
 
         controller.open()
         controller.discoveredState()
+        controller.selectMode(CastMode.Direct)
         controller.castTo(tv)
         val state = controller.state.first { !it.casting }
 

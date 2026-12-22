@@ -171,12 +171,27 @@ class PlayerChromePolicyTest {
     }
 
     @Test
-    fun castStopHintShowsForActiveHintsUnlessLockedOrOverlay() {
-        assertTrue(shouldShowCastStopHint(CastStopHint.Resumed, false, false))
-        assertTrue(shouldShowCastStopHint(CastStopHint.CanResume, false, false))
-        assertFalse(shouldShowCastStopHint(CastStopHint.None, false, false))
-        assertFalse(shouldShowCastStopHint(CastStopHint.Resumed, true, false))
-        assertFalse(shouldShowCastStopHint(CastStopHint.CanResume, false, true))
+    fun playerHintShowsForAnyHintUnlessLockedOrOverlay() {
+        // 仅停止投屏提示（恢复播放 / 可继续播放）
+        assertTrue(shouldShowPlayerHint(CastStopHint.Resumed, null, false, false))
+        assertTrue(shouldShowPlayerHint(CastStopHint.CanResume, null, false, false))
+        // 仅广告过滤计数提示
+        assertTrue(shouldShowPlayerHint(CastStopHint.None, 3, false, false))
+        // 两者同时存在：共用单一槽位，仍显示
+        assertTrue(shouldShowPlayerHint(CastStopHint.Resumed, 3, false, false))
+        assertTrue(shouldShowPlayerHint(CastStopHint.CanResume, 3, false, false))
+        // 无任何提示不显示
+        assertFalse(shouldShowPlayerHint(CastStopHint.None, null, false, false))
+        // 锁定隐藏（仅停止投屏 / 仅广告过滤 / 两者）
+        assertFalse(shouldShowPlayerHint(CastStopHint.Resumed, null, true, false))
+        assertFalse(shouldShowPlayerHint(CastStopHint.CanResume, null, true, false))
+        assertFalse(shouldShowPlayerHint(CastStopHint.None, 3, true, false))
+        assertFalse(shouldShowPlayerHint(CastStopHint.Resumed, 3, true, false))
+        // 覆盖层隐藏（仅停止投屏 / 仅广告过滤 / 两者）
+        assertFalse(shouldShowPlayerHint(CastStopHint.Resumed, null, false, true))
+        assertFalse(shouldShowPlayerHint(CastStopHint.CanResume, null, false, true))
+        assertFalse(shouldShowPlayerHint(CastStopHint.None, 3, false, true))
+        assertFalse(shouldShowPlayerHint(CastStopHint.Resumed, 3, false, true))
     }
 
     @Test

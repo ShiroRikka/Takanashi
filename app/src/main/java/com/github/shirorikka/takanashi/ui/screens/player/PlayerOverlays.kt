@@ -575,27 +575,40 @@ private val CAST_STOP_HINT_BACKGROUND = Color(0x99000000)
 private const val CAST_STOP_HINT_FADE_IN_MILLIS = 200
 private const val CAST_STOP_HINT_FADE_OUT_MILLIS = 300
 
+/** 轻提示胶囊展示的内容：停止投屏结果（已恢复播放 / 可继续播放）或广告过滤计数（两者共用单一槽位）。 */
+private sealed interface PlayerHintContent {
+    data class CastStop(val resumed: Boolean) : PlayerHintContent
+    data class AdFilter(val count: Int) : PlayerHintContent
+}
+
 /**
- * 轻提示胶囊（规格 §1.9）：停止投屏后顶部居中短暂展示，回答「本地现在能不能播」。
+ * 轻提示胶囊（规格 §1.9 / §2.8）：顶部居中短暂展示，停止投屏结果与广告过滤计数共用同一形态。
  * - 底 `0x99000000`、圆角 50、12sp 白、水平 16dp / 垂直 8dp；
  * - **不可点、不可关闭**（不加 clickable / 无手势）；
  * - 淡入 200ms / 淡出 300ms，`LocalReduceMotion` 为真时 0ms 直接切换；
- * - 文案 `cast_stopped_resumed`（已恢复播放）/ `cast_stopped_can_resume`（可继续播放），
- *   不区分主动停止与连接断开（有意简化）；
- * - `hint` 置为 [CastStopHint.None] 后保留最后内容淡出；显隐/清空时机由调用方按
- *   [com.github.shirorikka.takanashi.ui.player.shouldShowCastStopHint] 与覆盖层/锁定规则控制。
+ * - 文案：`cast_stopped_resumed`（已恢复播放）/ `cast_stopped_can_resume`（可继续播放），
+ *   或 `ad_filter_applied_hint`（已过滤 %1$d 个广告分片）；两者同传时广告过滤计数优先；
+ * - 两种提示都为空后保留最后内容淡出；显隐/清空时机由调用方按
+ *   [com.github.shirorikka.takanashi.ui.player.shouldShowPlayerHint] 与覆盖层/锁定/投屏 Sheet 规则控制。
  */
 @Composable
-internal fun PlayerCastStopHintCapsule(
-    hint: CastStopHint,
+internal fun PlayerHintCapsule(
+    castStopHint: CastStopHint,
+    adFilterHint: Int?,
     modifier: Modifier = Modifier,
 ) {
     val reduceMotion = LocalReduceMotion.current
-    var retained by remember { mutableStateOf(hint) }
-    SideEffect {
-        if (hint != CastStopHint.None) retained = hint
+    val current: PlayerHintContent? = when {
+        adFilterHint != null && adFilterHint > 0 -> PlayerHintContent.AdFilter(adFilterHint)
+        castStopHint == CastStopHint.Resumed -> PlayerHintContent.CastStop(resumed = true)
+        castStopHint == CastStopHint.CanResume -> PlayerHintContent.CastStop(resumed = false)
+        else -> null
     }
-    val visible = hint != CastStopHint.None
+    var retained by remember { mutableStateOf<PlayerHintContent?>(null) }
+    SideEffect {
+        if (current != null) retained = current
+    }
+    val visible = current != null
     val alpha by animateFloatAsState(
         targetValue = if (visible) 1f else 0f,
         animationSpec = tween(
@@ -609,19 +622,20 @@ internal fun PlayerCastStopHintCapsule(
         ),
         label = "PlayerCastStopHintFade",
     )
-    val content = if (visible) hint else retained
-    val textRes = when (content) {
-        CastStopHint.Resumed -> R.string.cast_stopped_resumed
-        CastStopHint.CanResume -> R.string.cast_stopped_can_resume
-        CastStopHint.None -> return
-    }
+    val content = current ?: retained ?: return
     if (!visible && alpha <= 0f) return
+    val text = when (content) {
+        is PlayerHintContent.CastStop -> stringResource(
+            if (content.resumed) R.string.cast_stopped_resumed else R.string.cast_stopped_can_resume,
+        )
+        is PlayerHintContent.AdFilter -> stringResource(R.string.ad_filter_applied_hint, content.count)
+    }
     Box(
         modifier = modifier.alpha(alpha),
         contentAlignment = Alignment.Center,
     ) {
         Text(
-            text = stringResource(textRes),
+            text = text,
             color = Color.White,
             fontSize = 12.sp,
             textAlign = TextAlign.Center,

@@ -73,7 +73,9 @@ import androidx.compose.ui.window.PopupProperties
 import com.github.shirorikka.takanashi.R
 import com.github.shirorikka.takanashi.data.cast.CastDevice
 import com.github.shirorikka.takanashi.data.user.UserData
+import com.github.shirorikka.takanashi.ui.cast.CastLogic
 import com.github.shirorikka.takanashi.ui.cast.CastMode
+import com.github.shirorikka.takanashi.ui.cast.CastModeNote
 import com.github.shirorikka.takanashi.ui.cast.CastUiState
 import com.github.shirorikka.takanashi.ui.player.PlayerGestureLogic
 import com.github.shirorikka.takanashi.ui.player.PlayerIcon
@@ -283,8 +285,9 @@ internal fun PlayerSidebarBackdrop(
 }
 
 /**
- * 播放设置面板（规格 §5.2）：音量滑杆、亮度滑杆、自动下一集三行，顺序固定、间距 12dp；
- * 无倍速记忆区块。滑杆为 M3 原生 `Slider`，音量/亮度真源在 `PlayerUiState`（与手势 HUD 共用）。
+ * 播放设置面板（规格 §5.2）：音量滑杆、亮度滑杆、自动下一集、广告过滤四行，顺序固定、间距 12dp；
+ * 无倍速记忆区块。滑杆为 M3 原生 `Slider`，音量/亮度真源在 `PlayerUiState`（与手势 HUD 共用）；
+ * 广告过滤开关顺序在自动下一集之后，绑定全局单一真源（切换由控制器即时重载本机媒体源）。
  */
 @Composable
 internal fun PlayerSettingsPanel(
@@ -293,9 +296,11 @@ internal fun PlayerSettingsPanel(
     volume: Float,
     brightness: Float,
     autoNextEpisode: Boolean,
+    adFilterEnabled: Boolean,
     onVolumeChange: (Float) -> Unit,
     onBrightnessChange: (Float) -> Unit,
     onAutoNextChange: (Boolean) -> Unit,
+    onAdFilterChange: (Boolean) -> Unit,
     onClose: () -> Unit,
 ) {
     PlayerPanelScaffold(
@@ -309,9 +314,11 @@ internal fun PlayerSettingsPanel(
             volume = volume,
             brightness = brightness,
             autoNextEpisode = autoNextEpisode,
+            adFilterEnabled = adFilterEnabled,
             onVolumeChange = onVolumeChange,
             onBrightnessChange = onBrightnessChange,
             onAutoNextChange = onAutoNextChange,
+            onAdFilterChange = onAdFilterChange,
         )
     }
 }
@@ -321,9 +328,11 @@ private fun SettingsPanelContent(
     volume: Float,
     brightness: Float,
     autoNextEpisode: Boolean,
+    adFilterEnabled: Boolean,
     onVolumeChange: (Float) -> Unit,
     onBrightnessChange: (Float) -> Unit,
     onAutoNextChange: (Boolean) -> Unit,
+    onAdFilterChange: (Boolean) -> Unit,
 ) {
     val volumeDescription = stringResource(R.string.player_volume)
     val brightnessDescription = stringResource(R.string.player_brightness)
@@ -400,6 +409,30 @@ private fun SettingsPanelContent(
             Switch(
                 checked = autoNextEpisode,
                 onCheckedChange = onAutoNextChange,
+            )
+        }
+        // 广告过滤：两行文字 + Switch（顺序在自动下一集之后）；切换委托单一真源并经控制器即时生效
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(R.string.ad_filter_title),
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = stringResource(R.string.ad_filter_summary),
+                    fontSize = 11.5.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(
+                checked = adFilterEnabled,
+                onCheckedChange = onAdFilterChange,
             )
         }
     }
@@ -583,13 +616,15 @@ private fun PanelEpisodeCell(
  * 关闭键 CD `cast_close`。
  * - 投屏中：顶部状态行（`cast_status` + 方式徽标）、底部动作区（`cast_recast` 仅
  *   `needsRecast` 时出现 + `cast_stop`），设备列表照常可点换目标；不再展示 `cast_stale_hint`；
- * - 未投屏：方式胶囊行 + 方式说明 + 设备列表（搜索中 / 无设备可重试 / 失败提示）。
+ * - 未投屏：方式胶囊行 + 方式说明 + 设备列表（搜索中 / 无设备可重试 / 失败提示）；
+ *   方式胶囊不默认选中，未选方式时说明区提示先选择投屏方式。
  */
 @Composable
 internal fun PlayerCastSheet(
     visible: Boolean,
     sidebar: Boolean,
     cast: CastUiState,
+    adFilterEnabled: Boolean,
     onModeSelect: (CastMode) -> Unit,
     onSelectDevice: (CastDevice) -> Unit,
     onRediscover: () -> Unit,
@@ -606,6 +641,7 @@ internal fun PlayerCastSheet(
     ) {
         CastSheetContent(
             cast = cast,
+            adFilterEnabled = adFilterEnabled,
             onModeSelect = onModeSelect,
             onSelectDevice = onSelectDevice,
             onRediscover = onRediscover,
@@ -618,6 +654,7 @@ internal fun PlayerCastSheet(
 @Composable
 private fun CastSheetContent(
     cast: CastUiState,
+    adFilterEnabled: Boolean,
     onModeSelect: (CastMode) -> Unit,
     onSelectDevice: (CastDevice) -> Unit,
     onRediscover: () -> Unit,
@@ -680,15 +717,26 @@ private fun CastSheetContent(
                     }
                 }
             }
+            val note = CastLogic.modeNote(cast.mode, adFilterEnabled)
+            // 未选方式就点设备后强调「请先选择投屏方式」提示
+            val emphasized = note is CastModeNote.Unselected && cast.modeUnselectedHint
             Surface(
                 shape = MaterialTheme.shapes.small,
-                color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if (emphasized) {
+                    MaterialTheme.colorScheme.secondaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerHighest
+                },
+                contentColor = if (emphasized) {
+                    MaterialTheme.colorScheme.onSecondaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
                 tonalElevation = 0.dp,
                 shadowElevation = 0.dp,
             ) {
                 Text(
-                    text = stringResource(cast.mode.noteRes()),
+                    text = note.text(),
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -795,10 +843,19 @@ internal fun CastMode.labelRes(): Int = when (this) {
     CastMode.Relay -> R.string.cast_mode_relay
 }
 
-/** 面板里选中该模式时展示的说明/代价提示。 */
-private fun CastMode.noteRes(): Int = when (this) {
-    CastMode.Direct -> R.string.cast_direct_note
-    CastMode.Relay -> R.string.cast_relay_note
+/** 方式说明区文案：未选方式提示先选择；直投在开启广告过滤时追加「直投不经过手机」附注。 */
+@Composable
+private fun CastModeNote.text(): String = when (this) {
+    CastModeNote.Unselected -> stringResource(R.string.cast_mode_unselected_hint)
+    is CastModeNote.Direct -> {
+        val direct = stringResource(R.string.cast_direct_note)
+        if (showNoFilterNote) {
+            direct + "\n" + stringResource(R.string.cast_direct_no_filter_note)
+        } else {
+            direct
+        }
+    }
+    CastModeNote.Relay -> stringResource(R.string.cast_relay_note)
 }
 
 /** 投屏设备行：`tv` 20dp 装饰图标（CD null）+ 名称 + IP；正在投出该设备时尾部转圈。 */
@@ -941,18 +998,21 @@ internal fun PlayerSpeedPopup(
 
 /**
  * 「更多」Popup（规格 §5.4）：与倍速 Popup 同一几何；固定行序
- * 倍速（`倍速 1X`）→ 选集/换源 → 投屏 → 设置，只列实际迁入项；
+ * 倍速（`倍速 1X`）→ 选集/换源 → 投屏 → 设置 → 广告过滤（无条件追加在末尾，只列实际迁入项）；
  * 行 = 18dp 装饰图标（CD null）+ 文字 13sp + 可选选中勾；点击关闭并执行对应入口。
+ * 广告过滤行沿用选中样式：开启时 `primaryContainer` 底 + 右侧勾 + `selected` 语义。
  */
 @Composable
 internal fun PlayerMorePopup(
     overflow: PlayerOverflow,
     speedLabel: String,
+    adFilterEnabled: Boolean,
     onDismissRequest: () -> Unit,
     onSpeedClick: () -> Unit,
     onEpisodesClick: () -> Unit,
     onCastClick: () -> Unit,
     onSettingsClick: () -> Unit,
+    onAdFilterClick: () -> Unit,
 ) {
     val density = LocalDensity.current
     val positionProvider = remember(density) { PlayerAnchoredPopupPositionProvider(density) }
@@ -1002,6 +1062,13 @@ internal fun PlayerMorePopup(
                         onClick = onSettingsClick,
                     )
                 }
+                // 广告过滤：只要「更多」Popup 出现即追加在「设置」之后（不新增 PlayerOverflow 字段）
+                PlayerPopupRow(
+                    label = stringResource(R.string.ad_filter_title),
+                    leadingIcon = PlayerIconKind.FilterAlt,
+                    isSelected = adFilterEnabled,
+                    onClick = onAdFilterClick,
+                )
             }
         }
     }

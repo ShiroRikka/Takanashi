@@ -4,6 +4,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import com.github.shirorikka.takanashi.data.detail.PlayLine
+import com.github.shirorikka.takanashi.data.user.AdFilterPreference
 import com.github.shirorikka.takanashi.data.user.InMemoryUserDataStore
 import com.github.shirorikka.takanashi.data.user.PlayRecord
 import com.github.shirorikka.takanashi.data.user.PlayProgress
@@ -19,6 +20,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -63,19 +65,62 @@ import kotlinx.coroutines.launch
  * @param scope 读取/写入偏好的协程作用域；生产由 Activity 注入主线程作用域，
  *   确保对播放器的调用发生在 ExoPlayer 的 applicaton 线程上。
  * @param nowMillis 当前时间（毫秒），用于记录更新时间与周期保存节流；测试可注入假时钟。
+ * @param adFilterPreference 广告过滤全局开关的单一真源（须由调用方显式注入，避免绕过共享实例）；
+ *   状态同步观察其 `enabled` 流，本机解析器经 [adFilterEnabled] 实时读取开关；
+ *   投屏 Sheet 直投说明据此追加附注。
  */
 class PlayerController(
     private val castController: CastController,
     private val userDataStore: UserDataStore = InMemoryUserDataStore(),
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
     private val nowMillis: () -> Long = { System.currentTimeMillis() },
+    private val adFilterPreference: AdFilterPreference,
 ) {
+
+    /** 广告过滤开关（与设置页、中转投屏共用的单一真源）：状态同步观察其 `enabled` 流；
+     *  投屏 Sheet 在直投说明旁追加「直投不经过手机」附注。 */
+    val adFilterEnabled: StateFlow<Boolean> = adFilterPreference.enabled
 
     private val _state = MutableStateFlow(PlayerUiState())
     val state: StateFlow<PlayerUiState> = _state.asStateFlow()
 
     private var player: Player? = null
     private var lastMediaUrl: String? = null
+
+    /**
+     * 媒体加载代号：每次 [loadCurrent] 实际下发 [MediaItem] 时递增（规格 §2.8）。
+     * 本机解析器在创建媒体源时捕获该代号并随过滤结果回调，用于丢弃旧加载的迟到回调
+     * 与同一代号内的重复提示。
+     */
+    @Volatile
+    private var loadGeneration = 0L
+
+    /** 对外可读的媒体加载代号（供 media3 适配层在创建媒体源时捕获）。 */
+    val mediaLoadGeneration: Long get() = loadGeneration
+
+    /** 已提示过的最大加载代号：每个代号最多提示一次（播放列表刷新不重复刷屏）。 */
+    @Volatile
+    private var lastHintedLoadGeneration = -1L
+
+    init {
+        // 观察单一真源：设置页切换开关后播放页状态同步（本机重载由后续入口负责）
+        scope.launch {
+            adFilterPreference.enabled.collect { enabled ->
+                _state.update { PlayerLogic.setAdFilterEnabled(it, enabled) }
+            }
+        }
+        // 中转投屏：代理侧处理播放列表时过滤掉分片的结果（CastController 已按每次投屏会话
+        // 去重，每会话至多一次 count > 0）走同一轻提示槽位；只观察开关状态变化不会触发重投。
+        // 与媒体加载代号无关，不经过本机解析器的代号去重；构造即收集，避免错过早到事件。
+        scope.launch {
+            castController.adFilteredEvents.collect { count ->
+                if (count > 0) {
+                    _state.update { PlayerLogic.showAdFilterHint(it, count) }
+                }
+            }
+        }
+    }
+
     /** 用户本次会话是否已手动改过倍速：冷启动迟到的持久化旧值不能覆盖新选择。 */
     private var speedChosenByUser = false
     /** 用户本次会话是否已手动改过自动下一集开关：同样不让迟到的旧值覆盖。 */
@@ -92,6 +137,10 @@ class PlayerController(
     private var lastPersistedRecord: PlayRecord? = null
     /** 播放中周期保存的节流计时起点（最近一次周期保存/开始播放的时刻）。 */
     private var lastPeriodicSaveAtMs: Long? = null
+    /** 广告过滤开关触发的本机媒体源重载进行中：重建后的瞬时 0 进度不写入播放记录。 */
+    private var reloadingForAdFilter = false
+    /** 本次广告过滤重载在 READY 并 seek 回原位置后是否继续播放（切换前是否在播）。 */
+    private var resumePlaybackAfterAdFilterReload = false
 
     private val playerListener = object : Player.Listener {
         override fun onPlayerError(error: PlaybackException) {
@@ -123,6 +172,7 @@ class PlayerController(
             }
             if (playbackState == Player.STATE_READY) {
                 applyPendingSeekIfReady()
+                finishAdFilterReloadIfReady()
             }
         }
 
@@ -160,6 +210,7 @@ class PlayerController(
     ) {
         val currentSpeed = _state.value.speed
         val currentAutoNext = _state.value.autoNextEpisode
+        val currentAdFilterEnabled = _state.value.adFilterEnabled
         val initial = PlayerUiState.from(lines)
         val onLine = PlayerLogic.selectLine(initial, lineIndex)
         // 先清掉初始选中的第 0 集，再按用户点选的下标选集（越界时 selectEpisode 忽略）
@@ -169,6 +220,7 @@ class PlayerController(
         ).copy(
             speed = currentSpeed,
             autoNextEpisode = currentAutoNext,
+            adFilterEnabled = currentAdFilterEnabled,
             locked = false,
             controlsVisible = true,
             phase = PlayerPhase.Inline,
@@ -179,6 +231,7 @@ class PlayerController(
             castActive = castController.state.value.castConnected,
             wasPlayingBeforeCast = false,
             castStopHint = CastStopHint.None,
+            adFilterHint = null,
         )
         movieInfo = movie?.normalizedOrNull()
         lastPersistedRecord = null
@@ -229,6 +282,8 @@ class PlayerController(
      * 等待用户决定是否切换线路。全部线路失败时置 allLinesFailed。
      */
     fun onPlaybackFailed() {
+        // 广告过滤重载期间出错时 READY 不会到达：清掉重载抑制标志，失败后仍可保存进度
+        resetAdFilterReload()
         _state.value = PlayerLogic.markCurrentLineFailed(_state.value)
         if (_state.value.allLinesFailed) player?.stop()
     }
@@ -236,7 +291,7 @@ class PlayerController(
     /** 用户点击"重试当前集"：清错误态并按当前线路/集从头重新加载（不切换线路）。 */
     fun retryCurrent() {
         val current = _state.value
-        _state.value = PlayerLogic.dismissCastStopHint(
+        _state.value = PlayerLogic.dismissPlayerHint(
             current.copy(showError = false, allLinesFailed = false).resetPlaybackProgress(),
         )
         clearPendingResume()
@@ -245,7 +300,7 @@ class PlayerController(
 
     /** 用户点击"重试并切换线路"：切到下一条未失败线路并重新加载。 */
     fun retryAndSwitchLine() {
-        _state.value = PlayerLogic.dismissCastStopHint(PlayerLogic.retryAndSwitchLine(_state.value))
+        _state.value = PlayerLogic.dismissPlayerHint(PlayerLogic.retryAndSwitchLine(_state.value))
         if (_state.value.allLinesFailed) {
             // 全部线路失败：没有可重试的地址，停播并保留明确失败提示
             player?.stop()
@@ -268,7 +323,7 @@ class PlayerController(
      */
     private fun handlePlaybackEnded() {
         val outcome = PlayerLogic.onPlaybackEnded(_state.value)
-        _state.value = PlayerLogic.dismissCastStopHint(outcome.state)
+        _state.value = PlayerLogic.dismissPlayerHint(outcome.state)
         when (outcome) {
             is PlaybackEndOutcome.AutoAdvance -> {
                 clearPendingResume()
@@ -289,7 +344,7 @@ class PlayerController(
      * 播放记录同步重置为当前集位置 0、未完成，再次播完仍按当前自动下一集开关处理。
      */
     fun replay() {
-        _state.value = PlayerLogic.dismissCastStopHint(PlayerLogic.replay(_state.value))
+        _state.value = PlayerLogic.dismissPlayerHint(PlayerLogic.replay(_state.value))
         clearPendingResume()
         resetProgressRecord()
         lastPeriodicSaveAtMs = nowMillis()
@@ -314,7 +369,7 @@ class PlayerController(
         val line = current.currentLine ?: return
         if (line.episodeAt(episodeIndex) == null) return
         if (episodeIndex == current.episodeIndex && !current.showError) return
-        _state.value = PlayerLogic.dismissCastStopHint(
+        _state.value = PlayerLogic.dismissPlayerHint(
             PlayerLogic.closePanel(PlayerLogic.selectEpisode(current, episodeIndex)),
         )
         clearPendingResume()
@@ -334,7 +389,7 @@ class PlayerController(
         val line = current.lines.getOrNull(lineIndex) ?: return
         if (line.episodes.isEmpty()) return
         if (lineIndex == current.lineIndex) return
-        _state.value = PlayerLogic.dismissCastStopHint(PlayerLogic.selectLine(current, lineIndex))
+        _state.value = PlayerLogic.dismissPlayerHint(PlayerLogic.selectLine(current, lineIndex))
         clearPendingResume()
         resetProgressRecord()
         notifyCastMedia()
@@ -351,7 +406,7 @@ class PlayerController(
             if (target.isPlaying) pauseAndSaveProgress(target)
             return
         }
-        _state.update { PlayerLogic.dismissCastStopHint(it) }
+        _state.update { PlayerLogic.dismissPlayerHint(it) }
         if (target.isPlaying) {
             pauseAndSaveProgress(target)
             return
@@ -378,7 +433,7 @@ class PlayerController(
     /** 拖动进度条到指定毫秒；收敛到 0..当前总时长后交给播放器。用户手动定位后不再应用待续播位置。 */
     fun seekTo(positionMs: Long) {
         val target = player ?: return
-        clearPendingResume()
+        clearPendingResume(keepAdFilterReload = true)
         val duration = _state.value.durationMs
         val clamped = if (duration > 0L) positionMs.coerceIn(0L, duration) else positionMs.coerceAtLeast(0L)
         target.seekTo(clamped)
@@ -564,34 +619,138 @@ class PlayerController(
                     lastPeriodicSaveAtMs = nowMillis()
                 } else {
                     // 没有绑定播放器时无法真正恢复播放，退回"可继续播放"提示
-                    _state.update { it.copy(isPlaying = false, castStopHint = CastStopHint.CanResume) }
+                    _state.update {
+                        it.copy(
+                            isPlaying = false,
+                            castStopHint = CastStopHint.CanResume,
+                            adFilterHint = null,
+                        )
+                    }
                 }
             }
         }
     }
 
-    /** 清除停止投屏后的提示（用户已操作或 UI 自动消失计时到点）。 */
+    /** 清除停止投屏后的提示（UI 3s 自动消失计时到点）；只清停止投屏提示，不动广告过滤提示。 */
     fun dismissCastStopHint() {
         _state.update { PlayerLogic.dismissCastStopHint(it) }
     }
 
     /**
+     * 切换广告过滤开关（入口见播放设置浮层与「更多」Popup）：委托单一真源
+     * [AdFilterPreference.setEnabled] 立即同步所有入口与持久化，并更新播放页状态。
+     *
+     * 本机播放中（已绑定播放器且未投屏）切换立即生效：记录切换前位置与是否在播，
+     * 重建当前媒体源（[loadCurrent] 的 reload 分支）并在 READY 时 seek 回原位置；
+     * 原在播继续播、原暂停保持暂停；重载期间的瞬时 0 进度不写入播放记录。
+     * 投屏中（直投/中转）只更新开关，只影响后续拉取或重新投屏，不自动重投、不重载本地；
+     * 没有绑定播放器时只更新开关。
+     */
+    fun setAdFilterEnabled(enabled: Boolean) {
+        val changed = adFilterPreference.enabled.value != enabled
+        adFilterPreference.setEnabled(enabled)
+        _state.update { PlayerLogic.setAdFilterEnabled(it, enabled) }
+        if (!changed) return
+        reloadLocalMediaForAdFilter()
+    }
+
+    /** 广告过滤开关变化后立即重建本机当前媒体源并安排恢复原位置与播放态。 */
+    private fun reloadLocalMediaForAdFilter() {
+        val current = _state.value
+        // 投屏中（直投/中转）只影响后续拉取或重新投屏：不自动重投、不重载本地
+        if (current.castActive) return
+        val target = player ?: return
+        val resumePlayback = if (reloadingForAdFilter) {
+            // 连续切换（上一次重载尚未 READY）：沿用切换前的播放意图
+            resumePlaybackAfterAdFilterReload
+        } else {
+            current.isPlaying || current.buffering || target.isPlaying
+        }
+        val rawPosition = target.currentPosition
+        val positionMs = if (rawPosition > 0L) rawPosition else current.positionMs
+        if (positionMs > 0L) {
+            // 重新加载后 READY 时 seek 回原位置；作废迟到的续播查询结果以免覆盖本次位置
+            cancelResumeLookup()
+            pendingSeekMs = positionMs
+        }
+        reloadingForAdFilter = true
+        resumePlaybackAfterAdFilterReload = resumePlayback
+        loadCurrent(reload = true, startPlaying = resumePlayback)
+    }
+
+    /** 清除全部轻提示（覆盖层出现或投屏 Sheet 打开）：广告过滤提示与停止投屏提示一并清空。 */
+    fun dismissPlayerHint() {
+        _state.update { PlayerLogic.dismissPlayerHint(it) }
+    }
+
+    /** 清除广告过滤轻提示（UI 2.5s 自动消失计时到点）；不影响停止投屏提示。 */
+    fun dismissAdFilterHint() {
+        _state.update { PlayerLogic.dismissAdFilterHint(it) }
+    }
+
+    /**
+     * 本机解析器的广告过滤结果回调（规格 §2.8）：仅接受当前媒体加载代号且 `count > 0`；
+     * 旧代号（已被新的 [MediaItem] 下发作废）与重复代号忽略，每个加载代号最多提示一次
+     * （同一加载内的播放列表刷新不重复刷屏）。
+     */
+    fun onAdFiltered(generation: Long, count: Int) {
+        if (count <= 0 || generation <= 0L) return
+        if (generation != loadGeneration) return
+        if (generation <= lastHintedLoadGeneration) return
+        lastHintedLoadGeneration = generation
+        _state.update { PlayerLogic.showAdFilterHint(it, count) }
+    }
+
+    /**
      * 打开投屏 Sheet（规格 §1.3 / §1.9 / §9.2）：所有 UI 入口共用。
-     * 先清空停止投屏轻提示，再让 [castController] 展开面板并发现设备。
+     * 先清空轻提示（广告过滤计数提示与停止投屏提示），再让 [castController] 展开面板并发现设备。
      */
     fun openCastSheet() {
-        dismissCastStopHint()
+        dismissPlayerHint()
         castController.open()
     }
 
     // ---- 断点续播与播放记录（issue #34） ----
 
-    /** 作废待应用的续播位置与进行中的查询（切集/换线/结束推进/重播/手动 seek/退出时调用）。 */
-    private fun clearPendingResume() {
+    /**
+     * 作废待应用的续播位置与进行中的查询（切集/换线/结束推进/重播/手动 seek/退出时调用）。
+     *
+     * @param keepAdFilterReload 手动 seek 时保留进行中的广告过滤重载状态：只清用户
+     *   定位前的待应用位置，重载完成后的播放意图仍按切换时记录。
+     */
+    private fun clearPendingResume(keepAdFilterReload: Boolean = false) {
         pendingSeekMs = null
+        cancelResumeLookup()
+        if (!keepAdFilterReload) resetAdFilterReload()
+    }
+
+    /** 作废进行中的续播记录查询；返回前代已变化或任务取消，迟到的结果被忽略。 */
+    private fun cancelResumeLookup() {
         resumeGeneration++
         resumeLookupJob?.cancel()
         resumeLookupJob = null
+    }
+
+    private fun resetAdFilterReload() {
+        reloadingForAdFilter = false
+        resumePlaybackAfterAdFilterReload = false
+    }
+
+    /**
+     * 广告过滤重载的新媒体源 READY 且已 seek 回原位置：恢复切换前的播放意图——
+     * 原在播继续播；原暂停不额外操作（[loadCurrent] 重载时已把 `playWhenReady` 设为 false，
+     * 若重载缓冲期间用户主动点播放，不覆盖用户操作，保持其播放态）。
+     */
+    private fun finishAdFilterReloadIfReady() {
+        if (!reloadingForAdFilter) return
+        reloadingForAdFilter = false
+        val shouldResume = resumePlaybackAfterAdFilterReload
+        resumePlaybackAfterAdFilterReload = false
+        if (!shouldResume) return
+        val target = player ?: return
+        target.play()
+        lastPeriodicSaveAtMs = nowMillis()
+        _state.update { PlayerLogic.setPlaying(it, true) }
     }
 
     /**
@@ -713,6 +872,8 @@ class PlayerController(
      * 播放器尚未就绪且没有可用进度时跳过保存，保留已有记录（见 [capturePlayback]）。
      */
     private fun saveCurrentProgress(ended: Boolean = false) {
+        // 广告过滤重载期间媒体源刚重建、位置瞬时归零：不把 0 进度写入播放记录
+        if (reloadingForAdFilter && !ended) return
         val position = currentPlaybackPosition() ?: return
         val (positionMs, durationMs) = capturePlayback(ended) ?: return
         persistRecord(position, positionMs, durationMs, ended = ended, reset = false)
@@ -832,7 +993,7 @@ class PlayerController(
      * @param reload true 表示同一地址也要重建媒体源（用于重试失败的地址）。
      *   地址未变化且不强制重建时只恢复播放，避免无谓重连。
      */
-    private fun loadCurrent(reload: Boolean = false) {
+    private fun loadCurrent(reload: Boolean = false, startPlaying: Boolean? = null) {
         val target = player ?: return
         val rawUrl = _state.value.currentEpisode?.url
         val url = rawUrl?.let(PlaybackUrls::resolve)
@@ -841,13 +1002,16 @@ class PlayerController(
             lastMediaUrl = null
             return
         }
-        // 投屏期间只准备新媒体、不启动本地播放；停止投屏后由 onCastActiveChanged 恢复
-        val playWhenReady = !_state.value.castActive
+        // 投屏期间只准备新媒体、不启动本地播放；停止投屏后由 onCastActiveChanged 恢复。
+        // startPlaying 供广告过滤重载按切换前的播放/暂停意图设置（默认按未投屏即播）
+        val playWhenReady = startPlaying ?: !_state.value.castActive
         if (!reload && url == lastMediaUrl) {
             target.playWhenReady = playWhenReady
             return
         }
         lastMediaUrl = url
+        // 每次实际下发 MediaItem 递增加载代号（先递增，工厂在 setMediaItem 内创建媒体源时捕获新代号）
+        loadGeneration++
         // mediaId 同步为播放地址，便于在测试与调试中识别当前下发的媒体
         val item = MediaItem.Builder()
             .setUri(url)

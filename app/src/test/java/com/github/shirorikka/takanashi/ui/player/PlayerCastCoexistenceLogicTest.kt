@@ -5,7 +5,10 @@ import com.github.shirorikka.takanashi.data.cast.DlnaCastApi
 import com.github.shirorikka.takanashi.data.cast.RelayProxy
 import com.github.shirorikka.takanashi.data.detail.Episode
 import com.github.shirorikka.takanashi.data.detail.PlayLine
+import com.github.shirorikka.takanashi.data.user.AdFilterPreference
+import com.github.shirorikka.takanashi.data.user.InMemoryUserDataStore
 import com.github.shirorikka.takanashi.ui.cast.CastController
+import com.github.shirorikka.takanashi.ui.cast.CastMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
@@ -197,8 +200,19 @@ class PlayerCastCoexistenceLogicTest {
     }
 
     private class FakeRelayProxy : RelayProxy {
-        override suspend fun proxyUrlFor(mediaUrl: String): String? = null
+        override suspend fun proxyUrlFor(mediaUrl: String, onAdFiltered: ((Int) -> Unit)?): String? = null
         override fun stop() = Unit
+    }
+
+    private fun kotlinx.coroutines.test.TestScope.newPlayerController(cast: CastController): PlayerController {
+        val store = InMemoryUserDataStore()
+        val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
+        return PlayerController(
+            castController = cast,
+            userDataStore = store,
+            scope = scope,
+            adFilterPreference = AdFilterPreference(store, scope),
+        )
     }
 
     private fun kotlinx.coroutines.test.TestScope.newCastController(api: DlnaCastApi): CastController =
@@ -237,10 +251,11 @@ class PlayerCastCoexistenceLogicTest {
     fun castChipClickRecastsWhenNeedsRecastAndOpensSheetOtherwise() = runTest {
         val api = FakeDlnaCastApi(devices = listOf(tv))
         val cast = newCastController(api)
-        val player = PlayerController(cast)
+        val player = newPlayerController(cast)
         player.start(listOf(lineA), lineIndex = 0, episodeIndex = 0)
         cast.open()
         cast.state.first { !it.discovering }
+        cast.selectMode(CastMode.Direct)
         cast.castTo(tv)
         val casted = cast.state.first { !it.casting }
         assertFalse(casted.needsRecast)
@@ -270,10 +285,11 @@ class PlayerCastCoexistenceLogicTest {
     fun openingCastSheetClearsStopHintAndStoppingResetsCastActive() = runTest {
         val api = FakeDlnaCastApi(devices = listOf(tv))
         val cast = newCastController(api)
-        val player = PlayerController(cast)
+        val player = newPlayerController(cast)
         player.start(listOf(lineA), lineIndex = 0, episodeIndex = 0)
         cast.open()
         cast.state.first { !it.discovering }
+        cast.selectMode(CastMode.Direct)
         cast.castTo(tv)
         cast.state.first { !it.casting }
 

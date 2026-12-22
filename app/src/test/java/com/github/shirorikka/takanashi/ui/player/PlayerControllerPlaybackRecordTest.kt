@@ -7,6 +7,7 @@ import com.github.shirorikka.takanashi.data.cast.DlnaCastApi
 import com.github.shirorikka.takanashi.data.cast.RelayProxy
 import com.github.shirorikka.takanashi.data.detail.Episode
 import com.github.shirorikka.takanashi.data.detail.PlayLine
+import com.github.shirorikka.takanashi.data.user.AdFilterPreference
 import com.github.shirorikka.takanashi.data.user.InMemoryUserDataStore
 import com.github.shirorikka.takanashi.data.user.PlayRecord
 import com.github.shirorikka.takanashi.data.user.PlayProgress
@@ -134,7 +135,7 @@ class PlayerControllerPlaybackRecordTest {
                 override suspend fun idle() = Unit
             },
             relayProxy = object : RelayProxy {
-                override suspend fun proxyUrlFor(mediaUrl: String): String? = null
+                override suspend fun proxyUrlFor(mediaUrl: String, onAdFiltered: ((Int) -> Unit)?): String? = null
                 override fun stop() = Unit
             },
             scope = scope,
@@ -142,6 +143,7 @@ class PlayerControllerPlaybackRecordTest {
         userDataStore = store,
         scope = scope,
         nowMillis = { clock.now },
+        adFilterPreference = AdFilterPreference(store, scope),
     )
 
     private suspend fun CountingStore.record(): PlayRecord = read().playRecords.single()

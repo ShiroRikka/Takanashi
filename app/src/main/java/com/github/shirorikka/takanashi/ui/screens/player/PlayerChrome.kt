@@ -330,6 +330,7 @@ internal fun PlayerBottomBar(
     onMoreEpisodesClick: () -> Unit,
     onMoreCastClick: () -> Unit,
     onMoreSettingsClick: () -> Unit,
+    onMoreAdFilterClick: () -> Unit,
     onOpenPanel: () -> Unit,
     onToggleFullscreen: () -> Unit,
     modifier: Modifier = Modifier,
@@ -425,11 +426,13 @@ internal fun PlayerBottomBar(
                         PlayerMorePopup(
                             overflow = overflow,
                             speedLabel = speedLabel,
+                            adFilterEnabled = state.adFilterEnabled,
                             onDismissRequest = onMoreDismiss,
                             onSpeedClick = onMoreSpeedClick,
                             onEpisodesClick = onMoreEpisodesClick,
                             onCastClick = onMoreCastClick,
                             onSettingsClick = onMoreSettingsClick,
+                            onAdFilterClick = onMoreAdFilterClick,
                         )
                     }
                 }

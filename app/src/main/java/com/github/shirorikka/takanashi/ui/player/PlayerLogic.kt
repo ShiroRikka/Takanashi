@@ -35,6 +35,10 @@ import com.github.shirorikka.takanashi.ui.history.formatPlaybackClock
  * @param brightness 窗口亮度（[PlayerGestureLogic.MIN_BRIGHTNESS]..1）；`Float.NaN` 表示
  *   未手动调过、跟随系统。
  * @param hasRenderedFirstFrame 当前媒体是否已渲染首帧（换集/换线/重试/重播时清零）。
+ * @param adFilterEnabled 广告过滤开关（来自 [com.github.shirorikka.takanashi.data.user.AdFilterPreference]
+ *   单一真源的当前值，随其 `enabled` 流同步）。
+ * @param adFilterHint 广告过滤轻提示计数（删除的广告分片数）；与 [castStopHint] 共用单一槽位，
+ *   null 表示无提示。
  */
 data class PlayerUiState(
     val lines: List<PlayLine> = emptyList(),
@@ -61,6 +65,8 @@ data class PlayerUiState(
     val volume: Float = 1f,
     val brightness: Float = Float.NaN,
     val hasRenderedFirstFrame: Boolean = false,
+    val adFilterEnabled: Boolean = UserData.DEFAULT_AD_FILTER_ENABLED,
+    val adFilterHint: Int? = null,
 ) {
     val currentLine: PlayLine? get() = lineIndex?.let { lines.getOrNull(it) }
 
@@ -327,6 +333,7 @@ object PlayerLogic {
                     isPlaying = false,
                     buffering = false,
                     castStopHint = CastStopHint.None,
+                    adFilterHint = null,
                 ),
                 localAction = CastLocalAction.Pause,
             )
@@ -341,14 +348,42 @@ object PlayerLogic {
                 wasPlayingBeforeCast = false,
                 isPlaying = shouldResume,
                 castStopHint = if (shouldResume) CastStopHint.Resumed else CastStopHint.CanResume,
+                adFilterHint = null,
             ),
             localAction = if (shouldResume) CastLocalAction.Resume else CastLocalAction.None,
         )
     }
 
-    /** 清除停止投屏后的提示（用户已操作或提示自动消失）。 */
+    /** 清除停止投屏后的提示（用户已操作或提示自动消失）；只清停止投屏提示，不动广告过滤提示。 */
     fun dismissCastStopHint(state: PlayerUiState): PlayerUiState =
         if (state.castStopHint == CastStopHint.None) state else state.copy(castStopHint = CastStopHint.None)
+
+    /** 更新广告过滤开关状态（偏好持久化与本机重载由控制器负责）。 */
+    fun setAdFilterEnabled(state: PlayerUiState, enabled: Boolean): PlayerUiState =
+        state.copy(adFilterEnabled = enabled)
+
+    /**
+     * 显示广告过滤轻提示（规格 §2.8）：`count <= 0` 不提示（原样返回）；
+     * 写入计数并清空同一槽位的停止投屏提示。
+     */
+    fun showAdFilterHint(state: PlayerUiState, count: Int): PlayerUiState =
+        if (count <= 0) {
+            state
+        } else {
+            state.copy(adFilterHint = count, castStopHint = CastStopHint.None)
+        }
+
+    /** 清除全部轻提示：广告过滤计数提示与停止投屏提示共用单一槽位。 */
+    fun dismissPlayerHint(state: PlayerUiState): PlayerUiState =
+        if (state.castStopHint == CastStopHint.None && state.adFilterHint == null) {
+            state
+        } else {
+            state.copy(castStopHint = CastStopHint.None, adFilterHint = null)
+        }
+
+    /** 只清除广告过滤轻提示（2.5s 计时到点或内部清理），不影响停止投屏提示。 */
+    fun dismissAdFilterHint(state: PlayerUiState): PlayerUiState =
+        if (state.adFilterHint == null) state else state.copy(adFilterHint = null)
 
     // ---- 播放结束 / 自动下一集 ----
 
