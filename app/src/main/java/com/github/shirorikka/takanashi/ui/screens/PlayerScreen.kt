@@ -71,6 +71,7 @@ import com.github.shirorikka.takanashi.ui.cast.CastController
 import com.github.shirorikka.takanashi.ui.cast.CastMode
 import com.github.shirorikka.takanashi.ui.cast.CastPermissions
 import com.github.shirorikka.takanashi.ui.cast.NotificationPermissionPolicy
+import com.github.shirorikka.takanashi.ui.player.AdFilterMediaSourceFactory
 import com.github.shirorikka.takanashi.ui.player.AutoHideInputs
 import com.github.shirorikka.takanashi.ui.player.BackAction
 import com.github.shirorikka.takanashi.ui.player.CastStopHint
@@ -92,15 +93,14 @@ import com.github.shirorikka.takanashi.ui.player.resolvePanelWidthDp
 import com.github.shirorikka.takanashi.ui.player.shouldAutoHide
 import com.github.shirorikka.takanashi.ui.player.shouldShowBuffering
 import com.github.shirorikka.takanashi.ui.player.shouldShowCastChip
-import com.github.shirorikka.takanashi.ui.player.shouldShowCastStopHint
 import com.github.shirorikka.takanashi.ui.player.shouldShowCentralPlayKey
+import com.github.shirorikka.takanashi.ui.player.shouldShowPlayerHint
 import com.github.shirorikka.takanashi.ui.player.shouldShowPersistentProgressBar
 import com.github.shirorikka.takanashi.ui.screens.player.CAST_CHIP_TRAILING_KEY_WIDTH
 import com.github.shirorikka.takanashi.ui.screens.player.LOCK_KEY_START_INSET
 import com.github.shirorikka.takanashi.ui.screens.player.PlayerBottomBar
 import com.github.shirorikka.takanashi.ui.screens.player.PlayerCastSheet
 import com.github.shirorikka.takanashi.ui.screens.player.PlayerCastStatusChip
-import com.github.shirorikka.takanashi.ui.screens.player.PlayerCastStopHintCapsule
 import com.github.shirorikka.takanashi.ui.screens.player.PlayerCastTapLayer
 import com.github.shirorikka.takanashi.ui.screens.player.PlayerCenterBufferingIndicator
 import com.github.shirorikka.takanashi.ui.screens.player.PlayerCentralPlayKey
@@ -109,6 +109,7 @@ import com.github.shirorikka.takanashi.ui.screens.player.PlayerChromeFadeKind
 import com.github.shirorikka.takanashi.ui.screens.player.PlayerChromeScrims
 import com.github.shirorikka.takanashi.ui.screens.player.PlayerEpisodePanel
 import com.github.shirorikka.takanashi.ui.screens.player.PlayerGestureHudHost
+import com.github.shirorikka.takanashi.ui.screens.player.PlayerHintCapsule
 import com.github.shirorikka.takanashi.ui.screens.player.PlayerLockKey
 import com.github.shirorikka.takanashi.ui.screens.player.PlayerLockedTapLayer
 import com.github.shirorikka.takanashi.ui.screens.player.PlayerOverlayHost
@@ -206,7 +207,20 @@ fun PlayerScreen(
             castPermission.launch(missing.toTypedArray())
         }
     }
-    val player = remember { ExoPlayer.Builder(context).build() }
+    // 本机播放广告过滤（issue #143）：只拦 HLS 播放列表请求；开关实时读单一真源，
+    // 加载代号/结果回调走控制器，工厂在 remember 内只创建一次、通过 lambda 读最新值。
+    val player = remember {
+        ExoPlayer.Builder(context)
+            .setMediaSourceFactory(
+                AdFilterMediaSourceFactory(
+                    context = context.applicationContext,
+                    filterEnabled = { controller.adFilterEnabled.value },
+                    generationProvider = { controller.mediaLoadGeneration },
+                    onAdFiltered = controller::onAdFiltered,
+                ),
+            )
+            .build()
+    }
 
     // 播放器只在组合存续期间存在：离开页面解绑并释放，避免后台占用解码器
     DisposableEffect(player) {
@@ -240,6 +254,14 @@ fun PlayerScreen(
         if (state.castStopHint != CastStopHint.None) {
             delay(CAST_STOP_HINT_MILLIS)
             controller.dismissCastStopHint()
+        }
+    }
+
+    // 广告过滤轻提示（规格 §2.8）：2.5s 自动消失；与停止投屏提示共用槽位，到点只清自己
+    LaunchedEffect(state.adFilterHint) {
+        if (state.adFilterHint != null) {
+            delay(AD_FILTER_HINT_MILLIS)
+            controller.dismissAdFilterHint()
         }
     }
 
@@ -568,12 +590,12 @@ fun PlayerScreen(
     // 播放中或投屏中（castActive）才隐藏；暂停、scrub、手势 HUD、任意浮层、控件获焦、
     // 触摸探索、失焦/非 RESUMED、覆盖层均不隐藏；缓冲不延长计时。
     val overlayVisible = state.showError || state.allLinesFailed || state.playbackEnded
-    // 覆盖层出现立即清空手势 HUD 与停止投屏轻提示（规格 §1.9 / §5.7 / §7）
+    // 覆盖层出现立即清空手势 HUD 与全部轻提示（广告过滤提示 + 停止投屏提示，规格 §1.9 / §2.8 / §5.7）
     LaunchedEffect(overlayVisible) {
         if (overlayVisible) {
             gestureHudToken++
             gestureHud = null
-            controller.dismissCastStopHint()
+            controller.dismissPlayerHint()
         }
     }
     // 中央播放键 / 缓冲指示 / 侧边锁键显隐（规格 §1.6 / §1.7 / §4 唯一真源）
@@ -682,8 +704,10 @@ fun PlayerScreen(
         castSheetVisible = castSheetVisible,
         overlayVisible = overlayVisible,
     )
-    val showCastStopHint = shouldShowCastStopHint(
+    // 轻提示胶囊显隐（规格 §2.8 唯一真源）：停止投屏提示或广告过滤计数提示任一存在且未锁定/无覆盖层
+    val showPlayerHint = shouldShowPlayerHint(
         castStopHint = state.castStopHint,
+        adFilterHint = state.adFilterHint,
         locked = state.locked,
         overlayVisible = overlayVisible,
     )
@@ -1249,13 +1273,14 @@ fun PlayerScreen(
             modifier = Modifier.align(Alignment.Center),
         )
 
-        // 8. 停止投屏后的轻提示胶囊（规格 §1.9 / §7）：位于浮层/HUD 之上、覆盖层之下；
-        // 顶部居中（top = 顶栏底 + 12dp、start/end = 16dp）、不可点不可关；
-        // 淡入 200ms / 淡出 300ms（减少动画 0ms）；锁定时不显示，覆盖层或投屏 Sheet
-        // 出现时立即移除（覆盖层出现同时清空 castStopHint），不残留淡出。
+        // 8. 轻提示胶囊（规格 §1.9 / §2.8）：停止投屏提示与广告过滤计数提示共用单一槽位；
+        // 位于浮层/HUD 之上、覆盖层之下；顶部居中（top = 顶栏底 + 12dp、start/end = 16dp）、
+        // 不可点不可关；淡入 200ms / 淡出 300ms（减少动画 0ms）；锁定时不显示，
+        // 覆盖层或投屏 Sheet 出现时立即移除（同时清空两种提示），不残留淡出。
         if (!state.locked && !overlayVisible && !castSheetVisible) {
-            PlayerCastStopHintCapsule(
-                hint = if (showCastStopHint) state.castStopHint else CastStopHint.None,
+            PlayerHintCapsule(
+                castStopHint = if (showPlayerHint) state.castStopHint else CastStopHint.None,
+                adFilterHint = if (showPlayerHint) state.adFilterHint else null,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
@@ -1297,6 +1322,9 @@ private const val GESTURE_HUD_LINGER_MILLIS = 600L
 
 /** 停止投屏后的提示展示时长，到点自动消失（用户操作也会提前清除）。 */
 private const val CAST_STOP_HINT_MILLIS = 3_000L
+
+/** 广告过滤计数轻提示展示时长（规格 §2.8：2.5s 自动消失，不打断播放）。 */
+private const val AD_FILTER_HINT_MILLIS = 2_500L
 
 /** 播放中无操作后自动隐藏控制层的基准等待时间（另计系统无障碍推荐超时）。 */
 private const val CONTROLS_AUTO_HIDE_MILLIS = 4_000L

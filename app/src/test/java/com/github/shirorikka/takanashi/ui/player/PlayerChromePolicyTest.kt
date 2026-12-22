@@ -180,6 +180,24 @@ class PlayerChromePolicyTest {
     }
 
     @Test
+    fun playerHintShowsForAnyHintUnlessLockedOrOverlay() {
+        // 任一提示（停止投屏 / 广告过滤计数）且未锁定、无覆盖层
+        assertTrue(shouldShowPlayerHint(CastStopHint.Resumed, null, false, false))
+        assertTrue(shouldShowPlayerHint(CastStopHint.CanResume, null, false, false))
+        assertTrue(shouldShowPlayerHint(CastStopHint.None, 3, false, false))
+        assertTrue(shouldShowPlayerHint(CastStopHint.Resumed, 3, false, false))
+        // 无任何提示不显示
+        assertFalse(shouldShowPlayerHint(CastStopHint.None, null, false, false))
+        // 锁定隐藏
+        assertFalse(shouldShowPlayerHint(CastStopHint.Resumed, null, true, false))
+        assertFalse(shouldShowPlayerHint(CastStopHint.None, 3, true, false))
+        // 覆盖层隐藏
+        assertFalse(shouldShowPlayerHint(CastStopHint.Resumed, null, false, true))
+        assertFalse(shouldShowPlayerHint(CastStopHint.None, 3, false, true))
+        assertFalse(shouldShowPlayerHint(CastStopHint.Resumed, 3, false, true))
+    }
+
+    @Test
     fun resolveEndedCopySelectsTitleAndHintBranch() {
         // 最后一集：末集标题 + 末集说明（优先于自动下一集开关）
         assertEquals(

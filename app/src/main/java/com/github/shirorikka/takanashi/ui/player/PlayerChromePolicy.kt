@@ -174,6 +174,19 @@ fun shouldShowCastStopHint(
     !overlayVisible
 
 /**
+ * 轻提示胶囊显示条件（规格 §2.8 / §0.1-3）：停止投屏提示与广告过滤计数提示共用单一槽位，
+ * 有任一提示且未锁定、无覆盖层时显示（投屏 Sheet 由调用方按既有规则另行排除）。
+ */
+fun shouldShowPlayerHint(
+    castStopHint: CastStopHint,
+    adFilterHint: Int?,
+    locked: Boolean,
+    overlayVisible: Boolean,
+): Boolean = (castStopHint != CastStopHint.None || adFilterHint != null) &&
+    !locked &&
+    !overlayVisible
+
+/**
  * 投屏状态 chip 整条点击的动作（规格 §1.8）：
  * `needsRecast` 时直接重投当前设备（不开 Sheet），否则打开投屏 Sheet。
  */
