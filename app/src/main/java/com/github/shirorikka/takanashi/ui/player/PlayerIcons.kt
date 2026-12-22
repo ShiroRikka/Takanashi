@@ -17,6 +17,7 @@ import com.composables.icons.materialsymbols.roundedfilled.Cast_connected
 import com.composables.icons.materialsymbols.roundedfilled.Check
 import com.composables.icons.materialsymbols.roundedfilled.Close
 import com.composables.icons.materialsymbols.roundedfilled.Error
+import com.composables.icons.materialsymbols.roundedfilled.Filter_alt
 import com.composables.icons.materialsymbols.roundedfilled.Fullscreen
 import com.composables.icons.materialsymbols.roundedfilled.Fullscreen_exit
 import com.composables.icons.materialsymbols.roundedfilled.Lock
@@ -45,9 +46,9 @@ import com.composables.icons.materialsymbols.roundedfilled.Volume_up
  * `com.composables:icons-material-symbols-rounded-filled-cmp:2.2.1`
  * （Material Symbols Rounded · Filled；库 MIT，图标 Apache-2.0）。
  *
- * ## 规格表（22 个矢量名 / 24 个落位）
+ * ## 规格表（23 个矢量名 / 25 个落位）
  *
- * 见 [PlayerIconKind]（22 个矢量名）与 [PlayerIconSlot]（24 个落位：位置 + 默认尺寸 + 是否装饰）。
+ * 见 [PlayerIconKind]（23 个矢量名）与 [PlayerIconSlot]（25 个落位：位置 + 默认尺寸 + 是否装饰）。
  * 尺寸约定：顶/底栏 20dp、锁键 15dp、浮层项 18dp、设备行 20dp、覆盖层徽标 26dp、按钮 18dp、
  * 中央播放键 = 0.48 × 直径（[PlayerIconDefaults.CENTRAL_PLAY_GLYPH_RATIO]）。
  * 无障碍约定：纯图标键必须传入非空 `contentDescription`（由调用方 `stringResource(...)`）；
@@ -61,9 +62,9 @@ import com.composables.icons.materialsymbols.roundedfilled.Volume_up
  *    `name` 改为 `icons-material-symbols-rounded-filled-android`（版本仍 `2.2.1`，可顺手把
  *    alias 改成 `icons-material-symbols-rounded-filled-android`，`app/build.gradle.kts` 同步改引用）。
  * 2. 只改本文件，业务文件零改动：
- *    - 删除 `MaterialSymbols` 与 22 个 `com.composables.icons.materialsymbols.roundedfilled.*` 的 import；
+ *    - 删除 `MaterialSymbols` 与 23 个 `com.composables.icons.materialsymbols.roundedfilled.*` 的 import；
  *    - 把 `PlayerIconKind.imageVector()` 换成按 [PlayerIconKind.drawableName]（即
- *      `materialsymbols_ic_<vector_name>_rounded_filled`，22 个 XML 资源名一一对应）映射到
+ *      `materialsymbols_ic_<vector_name>_rounded_filled`，23 个 XML 资源名一一对应）映射到
  *      `R.drawable.*` 的 `when`；
  *    - 把 [PlayerIcon] 里的 `Icon(imageVector = ...)` 换成
  *      `Image(painter = painterResource(resId), contentDescription = ..., modifier = ..., colorFilter = ColorFilter.tint(tint))`。
@@ -79,7 +80,7 @@ object PlayerIconDefaults {
 }
 
 /**
- * 播放页用到的 22 个 Material Symbols Rounded Filled 矢量名。
+ * 播放页用到的 23 个 Material Symbols Rounded Filled 矢量名。
  *
  * @param vectorName 规格 §2.2 的矢量名（`MaterialSymbols.RoundedFilled.<Name>` 的去下划线小写形式）。
  */
@@ -106,6 +107,7 @@ enum class PlayerIconKind(val vectorName: String) {
     Error("error"),
     Refresh("refresh"),
     Replay("replay"),
+    FilterAlt("filter_alt"),
     ;
 
     /**
@@ -116,7 +118,7 @@ enum class PlayerIconKind(val vectorName: String) {
         get() = "materialsymbols_ic_${vectorName}_rounded_filled"
 }
 
-/** 播放页图标的 24 个落位（规格 §2.2 表）。 */
+/** 播放页图标的 25 个落位（规格 §2.2 表）。 */
 enum class PlayerIconSlot(
     /** 落位所在区域。 */
     val area: PlayerIconArea,
@@ -172,6 +174,9 @@ enum class PlayerIconSlot(
     MorePopupSettings(
         PlayerIconArea.MorePopup, "更多设置项", PlayerIconKind.Settings, defaultSizeDp = 18, decorative = true,
     ),
+    MorePopupAdFilter(
+        PlayerIconArea.MorePopup, "更多广告过滤项", PlayerIconKind.FilterAlt, defaultSizeDp = 18, decorative = true,
+    ),
     SpeedPopupCheck(PlayerIconArea.SpeedPopup, "倍速选中勾", PlayerIconKind.Check, defaultSizeDp = 18, decorative = true),
     CastSheetDevice(PlayerIconArea.CastSheet, "投屏设备行", PlayerIconKind.Tv, defaultSizeDp = 20, decorative = true),
     OverlayErrorBadge(PlayerIconArea.Overlay, "错误徽标", PlayerIconKind.Error, defaultSizeDp = 26, decorative = true),
@@ -223,7 +228,7 @@ fun PlayerIcon(
     )
 }
 
-/** [PlayerIconKind] → 库内矢量属性；22 个矢量名的唯一编译期核对点（含 5 个先验风险名）。 */
+/** [PlayerIconKind] → 库内矢量属性；23 个矢量名的唯一编译期核对点（含 5 个先验风险名）。 */
 private fun PlayerIconKind.imageVector(): ImageVector = when (this) {
     PlayerIconKind.ArrowBack -> MaterialSymbols.RoundedFilled.Arrow_back
     PlayerIconKind.Cast -> MaterialSymbols.RoundedFilled.Cast
@@ -247,4 +252,5 @@ private fun PlayerIconKind.imageVector(): ImageVector = when (this) {
     PlayerIconKind.Error -> MaterialSymbols.RoundedFilled.Error
     PlayerIconKind.Refresh -> MaterialSymbols.RoundedFilled.Refresh
     PlayerIconKind.Replay -> MaterialSymbols.RoundedFilled.Replay
+    PlayerIconKind.FilterAlt -> MaterialSymbols.RoundedFilled.Filter_alt
 }

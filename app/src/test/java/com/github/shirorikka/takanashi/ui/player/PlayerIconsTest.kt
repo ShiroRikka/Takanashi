@@ -8,21 +8,21 @@ import org.junit.Test
 
 /**
  * [PlayerIconKind] / [PlayerIconSlot] 纯查表数据的断言（票 #87、规格 §2.2）：
- * 22 个矢量名、24 个落位、尺寸与装饰约定。
+ * 23 个矢量名、25 个落位、尺寸与装饰约定。
  */
 class PlayerIconsTest {
 
     @Test
-    fun kindTableCoversAll22VectorNames() {
-        assertEquals(22, PlayerIconKind.entries.size)
+    fun kindTableCoversAll23VectorNames() {
+        assertEquals(23, PlayerIconKind.entries.size)
         val expected = setOf(
             "arrow_back", "cast", "cast_connected", "settings", "play_arrow", "pause",
             "playlist_play", "more_vert", "fullscreen", "fullscreen_exit", "lock_open", "lock",
             "close", "volume_up", "volume_off", "brightness_6", "speed", "check", "tv", "error",
-            "refresh", "replay",
+            "refresh", "replay", "filter_alt",
         )
         assertEquals(expected, PlayerIconKind.entries.map { it.vectorName }.toSet())
-        assertEquals(22, PlayerIconKind.entries.map { it.vectorName }.toSet().size)
+        assertEquals(23, PlayerIconKind.entries.map { it.vectorName }.toSet().size)
     }
 
     @Test
@@ -34,8 +34,8 @@ class PlayerIconsTest {
     }
 
     @Test
-    fun slotTableHas24Slots() {
-        assertEquals(24, PlayerIconSlot.entries.size)
+    fun slotTableHas25Slots() {
+        assertEquals(25, PlayerIconSlot.entries.size)
     }
 
     @Test
@@ -76,6 +76,7 @@ class PlayerIconsTest {
         listOf(
             PlayerIconSlot.SettingsVolume, PlayerIconSlot.SettingsBrightness, PlayerIconSlot.MorePopupSpeed,
             PlayerIconSlot.MorePopupEpisodes, PlayerIconSlot.MorePopupCast, PlayerIconSlot.MorePopupSettings,
+            PlayerIconSlot.MorePopupAdFilter,
             PlayerIconSlot.SpeedPopupCheck, PlayerIconSlot.CastSheetDevice, PlayerIconSlot.OverlayErrorBadge,
             PlayerIconSlot.OverlayRetry, PlayerIconSlot.OverlayReplayButton, PlayerIconSlot.OverlayEndedBadge,
         ).forEach { assertTrue(it.name, it.decorative) }

@@ -126,6 +126,10 @@ class PlayerController(
     private var lastPersistedRecord: PlayRecord? = null
     /** 播放中周期保存的节流计时起点（最近一次周期保存/开始播放的时刻）。 */
     private var lastPeriodicSaveAtMs: Long? = null
+    /** 广告过滤开关触发的本机媒体源重载进行中：重建后的瞬时 0 进度不写入播放记录。 */
+    private var reloadingForAdFilter = false
+    /** 本次广告过滤重载在 READY 并 seek 回原位置后是否继续播放（切换前是否在播）。 */
+    private var resumePlaybackAfterAdFilterReload = false
 
     private val playerListener = object : Player.Listener {
         override fun onPlayerError(error: PlaybackException) {
@@ -157,6 +161,7 @@ class PlayerController(
             }
             if (playbackState == Player.STATE_READY) {
                 applyPendingSeekIfReady()
+                finishAdFilterReloadIfReady()
             }
         }
 
@@ -415,7 +420,7 @@ class PlayerController(
     /** 拖动进度条到指定毫秒；收敛到 0..当前总时长后交给播放器。用户手动定位后不再应用待续播位置。 */
     fun seekTo(positionMs: Long) {
         val target = player ?: return
-        clearPendingResume()
+        clearPendingResume(keepAdFilterReload = true)
         val duration = _state.value.durationMs
         val clamped = if (duration > 0L) positionMs.coerceIn(0L, duration) else positionMs.coerceAtLeast(0L)
         target.seekTo(clamped)
@@ -618,6 +623,48 @@ class PlayerController(
         _state.update { PlayerLogic.dismissCastStopHint(it) }
     }
 
+    /**
+     * 切换广告过滤开关（入口见播放设置浮层与「更多」Popup）：委托单一真源
+     * [AdFilterPreference.setEnabled] 立即同步所有入口与持久化，并更新播放页状态。
+     *
+     * 本机播放中（已绑定播放器且未投屏）切换立即生效：记录切换前位置与是否在播，
+     * 重建当前媒体源（[loadCurrent] 的 reload 分支）并在 READY 时 seek 回原位置；
+     * 原在播继续播、原暂停保持暂停；重载期间的瞬时 0 进度不写入播放记录。
+     * 投屏中（直投/中转）只更新开关，只影响后续拉取或重新投屏，不自动重投、不重载本地；
+     * 没有绑定播放器时只更新开关。
+     */
+    fun setAdFilterEnabled(enabled: Boolean) {
+        val changed = adFilterPreference.enabled.value != enabled
+        adFilterPreference.setEnabled(enabled)
+        _state.update { PlayerLogic.setAdFilterEnabled(it, enabled) }
+        if (!changed) return
+        reloadLocalMediaForAdFilter()
+    }
+
+    /** 广告过滤开关变化后立即重建本机当前媒体源并安排恢复原位置与播放态。 */
+    private fun reloadLocalMediaForAdFilter() {
+        val current = _state.value
+        // 投屏中（直投/中转）只影响后续拉取或重新投屏：不自动重投、不重载本地
+        if (current.castActive) return
+        val target = player ?: return
+        val resumePlayback = if (reloadingForAdFilter) {
+            // 连续切换（上一次重载尚未 READY）：沿用切换前的播放意图
+            resumePlaybackAfterAdFilterReload
+        } else {
+            current.isPlaying || current.buffering || target.isPlaying
+        }
+        val rawPosition = target.currentPosition
+        val positionMs = if (rawPosition > 0L) rawPosition else current.positionMs
+        if (positionMs > 0L) {
+            // 重新加载后 READY 时 seek 回原位置；作废迟到的续播查询结果以免覆盖本次位置
+            cancelResumeLookup()
+            pendingSeekMs = positionMs
+        }
+        reloadingForAdFilter = true
+        resumePlaybackAfterAdFilterReload = resumePlayback
+        loadCurrent(reload = true, startPlaying = resumePlayback)
+    }
+
     /** 清除全部轻提示（覆盖层出现或投屏 Sheet 打开）：广告过滤提示与停止投屏提示一并清空。 */
     fun dismissPlayerHint() {
         _state.update { PlayerLogic.dismissPlayerHint(it) }
@@ -652,12 +699,47 @@ class PlayerController(
 
     // ---- 断点续播与播放记录（issue #34） ----
 
-    /** 作废待应用的续播位置与进行中的查询（切集/换线/结束推进/重播/手动 seek/退出时调用）。 */
-    private fun clearPendingResume() {
+    /**
+     * 作废待应用的续播位置与进行中的查询（切集/换线/结束推进/重播/手动 seek/退出时调用）。
+     *
+     * @param keepAdFilterReload 手动 seek 时保留进行中的广告过滤重载状态：只清用户
+     *   定位前的待应用位置，重载完成后的播放意图仍按切换时记录。
+     */
+    private fun clearPendingResume(keepAdFilterReload: Boolean = false) {
         pendingSeekMs = null
+        cancelResumeLookup()
+        if (!keepAdFilterReload) resetAdFilterReload()
+    }
+
+    /** 作废进行中的续播记录查询；返回前代已变化或任务取消，迟到的结果被忽略。 */
+    private fun cancelResumeLookup() {
         resumeGeneration++
         resumeLookupJob?.cancel()
         resumeLookupJob = null
+    }
+
+    private fun resetAdFilterReload() {
+        reloadingForAdFilter = false
+        resumePlaybackAfterAdFilterReload = false
+    }
+
+    /**
+     * 广告过滤重载的新媒体源 READY 且已 seek 回原位置：恢复切换前的播放意图——
+     * 原在播继续播，原暂停保持暂停（`playWhenReady = false`）。
+     */
+    private fun finishAdFilterReloadIfReady() {
+        if (!reloadingForAdFilter) return
+        reloadingForAdFilter = false
+        val shouldResume = resumePlaybackAfterAdFilterReload
+        resumePlaybackAfterAdFilterReload = false
+        val target = player ?: return
+        if (shouldResume) {
+            target.play()
+            lastPeriodicSaveAtMs = nowMillis()
+            _state.update { PlayerLogic.setPlaying(it, true) }
+        } else {
+            target.playWhenReady = false
+        }
     }
 
     /**
@@ -779,6 +861,8 @@ class PlayerController(
      * 播放器尚未就绪且没有可用进度时跳过保存，保留已有记录（见 [capturePlayback]）。
      */
     private fun saveCurrentProgress(ended: Boolean = false) {
+        // 广告过滤重载期间媒体源刚重建、位置瞬时归零：不把 0 进度写入播放记录
+        if (reloadingForAdFilter && !ended) return
         val position = currentPlaybackPosition() ?: return
         val (positionMs, durationMs) = capturePlayback(ended) ?: return
         persistRecord(position, positionMs, durationMs, ended = ended, reset = false)
@@ -898,7 +982,7 @@ class PlayerController(
      * @param reload true 表示同一地址也要重建媒体源（用于重试失败的地址）。
      *   地址未变化且不强制重建时只恢复播放，避免无谓重连。
      */
-    private fun loadCurrent(reload: Boolean = false) {
+    private fun loadCurrent(reload: Boolean = false, startPlaying: Boolean? = null) {
         val target = player ?: return
         val rawUrl = _state.value.currentEpisode?.url
         val url = rawUrl?.let(PlaybackUrls::resolve)
@@ -907,8 +991,9 @@ class PlayerController(
             lastMediaUrl = null
             return
         }
-        // 投屏期间只准备新媒体、不启动本地播放；停止投屏后由 onCastActiveChanged 恢复
-        val playWhenReady = !_state.value.castActive
+        // 投屏期间只准备新媒体、不启动本地播放；停止投屏后由 onCastActiveChanged 恢复。
+        // startPlaying 供广告过滤重载按切换前的播放/暂停意图设置（默认按未投屏即播）
+        val playWhenReady = startPlaying ?: !_state.value.castActive
         if (!reload && url == lastMediaUrl) {
             target.playWhenReady = playWhenReady
             return
