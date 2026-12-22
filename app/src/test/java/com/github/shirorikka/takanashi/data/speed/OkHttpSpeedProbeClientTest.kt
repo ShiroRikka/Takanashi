@@ -1,8 +1,11 @@
 package com.github.shirorikka.takanashi.data.speed
 
-import kotlinx.coroutines.TimeoutCancellationException
+import com.github.shirorikka.takanashi.data.cast.LocalRelayProxy
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
+import okhttp3.Call
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -13,24 +16,21 @@ import okio.Buffer
 import okio.Source
 import okio.buffer
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertThrows
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import kotlin.system.measureTimeMillis
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * [OkHttpSpeedProbeClient] 测试：沿用 [OkHttpSourceApiTest] 的 OkHttp `Interceptor`
  * 假响应模式（不引 MockWebServer），覆盖请求头（Android UA + origin Referer + Accept）、
- * `Range`、重定向后相对解析、200 忽略 Range 读满 512KB 即停、0 字节判无法访问与取消。
+ * `Range`、最终响应 URL 上报与相对解析、200 忽略 Range 读满 512KB 即停、0 字节判无法访问、
+ * 默认客户端超时/并发配置与协程取消同步取消底层 Call。
  */
 class OkHttpSpeedProbeClientTest {
-
-    private val androidUa =
-        "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 " +
-            "(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
 
     private fun fakeClient(
         handler: (Request) -> Response,
@@ -70,14 +70,14 @@ class OkHttpSpeedProbeClientTest {
         assertTrue(result is PlaylistFetchResult.Success)
         val request = captured.single()
         assertEquals("GET", request.method)
-        assertEquals(androidUa, request.header("User-Agent"))
+        assertEquals(LocalRelayProxy.BROWSER_USER_AGENT, request.header("User-Agent"))
         assertEquals("https://cdn.example:8443/", request.header("Referer"))
         assertEquals("*/*", request.header("Accept"))
         assertEquals(null, request.header("Cookie"))
     }
 
     @Test
-    fun fetchPlaylistFollowsRedirectAndResolvesRelativeAgainstFinalUrl() = runBlocking {
+    fun fetchPlaylistReportsFinalResponseUrlAndResolvesRelativeUrisAgainstIt() = runBlocking {
         val startUrl = "https://origin.example/start/index.m3u8"
         val finalUrl = "https://other.example/final/dir/index.m3u8"
         val captured = mutableListOf<Request>()
@@ -85,7 +85,8 @@ class OkHttpSpeedProbeClientTest {
             .addInterceptor { chain ->
                 val request = chain.request()
                 captured += request
-                // 应用拦截器在 OkHttp 重定向跟随之外：模拟跟随重定向后的最终响应（request 为最终 URL）
+                // 应用拦截器在 OkHttp 重定向跟随之外：直接构造「已跟随重定向后」的最终响应
+                // （request 为最终 URL）；重定向跟随开关由 defaultClient 测试断言
                 val finalRequest = request.newBuilder().url(finalUrl).build()
                 Response.Builder()
                     .request(finalRequest)
@@ -129,6 +130,20 @@ class OkHttpSpeedProbeClientTest {
     }
 
     @Test
+    fun defaultClientDispatcherSupportsSixConcurrentPreflightRequestsPerHost() {
+        val client = OkHttpSpeedProbeClient.defaultClient()
+
+        assertTrue(
+            "maxRequestsPerHost should allow preflight concurrency 6",
+            client.dispatcher.maxRequestsPerHost >= LineSpeedTestRunner.PREFLIGHT_CONCURRENCY,
+        )
+        assertTrue(
+            "maxRequests should allow preflight concurrency 6",
+            client.dispatcher.maxRequests >= LineSpeedTestRunner.PREFLIGHT_CONCURRENCY,
+        )
+    }
+
+    @Test
     fun fetchPlaylistRejectsOversizedTextAndNon2xx() = runBlocking {
         val (oversizedClient, _) = fakeClient { request ->
             response(request, 200, "#EXTM3U\n" + "a".repeat(2 * 1024 * 1024 + 10))
@@ -146,16 +161,18 @@ class OkHttpSpeedProbeClientTest {
     }
 
     @Test
-    fun fetchPlaylistTimeoutCancelsInFlightCall() = runBlocking {
+    fun coroutineCancellationCancelsInFlightPlaylistCall() = runBlocking {
         val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
         val finished = CountDownLatch(1)
+        val callRef = AtomicReference<Call>()
         val client = OkHttpClient.Builder()
             .addInterceptor { chain ->
+                callRef.set(chain.call())
                 started.countDown()
                 try {
-                    while (!chain.call().isCanceled()) {
-                        Thread.sleep(10)
-                    }
+                    // 阻塞拦截器直到测试确认已取消并放行；await 仅作防挂死护栏，不断言耗时
+                    release.await(5, TimeUnit.SECONDS)
                     throw IOException("Canceled")
                 } finally {
                     finished.countDown()
@@ -163,17 +180,22 @@ class OkHttpSpeedProbeClientTest {
             }
             .build()
         val url = "https://cdn.example/slow.m3u8"
-        val elapsed = measureTimeMillis {
-            assertThrows(TimeoutCancellationException::class.java) {
-                runBlocking {
-                    withTimeout(150) { OkHttpSpeedProbeClient(client).fetchPlaylist(url) }
-                }
-            }
+        var result: PlaylistFetchResult? = null
+        val job = launch(Dispatchers.Default) {
+            result = OkHttpSpeedProbeClient(client).fetchPlaylist(url)
         }
+        try {
+            assertTrue("in-flight call should start", started.await(5, TimeUnit.SECONDS))
+            job.cancelAndJoin()
 
-        assertEquals(true, started.await(2, TimeUnit.SECONDS))
-        assertEquals(true, finished.await(2, TimeUnit.SECONDS))
-        assertTrue(elapsed < 2_000)
+            // 协程取消经 invokeOnCancellation 同步取消底层 OkHttp Call，拦截器阻塞也不影响取消完成
+            assertTrue("in-flight OkHttp Call should be canceled", callRef.get().isCanceled())
+            assertTrue(job.isCancelled)
+            assertNull(result)
+        } finally {
+            release.countDown()
+        }
+        assertTrue("interceptor should finish", finished.await(5, TimeUnit.SECONDS))
     }
 
     @Test
@@ -197,7 +219,7 @@ class OkHttpSpeedProbeClientTest {
         assertTrue(success.throughputBps > 0)
         val request = captured.single()
         assertEquals("bytes=0-524287", request.header("Range"))
-        assertEquals(androidUa, request.header("User-Agent"))
+        assertEquals(LocalRelayProxy.BROWSER_USER_AGENT, request.header("User-Agent"))
         assertEquals("https://cdn.example/", request.header("Referer"))
         assertEquals("*/*", request.header("Accept"))
     }
@@ -241,7 +263,11 @@ class OkHttpSpeedProbeClientTest {
 
         val success = result as SegmentProbeResult.Success
         assertEquals(512L * 1024, success.bytesRead)
-        assertTrue("should stop near 512KB, served=$bytesServed", bytesServed <= 4 * 1024 * 1024)
+        assertTrue("should read the full 512KB sample, served=$bytesServed", bytesServed >= 512L * 1024)
+        assertTrue(
+            "should stop near 512KB, served=$bytesServed",
+            bytesServed <= 512L * 1024 + 64 * 1024,
+        )
     }
 
     @Test

@@ -4,6 +4,7 @@ import com.github.shirorikka.takanashi.data.cast.LocalRelayProxy
 import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.Dispatcher
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
@@ -29,97 +30,86 @@ import kotlin.coroutines.resume
  *
  * 超时：客户端配置 5s 连接/读取/写入/整体调用超时；整体超时按「超时」归类，
  * 其他网络异常 / 非 2xx / 重定向超限 / 超 2MB / 0 字节按「无法访问」归类。
+ * 默认 Dispatcher 将每主机并发上限提高至 8，以容纳阶段一预检 6 路同主机并发。
  */
 class OkHttpSpeedProbeClient(
     private val client: OkHttpClient = defaultClient(),
 ) : SpeedProbeClient {
 
     override suspend fun fetchPlaylist(url: String): PlaylistFetchResult =
-        suspendCancellableCoroutine { continuation ->
-            val request = try {
-                mediaRequest(url)
-            } catch (cause: IllegalArgumentException) {
-                continuation.resume(PlaylistFetchResult.Unreachable)
-                return@suspendCancellableCoroutine
-            }
-            val call = client.newCall(request)
-            continuation.invokeOnCancellation { call.cancel() }
-            call.enqueue(object : Callback {
-                override fun onFailure(call: Call, e: IOException) {
-                    if (continuation.isActive) continuation.resume(failureOf(e))
-                }
-
-                override fun onResponse(call: Call, response: Response) {
-                    val result = response.use { result ->
-                        try {
-                            if (!result.isSuccessful) {
-                                PlaylistFetchResult.Unreachable
-                            } else {
-                                val body = result.body
-                                if (body == null) {
-                                    PlaylistFetchResult.Unreachable
-                                } else {
-                                    val bytes = readCapped(body, MAX_PLAYLIST_BYTES)
-                                    if (bytes == null) {
-                                        PlaylistFetchResult.Unreachable
-                                    } else {
-                                        PlaylistFetchResult.Success(
-                                            text = bytes.toString(Charsets.UTF_8),
-                                            finalUrl = result.request.url.toString(),
-                                        )
-                                    }
-                                }
-                            }
-                        } catch (cause: InterruptedIOException) {
-                            failureOf(cause)
-                        } catch (cause: IOException) {
-                            PlaylistFetchResult.Unreachable
-                        }
-                    }
-                    if (continuation.isActive) continuation.resume(result)
-                }
-            })
-        }
+        enqueueAwait(
+            url = url,
+            range = null,
+            unreachable = PlaylistFetchResult.Unreachable,
+            failureOf = ::failureOf,
+            readResponse = { response, _ -> readPlaylist(response) },
+        )
 
     override suspend fun probeSegment(url: String, range: ByteRange): SegmentProbeResult =
-        suspendCancellableCoroutine { continuation ->
-            val request = try {
-                mediaRequest(url, range)
-            } catch (cause: IllegalArgumentException) {
-                continuation.resume(SegmentProbeResult.Unreachable)
-                return@suspendCancellableCoroutine
-            }
-            val call = client.newCall(request)
-            continuation.invokeOnCancellation { call.cancel() }
-            val startedAtNanos = System.nanoTime()
-            call.enqueue(object : Callback {
-                override fun onFailure(call: Call, e: IOException) {
-                    if (continuation.isActive) continuation.resume(probeFailureOf(e))
+        enqueueAwait(
+            url = url,
+            range = range,
+            unreachable = SegmentProbeResult.Unreachable,
+            failureOf = ::probeFailureOf,
+            readResponse = { response, startedAtNanos ->
+                if (!response.isSuccessful) {
+                    SegmentProbeResult.Unreachable
+                } else {
+                    val body = response.body
+                    if (body == null) SegmentProbeResult.Unreachable else readProbe(body, startedAtNanos)
                 }
+            },
+        )
 
-                override fun onResponse(call: Call, response: Response) {
-                    val result = response.use { result ->
-                        try {
-                            if (!result.isSuccessful) {
-                                SegmentProbeResult.Unreachable
-                            } else {
-                                val body = result.body
-                                if (body == null) {
-                                    SegmentProbeResult.Unreachable
-                                } else {
-                                    readProbe(body, startedAtNanos)
-                                }
-                            }
-                        } catch (cause: InterruptedIOException) {
-                            probeFailureOf(cause)
-                        } catch (cause: IOException) {
-                            SegmentProbeResult.Unreachable
-                        }
-                    }
-                    if (continuation.isActive) continuation.resume(result)
-                }
-            })
+    /**
+     * 公共异步请求骨架：构造媒体请求 → OkHttp 异步 enqueue → 协程取消时同步取消底层 Call →
+     * 统一将响应体读取与异常映射为纯数据结果；非法 URL 直接返回 [unreachable]。
+     */
+    private suspend fun <T> enqueueAwait(
+        url: String,
+        range: ByteRange?,
+        unreachable: T,
+        failureOf: (IOException) -> T,
+        readResponse: (Response, Long) -> T,
+    ): T = suspendCancellableCoroutine { continuation ->
+        val request = try {
+            mediaRequest(url, range)
+        } catch (cause: IllegalArgumentException) {
+            continuation.resume(unreachable)
+            return@suspendCancellableCoroutine
         }
+        val call = client.newCall(request)
+        continuation.invokeOnCancellation { call.cancel() }
+        val startedAtNanos = System.nanoTime()
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                if (continuation.isActive) continuation.resume(failureOf(e))
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                val result = response.use { result ->
+                    try {
+                        readResponse(result, startedAtNanos)
+                    } catch (cause: InterruptedIOException) {
+                        failureOf(cause)
+                    } catch (cause: IOException) {
+                        unreachable
+                    }
+                }
+                if (continuation.isActive) continuation.resume(result)
+            }
+        })
+    }
+
+    private fun readPlaylist(response: Response): PlaylistFetchResult {
+        if (!response.isSuccessful) return PlaylistFetchResult.Unreachable
+        val body = response.body ?: return PlaylistFetchResult.Unreachable
+        val bytes = readCapped(body, MAX_PLAYLIST_BYTES) ?: return PlaylistFetchResult.Unreachable
+        return PlaylistFetchResult.Success(
+            text = bytes.toString(Charsets.UTF_8),
+            finalUrl = response.request.url.toString(),
+        )
+    }
 
     /**
      * 流式读取响应体直到读满 [MAX_PROBE_BYTES] 或 EOF；服务端忽略 Range 返回 200 时
@@ -207,8 +197,17 @@ class OkHttpSpeedProbeClient(
 
         private const val READ_CHUNK_BYTES = 16 * 1024
 
-        /** 测速专用 OkHttpClient：5s 连接/读取/写入/整体超时，跟随重定向。 */
+        /** 每主机并发上限，至少容纳阶段一预检 6 路同主机并发。 */
+        private const val MAX_REQUESTS_PER_HOST = 8
+
+        /** 测速专用 OkHttpClient：5s 连接/读取/写入/整体超时，跟随重定向；Dispatcher 支持预检 6 路并发。 */
         fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
+            .dispatcher(
+                Dispatcher().apply {
+                    maxRequests = 64
+                    maxRequestsPerHost = MAX_REQUESTS_PER_HOST
+                },
+            )
             .connectTimeout(5, TimeUnit.SECONDS)
             .readTimeout(5, TimeUnit.SECONDS)
             .writeTimeout(5, TimeUnit.SECONDS)

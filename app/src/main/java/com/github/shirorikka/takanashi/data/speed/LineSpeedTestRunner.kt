@@ -1,5 +1,6 @@
 package com.github.shirorikka.takanashi.data.speed
 
+import com.github.shirorikka.takanashi.ui.player.PlaybackUrls
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -28,14 +29,14 @@ import kotlinx.coroutines.withTimeoutOrNull
  * - 渐进回调：每条线路状态变化（预检测试中 → 采样测试中 → 终态）即回调；
  * - 取消：协程取消向上传播，在途请求随 [SpeedProbeClient] 实现同步取消。
  */
-class LineSpeedTestRunner(
+open class LineSpeedTestRunner(
     private val client: SpeedProbeClient,
 ) {
     /**
      * 对 [urls] 全部线路执行一轮测速，返回每条线路的最终状态（下标与 [urls] 对应）。
      * 每条线路状态变化时调用 [onUpdate]（在调用方协程上下文内顺序回调）。
      */
-    suspend fun run(
+    open suspend fun run(
         urls: List<String>,
         onUpdate: (index: Int, state: LineSpeedState) -> Unit = { _, _ -> },
     ): Map<Int, LineSpeedState> = coroutineScope {
@@ -57,7 +58,7 @@ class LineSpeedTestRunner(
         samplingPermits: Semaphore,
         onUpdate: (Int, LineSpeedState) -> Unit,
     ): LineSpeedState {
-        val url = resolveLineUrl(rawUrl)
+        val url = PlaybackUrls.resolve(rawUrl)
         if (url.isBlank() || isUnsupportedLineUrl(url)) {
             onUpdate(index, LineSpeedState.Unsupported)
             return LineSpeedState.Unsupported
@@ -115,12 +116,11 @@ class LineSpeedTestRunner(
                 if (parsed !is ParsedPlaylist.Media) {
                     PreflightOutcome.Unsupported
                 } else {
-                    // 仅当选中变体给出 BANDWIDTH 时记录 bandwidthBps 与 resolution
-                    val bandwidth = variant.bandwidthBps
+                    // parsePlaylist 已保证缺 BANDWIDTH 的变体不记录 resolution
                     mediaOutcome(
                         segments = parsed.segments,
-                        bandwidthBps = bandwidth,
-                        resolution = if (bandwidth != null) variant.resolution else null,
+                        bandwidthBps = variant.bandwidthBps,
+                        resolution = variant.resolution,
                     )
                 }
             }
@@ -183,13 +183,22 @@ class LineSpeedTestRunner(
             endExclusive = segment.start + lengthBytes,
         )
         val result = withTimeoutOrNull(REQUEST_TIMEOUT_MILLIS) {
-            client.probeSegment(segment.url, range)
+            probeSegmentOrFailure(segment.url, range)
         } ?: SegmentProbeResult.Timeout
         if (result is SegmentProbeResult.Success && result.bytesRead <= 0L) {
             return SegmentProbeResult.Unreachable
         }
         return result
     }
+
+    private suspend fun probeSegmentOrFailure(url: String, range: ByteRange): SegmentProbeResult =
+        try {
+            client.probeSegment(url, range)
+        } catch (cause: CancellationException) {
+            throw cause
+        } catch (cause: Exception) {
+            SegmentProbeResult.Unreachable
+        }
 
     private sealed interface PreflightOutcome {
         data class Ready(

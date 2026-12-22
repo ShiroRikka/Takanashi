@@ -8,6 +8,7 @@ import com.github.shirorikka.takanashi.data.detail.defaultLineIndex
 import com.github.shirorikka.takanashi.data.search.MovieSourceCandidate
 import com.github.shirorikka.takanashi.data.speed.LineSpeedState
 import com.github.shirorikka.takanashi.data.speed.LineSpeedTestRunner
+import com.github.shirorikka.takanashi.data.speed.SpeedTestFailure
 import com.github.shirorikka.takanashi.data.speed.SpeedTestToolbarState
 import com.github.shirorikka.takanashi.data.speed.speedTestToolbarState
 import kotlinx.coroutines.CancellationException
@@ -115,8 +116,8 @@ fun DetailSourceOption.matches(source: PlaySource?, vodId: String?): Boolean =
  */
 class DetailController(
     private val repository: DetailRepository,
+    private val speedTestRunner: LineSpeedTestRunner,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
-    private val speedTestRunner: LineSpeedTestRunner? = null,
 ) {
     private val _state = MutableStateFlow(DetailUiState())
     val state: StateFlow<DetailUiState> = _state.asStateFlow()
@@ -262,7 +263,6 @@ class DetailController(
      * 每条线路完成即渐进更新结果；测速失败/不支持不影响详情、默认线路与缓存。
      */
     fun startSpeedTest() {
-        val runner = speedTestRunner ?: return
         val current = _state.value
         if (current.speedTestActive) return
         val detail = current.detail ?: return
@@ -280,7 +280,7 @@ class DetailController(
         val urls = lines.map { it.episodes.firstOrNull()?.url.orEmpty() }
         speedTestJob = scope.launch {
             try {
-                runner.run(urls) { index, lineState ->
+                speedTestRunner.run(urls) { index, lineState ->
                     if (generation != speedTestGeneration.get()) return@run
                     _state.update { state ->
                         if (generation != speedTestGeneration.get() || !state.speedTestActive) {
@@ -296,6 +296,19 @@ class DetailController(
                 }
             } catch (cause: CancellationException) {
                 throw cause
+            } catch (cause: Exception) {
+                // 防御性兜底：编排器若意外抛出非取消异常，也必须结束本轮避免进度卡死
+                if (generation != speedTestGeneration.get()) return@launch
+                _state.update { state ->
+                    if (generation != speedTestGeneration.get()) {
+                        state
+                    } else {
+                        state.copy(
+                            lineSpeedResults = unfinishedToFailure(state.lineSpeedResults),
+                            speedTestActive = false,
+                        )
+                    }
+                }
             }
         }
     }
@@ -305,7 +318,6 @@ class DetailController(
      * 本轮按已结束处理（不显示最快/选最快）。
      */
     fun cancelSpeedTest() {
-        if (!_state.value.speedTestActive) return
         interruptSpeedTest()
     }
 
@@ -341,12 +353,12 @@ class DetailController(
      * 未开始或已完成时状态不变（已完成一轮的最快标记仍保留）。
      */
     fun cancelSpeedTestOnLeave() {
-        if (!_state.value.speedTestActive) return
-        interruptSpeedTest()
+        cancelSpeedTest()
     }
 
-    /** 取消在途测速并标记本轮已取消（用户取消与离开详情路由共用）。 */
+    /** 取消在途测速并标记本轮已取消（未在测速时无操作；用户取消与离开详情路由共用）。 */
     private fun interruptSpeedTest() {
+        if (!_state.value.speedTestActive) return
         cancelSpeedTestJob()
         _state.update { state ->
             state.copy(
@@ -382,6 +394,11 @@ class DetailController(
     private fun unfinishedToIdle(results: Map<Int, LineSpeedState>): Map<Int, LineSpeedState> =
         results.mapValues { (_, state) ->
             if (state is LineSpeedState.Testing) LineSpeedState.Idle else state
+        }
+
+    private fun unfinishedToFailure(results: Map<Int, LineSpeedState>): Map<Int, LineSpeedState> =
+        results.mapValues { (_, state) ->
+            if (state is LineSpeedState.Testing) LineSpeedState.Failed(SpeedTestFailure.Unreachable) else state
         }
 
     private fun startLoad(source: PlaySource, vodId: String, generation: Long) {

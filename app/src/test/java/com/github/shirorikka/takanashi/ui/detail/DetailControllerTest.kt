@@ -5,6 +5,8 @@ import com.github.shirorikka.takanashi.data.detail.DetailRepository
 import com.github.shirorikka.takanashi.data.search.MovieSourceCandidate
 import com.github.shirorikka.takanashi.data.source.ScriptedSourceApi
 import com.github.shirorikka.takanashi.data.source.SourceApi
+import com.github.shirorikka.takanashi.data.speed.FakeSpeedProbeClient
+import com.github.shirorikka.takanashi.data.speed.LineSpeedTestRunner
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
@@ -29,6 +31,7 @@ class DetailControllerTest {
 
     private val sourceA = PlaySource(ruleId = "https://a.example/api.php/provide/vod", name = "源A", api = "https://a.example/api.php/provide/vod")
     private val sourceB = PlaySource(ruleId = "https://b.example/api.php/provide/vod", name = "源B", api = "https://b.example/api.php/provide/vod")
+    private val noopSpeedTestRunner = LineSpeedTestRunner(FakeSpeedProbeClient())
 
     private fun videolistUrl(source: PlaySource, vodId: String) =
         "${source.api}?ac=videolist&ids=$vodId"
@@ -69,6 +72,7 @@ class DetailControllerTest {
         )
         val controller = DetailController(
             repository = DetailRepository(api),
+            speedTestRunner = noopSpeedTestRunner,
             scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
         )
 
@@ -88,6 +92,7 @@ class DetailControllerTest {
         )
         val controller = DetailController(
             repository = DetailRepository(api),
+            speedTestRunner = noopSpeedTestRunner,
             scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
         )
 
@@ -104,6 +109,7 @@ class DetailControllerTest {
         val api = ScriptedSourceApi(responses = emptyMap())
         val controller = DetailController(
             repository = DetailRepository(api),
+            speedTestRunner = noopSpeedTestRunner,
             scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
         )
 
@@ -135,6 +141,7 @@ class DetailControllerTest {
         )
         val controller = DetailController(
             repository = DetailRepository(api),
+            speedTestRunner = noopSpeedTestRunner,
             scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
         )
         val candidateB = candidates().single()
@@ -174,6 +181,7 @@ class DetailControllerTest {
         )
         val controller = DetailController(
             repository = DetailRepository(api),
+            speedTestRunner = noopSpeedTestRunner,
             scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
         )
 
@@ -211,6 +219,7 @@ class DetailControllerTest {
         )
         val controller = DetailController(
             repository = DetailRepository(api),
+            speedTestRunner = noopSpeedTestRunner,
             scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
         )
 
@@ -255,6 +264,7 @@ class DetailControllerTest {
         val api = ScriptedSourceApi(responses = responses)
         val controller = DetailController(
             repository = DetailRepository(api),
+            speedTestRunner = noopSpeedTestRunner,
             scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
         )
 
@@ -291,6 +301,7 @@ class DetailControllerTest {
         )
         val controller = DetailController(
             repository = DetailRepository(api),
+            speedTestRunner = noopSpeedTestRunner,
             scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
         )
 
@@ -319,6 +330,7 @@ class DetailControllerTest {
         )
         val controller = DetailController(
             repository = DetailRepository(api),
+            speedTestRunner = noopSpeedTestRunner,
             scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
         )
 
@@ -350,6 +362,7 @@ class DetailControllerTest {
         )
         val controller = DetailController(
             repository = DetailRepository(api),
+            speedTestRunner = noopSpeedTestRunner,
             scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
         )
 
@@ -378,6 +391,7 @@ class DetailControllerTest {
         val api = ManualSourceApi()
         val controller = DetailController(
             repository = DetailRepository(api),
+            speedTestRunner = noopSpeedTestRunner,
             scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
         )
 
@@ -416,6 +430,7 @@ class DetailControllerTest {
         )
         val controller = DetailController(
             repository = DetailRepository(api),
+            speedTestRunner = noopSpeedTestRunner,
             scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
         )
 
@@ -450,6 +465,7 @@ class DetailControllerTest {
         val api = ScriptedSourceApi(responses = responses)
         val controller = DetailController(
             repository = DetailRepository(api),
+            speedTestRunner = noopSpeedTestRunner,
             scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
         )
 

@@ -1,7 +1,6 @@
 package com.github.shirorikka.takanashi.data.speed
 
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -668,45 +667,102 @@ class LineSpeedTestRunnerTest {
         assertTrue(client.probeRequests.none { it.first.startsWith("https://bad.example/seg1") })
         assertEquals(1, client.probeRequests.count { it.first == "https://bad.example/seg0.ts" })
     }
-}
 
-/** 脚本化假 [SpeedProbeClient]：按 URL 查表返回结果，可配置延迟并记录并发与请求。 */
-private class FakeSpeedProbeClient(
-    private val playlists: Map<String, PlaylistFetchResult> = emptyMap(),
-    private val probes: Map<String, SegmentProbeResult> = emptyMap(),
-    private val playlistDelays: Map<String, Long> = emptyMap(),
-    private val probeDelays: Map<String, Long> = emptyMap(),
-) : SpeedProbeClient {
-    val playlistRequests = mutableListOf<String>()
-    val probeRequests = mutableListOf<Pair<String, ByteRange>>()
-    var maxInFlightPlaylists = 0
-        private set
-    var maxInFlightProbes = 0
-        private set
-    private var inFlightPlaylists = 0
-    private var inFlightProbes = 0
+    @Test
+    fun hostOnlyUrlWithDirectLinkSuffixIsProbedNormally() = runTest {
+        val playlistUrl = "https://cdn.mp4"
+        val client = FakeSpeedProbeClient(
+            playlists = mapOf(
+                playlistUrl to PlaylistFetchResult.Success(mediaPlaylist("h", 1), playlistUrl),
+            ),
+            probes = mapOf(
+                "https://cdn.mp4/seg0.ts" to
+                    SegmentProbeResult.Success(ttfbMs = 100, throughputBps = 1_000_000, bytesRead = 524_288),
+            ),
+        )
+        val runner = LineSpeedTestRunner(client)
 
-    override suspend fun fetchPlaylist(url: String): PlaylistFetchResult {
-        playlistRequests += url
-        inFlightPlaylists++
-        maxInFlightPlaylists = maxOf(maxInFlightPlaylists, inFlightPlaylists)
-        try {
-            playlistDelays[url]?.let { delay(it) }
-            return playlists[url] ?: PlaylistFetchResult.Unreachable
-        } finally {
-            inFlightPlaylists--
-        }
+        val result = runner.run(listOf(playlistUrl))
+
+        assertTrue(result[0] is LineSpeedState.Success)
+        assertEquals(listOf(playlistUrl), client.playlistRequests)
     }
 
-    override suspend fun probeSegment(url: String, range: ByteRange): SegmentProbeResult {
-        probeRequests += url to range
-        inFlightProbes++
-        maxInFlightProbes = maxOf(maxInFlightProbes, inFlightProbes)
-        try {
-            probeDelays[url]?.let { delay(it) }
-            return probes[url] ?: SegmentProbeResult.Unreachable
-        } finally {
-            inFlightProbes--
-        }
+    @Test
+    fun fetchPlaylistExceptionIsNormalizedToUnreachableAndRoundCompletes() = runTest {
+        val playlistUrl = "https://cdn.example/playlist-throw.m3u8"
+        val client = FakeSpeedProbeClient(
+            playlistFailures = mapOf(playlistUrl to IllegalStateException("playlist exploded")),
+        )
+        val runner = LineSpeedTestRunner(client)
+
+        val result = runner.run(listOf(playlistUrl))
+
+        assertEquals(LineSpeedState.Failed(SpeedTestFailure.Unreachable), result[0])
+        assertTrue(client.probeRequests.isEmpty())
+    }
+
+    @Test
+    fun probeSegmentExceptionIsNormalizedToUnreachableAndRoundCompletes() = runTest {
+        val playlistUrl = "https://cdn.example/throw.m3u8"
+        val client = FakeSpeedProbeClient(
+            playlists = mapOf(
+                playlistUrl to PlaylistFetchResult.Success(mediaPlaylist("t", 2), playlistUrl),
+            ),
+            probeFailures = mapOf("https://cdn.example/seg0.ts" to IllegalStateException("probe exploded")),
+        )
+        val runner = LineSpeedTestRunner(client)
+        val events = mutableListOf<Pair<Int, LineSpeedState>>()
+
+        val result = runner.run(listOf(playlistUrl)) { index, state -> events += index to state }
+
+        assertEquals(LineSpeedState.Failed(SpeedTestFailure.Unreachable), result[0])
+        assertEquals(
+            listOf(
+                0 to LineSpeedState.Testing(SpeedTestPhase.Preflight),
+                0 to LineSpeedState.Testing(SpeedTestPhase.Sampling),
+                0 to LineSpeedState.Failed(SpeedTestFailure.Unreachable),
+            ),
+            events,
+        )
+        // 首片异常同样不再请求中段
+        assertEquals(listOf("https://cdn.example/seg0.ts"), client.probeRequests.map { it.first })
+    }
+
+    @Test
+    fun encryptedPlaylistProbesOnlyCiphertextSegmentsWithoutRequestingKey() = runTest {
+        val playlistUrl = "https://cdn.example/enc/index.m3u8"
+        val keyUrl = "https://keys.example/aes.key"
+        val playlist = "#EXTM3U\n" +
+            "#EXT-X-VERSION:3\n" +
+            "#EXT-X-KEY:METHOD=AES-128,URI=\"$keyUrl\"\n" +
+            "#EXTINF:4.0,\n" +
+            "seg0.ts\n" +
+            "#EXTINF:4.0,\n" +
+            "seg1.ts\n" +
+            "#EXT-X-ENDLIST\n"
+        val client = FakeSpeedProbeClient(
+            playlists = mapOf(playlistUrl to PlaylistFetchResult.Success(playlist, playlistUrl)),
+            probes = mapOf(
+                "https://cdn.example/enc/seg0.ts" to
+                    SegmentProbeResult.Success(ttfbMs = 200, throughputBps = 2_000_000, bytesRead = 524_288),
+                "https://cdn.example/enc/seg1.ts" to
+                    SegmentProbeResult.Success(ttfbMs = 200, throughputBps = 2_000_000, bytesRead = 524_288),
+            ),
+        )
+        val runner = LineSpeedTestRunner(client)
+
+        val result = runner.run(listOf(playlistUrl))
+
+        assertTrue(result[0] is LineSpeedState.Success)
+        assertEquals(listOf(playlistUrl), client.playlistRequests)
+        assertEquals(
+            listOf("https://cdn.example/enc/seg0.ts", "https://cdn.example/enc/seg1.ts"),
+            client.probeRequests.map { it.first },
+        )
+        assertTrue(
+            client.playlistRequests.none { it == keyUrl } &&
+                client.probeRequests.none { it.first == keyUrl },
+        )
     }
 }

@@ -49,7 +49,7 @@ sealed interface LineSpeedState {
  *
  * @param url 已按最终 URL 解析为绝对地址的变体地址；
  * @param bandwidthBps `BANDWIDTH` 属性（缺失或无法解析为 null）；
- * @param resolution `RESOLUTION` 属性（缺失为 null）。
+ * @param resolution `RESOLUTION` 属性（仅当 `BANDWIDTH` 可解析时记录，否则为 null）。
  */
 data class MasterVariant(
     val url: String,
@@ -100,18 +100,16 @@ data class SpeedTestToolbarState(
 
 private val DIRECT_LINK_EXTENSIONS = listOf(".mp4", ".flv", ".mkv", ".webm", ".avi", ".mov", ".m4v")
 
-/** 测速前对线路第 0 集地址做规整（`/play/<单段>` 补 `/index.m3u8`）。 */
-fun resolveLineUrl(rawUrl: String): String = PlaybackUrls.resolve(rawUrl)
-
 /**
- * 地址分类：`/share/<id>` 或常见直链扩展名（路径忽略大小写、不含 query）的线路
+ * 地址分类：`/share/<id>` 或常见直链扩展名（仅 URL 路径、忽略大小写、不含 query/fragment）的线路
  * 直接判「不支持测速」，不发出任何请求。
  */
 fun isUnsupportedLineUrl(rawUrl: String): Boolean {
     val resolved = PlaybackUrls.resolve(rawUrl)
     if (PlayUrlShape.isSharePageUrl(resolved)) return true
-    val path = resolved.substringBefore('?').substringBefore('#').lowercase(Locale.US)
-    return DIRECT_LINK_EXTENSIONS.any { path.endsWith(it) }
+    val path = resolved.toHttpUrlOrNull()?.encodedPath ?: return false
+    val lowerPath = path.lowercase(Locale.US)
+    return DIRECT_LINK_EXTENSIONS.any { lowerPath.endsWith(it) }
 }
 
 /**

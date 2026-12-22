@@ -4,7 +4,7 @@ import com.github.shirorikka.takanashi.data.config.PlaySource
 import com.github.shirorikka.takanashi.data.detail.DetailRepository
 import com.github.shirorikka.takanashi.data.search.MovieSourceCandidate
 import com.github.shirorikka.takanashi.data.source.ScriptedSourceApi
-import com.github.shirorikka.takanashi.data.speed.ByteRange
+import com.github.shirorikka.takanashi.data.speed.FakeSpeedProbeClient
 import com.github.shirorikka.takanashi.data.speed.LineSpeedState
 import com.github.shirorikka.takanashi.data.speed.LineSpeedTestRunner
 import com.github.shirorikka.takanashi.data.speed.PlaylistFetchResult
@@ -19,9 +19,7 @@ import com.github.shirorikka.takanashi.data.user.PlayRecord
 import com.github.shirorikka.takanashi.data.user.UserData
 import com.github.shirorikka.takanashi.ui.favorites.FavoritesController
 import com.github.shirorikka.takanashi.ui.history.PlayHistoryController
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -1228,39 +1226,55 @@ class DetailControllerSpeedTest {
         assertEquals(before.detail, controller.state.value.detail)
         assertEquals(1, controller.state.value.selectedLineIndex)
     }
-}
 
-/** 脚本化假 [SpeedProbeClient]（可配延迟，配合 `runTest` 虚拟时间）；记录被取消的在途请求。 */
-private class FakeSpeedProbeClient(
-    private val playlists: Map<String, PlaylistFetchResult> = emptyMap(),
-    private val probes: Map<String, SegmentProbeResult> = emptyMap(),
-    private val playlistDelays: Map<String, Long> = emptyMap(),
-    private val probeDelays: Map<String, Long> = emptyMap(),
-) : SpeedProbeClient {
-    val playlistRequests = mutableListOf<String>()
-    val probeRequests = mutableListOf<Pair<String, ByteRange>>()
-    val cancelledPlaylistRequests = mutableListOf<String>()
-    val cancelledProbeRequests = mutableListOf<String>()
+    @Test
+    fun probeSegmentExceptionFailsLineAndFinishesRound() = runTest {
+        val client = FakeSpeedProbeClient(
+            playlists = mapOf(
+                media("https://l1.example/index.m3u8", "s0.ts", "s1.ts"),
+                media("https://l2.example/index.m3u8", "s0.ts", "s1.ts"),
+            ),
+            probeFailures = mapOf("https://l1.example/s0.ts" to IllegalStateException("probe exploded")),
+        )
+        val controller = controller(baseApi(), client, CoroutineScope(UnconfinedTestDispatcher(testScheduler)))
+        controller.open(sourceA, "a1")
 
-    override suspend fun fetchPlaylist(url: String): PlaylistFetchResult {
-        playlistRequests += url
-        try {
-            playlistDelays[url]?.let { delay(it) }
-        } catch (cause: CancellationException) {
-            cancelledPlaylistRequests += url
-            throw cause
-        }
-        return playlists[url] ?: PlaylistFetchResult.Unreachable
+        controller.startSpeedTest()
+        runCurrent()
+
+        val state = controller.state.value
+        assertFalse(state.speedTestActive)
+        assertEquals(LineSpeedState.Failed(SpeedTestFailure.Unreachable), state.lineSpeedResults[0])
+        assertEquals(LineSpeedState.Failed(SpeedTestFailure.Unreachable), state.lineSpeedResults[1])
+        assertFalse(state.lineSpeedResults.values.any { it is LineSpeedState.Testing })
+        assertEquals(SpeedTestMainButton.Retest, state.speedTestToolbar.mainButton)
     }
 
-    override suspend fun probeSegment(url: String, range: ByteRange): SegmentProbeResult {
-        probeRequests += url to range
-        try {
-            probeDelays[url]?.let { delay(it) }
-        } catch (cause: CancellationException) {
-            cancelledProbeRequests += url
-            throw cause
+    @Test
+    fun unexpectedRunnerFailureEndsRoundAndFailsTestingLines() = runTest {
+        val throwingRunner = object : LineSpeedTestRunner(FakeSpeedProbeClient()) {
+            override suspend fun run(
+                urls: List<String>,
+                onUpdate: (index: Int, state: LineSpeedState) -> Unit,
+            ): Map<Int, LineSpeedState> {
+                onUpdate(0, LineSpeedState.Testing(SpeedTestPhase.Sampling))
+                throw IllegalStateException("runner exploded")
+            }
         }
-        return probes[url] ?: SegmentProbeResult.Unreachable
+        val controller = DetailController(
+            repository = DetailRepository(baseApi()),
+            speedTestRunner = throwingRunner,
+            scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
+        )
+        controller.open(sourceA, "a1")
+
+        controller.startSpeedTest()
+        runCurrent()
+
+        val state = controller.state.value
+        assertFalse(state.speedTestActive)
+        assertEquals(LineSpeedState.Failed(SpeedTestFailure.Unreachable), state.lineSpeedResults[0])
+        assertEquals(LineSpeedState.Idle, state.lineSpeedResults[1])
+        assertFalse(state.lineSpeedResults.values.any { it is LineSpeedState.Testing })
     }
 }
