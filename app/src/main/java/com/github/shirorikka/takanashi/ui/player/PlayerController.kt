@@ -108,6 +108,16 @@ class PlayerController(
                 _state.update { PlayerLogic.setAdFilterEnabled(it, enabled) }
             }
         }
+        // 中转投屏：代理侧处理播放列表时过滤掉分片的结果（CastController 已按每次投屏会话
+        // 去重，每会话至多一次 count > 0）走同一轻提示槽位；只观察开关状态变化不会触发重投。
+        // 与媒体加载代号无关，不经过本机解析器的代号去重；构造即收集，避免错过早到事件。
+        scope.launch {
+            castController.adFilteredEvents.collect { count ->
+                if (count > 0) {
+                    _state.update { PlayerLogic.showAdFilterHint(it, count) }
+                }
+            }
+        }
     }
 
     /** 用户本次会话是否已手动改过倍速：冷启动迟到的持久化旧值不能覆盖新选择。 */

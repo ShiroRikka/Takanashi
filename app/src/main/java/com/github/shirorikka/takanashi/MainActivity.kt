@@ -109,6 +109,9 @@ class MainActivity : ComponentActivity() {
             scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
         )
         adFilterPreference.start()
+        // LocalRelayProxy 是进程级单例：每次 onCreate 都重设 provider（读当前偏好实例），
+        // 旋转重建后仍实时指向新创建的 AdFilterPreference
+        relayProxy.setAdFilterEnabledProvider { adFilterPreference.enabled.value }
 
         val playerController = PlayerController(
             castController = castController,

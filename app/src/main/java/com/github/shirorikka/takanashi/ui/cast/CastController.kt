@@ -10,12 +10,16 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.coroutineContext
 
 /**
@@ -35,6 +39,14 @@ class CastController(
 
     private val _state = MutableStateFlow(CastUiState())
     val state: StateFlow<CastUiState> = _state.asStateFlow()
+
+    /**
+     * 中转投屏代理侧广告过滤结果（删除的广告分片数，恒 > 0）：
+     * 每次投屏会话（每次 [castRelay]）内只上报首次 `count > 0`，经控制器自身
+     * [scope] 发出；无订阅者时值为丢弃（播放页控制器构造即收集）。
+     */
+    private val _adFilteredEvents = MutableSharedFlow<Int>(extraBufferCapacity = 1)
+    val adFilteredEvents: SharedFlow<Int> = _adFilteredEvents.asSharedFlow()
 
     private var discoverJob: Job? = null
     private var castJob: Job? = null
@@ -144,8 +156,15 @@ class CastController(
      */
     private suspend fun castRelay(device: CastDevice, url: String, title: String?) {
         coroutineContext.ensureActive()
+        // 本次投屏会话的广告过滤上报门：代理工作线程回调可能多次/并发，只转发首次 count > 0，
+        // 再经自身 scope 切回并发出（重新投屏是新的 castRelay 调用，可再次上报一次）
+        val reported = AtomicBoolean(false)
         val proxiedUrl = try {
-            relayProxy.proxyUrlFor(url)
+            relayProxy.proxyUrlFor(url) { count ->
+                if (count > 0 && reported.compareAndSet(false, true)) {
+                    scope.launch { _adFilteredEvents.emit(count) }
+                }
+            }
         } catch (cause: CancellationException) {
             throw cause
         } catch (cause: Exception) {

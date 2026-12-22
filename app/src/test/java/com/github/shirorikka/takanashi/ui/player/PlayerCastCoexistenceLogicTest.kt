@@ -198,7 +198,7 @@ class PlayerCastCoexistenceLogicTest {
     }
 
     private class FakeRelayProxy : RelayProxy {
-        override suspend fun proxyUrlFor(mediaUrl: String): String? = null
+        override suspend fun proxyUrlFor(mediaUrl: String, onAdFiltered: ((Int) -> Unit)?): String? = null
         override fun stop() = Unit
     }
 

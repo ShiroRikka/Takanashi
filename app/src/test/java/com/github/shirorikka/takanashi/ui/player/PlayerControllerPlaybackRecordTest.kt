@@ -134,7 +134,7 @@ class PlayerControllerPlaybackRecordTest {
                 override suspend fun idle() = Unit
             },
             relayProxy = object : RelayProxy {
-                override suspend fun proxyUrlFor(mediaUrl: String): String? = null
+                override suspend fun proxyUrlFor(mediaUrl: String, onAdFiltered: ((Int) -> Unit)?): String? = null
                 override fun stop() = Unit
             },
             scope = scope,
