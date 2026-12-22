@@ -67,6 +67,8 @@ import com.github.shirorikka.takanashi.ui.detail.DetailUiState
 import com.github.shirorikka.takanashi.ui.detail.detailScreenPhase
 import com.github.shirorikka.takanashi.ui.detail.matches
 import com.github.shirorikka.takanashi.ui.detail.EpisodeRange
+import com.github.shirorikka.takanashi.ui.detail.detailInfoRows
+import com.github.shirorikka.takanashi.ui.detail.detailInfoVisible
 import com.github.shirorikka.takanashi.ui.detail.detailMetadata
 import com.github.shirorikka.takanashi.ui.detail.episodeRanges
 import com.github.shirorikka.takanashi.ui.favorites.FavoritesController
@@ -193,6 +195,14 @@ private fun DetailContent(
 ) {
     val selectedLine = state.selectedLine
     val synopsis = detail.synopsis?.takeIf { it.isNotBlank() }
+    val showInfo = detailInfoVisible(
+        director = detail.director,
+        actor = detail.actor,
+        area = detail.area,
+        language = detail.language,
+        pubdate = detail.pubdate,
+    )
+    val detailKey = "${state.selectedSource?.ruleId}|${state.selectedVodId}"
     val lineIndex = state.selectedLineIndex
     val episodes = selectedLine?.episodes.orEmpty()
     val ranges = episodeRanges(episodes.size)
@@ -231,6 +241,12 @@ private fun DetailContent(
         if (synopsis != null) {
             item(key = "synopsis") {
                 SynopsisSection(synopsis = synopsis)
+            }
+        }
+
+        if (showInfo) {
+            item(key = "detail-info") {
+                DetailInfoSection(detail = detail, detailKey = detailKey)
             }
         }
 
@@ -512,6 +528,78 @@ private fun SynopsisSection(synopsis: String) {
                     ),
                     style = MaterialTheme.typography.labelLarge,
                 )
+            }
+        }
+    }
+}
+
+/**
+ * 「详细信息」区：默认折叠，折叠态仅标题 + 展开/收起按钮，整行可点；
+ * 展开后每行「标签：值」自动换行不截断，每行合并为一个语义节点朗读「标签：值」。
+ * 折叠态以 [detailKey]（播放源 + vodId）为 key，换影片或切源后重置为折叠。
+ */
+@Composable
+private fun DetailInfoSection(
+    detail: MovieDetail,
+    detailKey: String,
+) {
+    var expanded by rememberSaveable(detailKey) { mutableStateOf(false) }
+    val rows = detailInfoRows(
+        director = detail.director,
+        actor = detail.actor,
+        area = detail.area,
+        language = detail.language,
+        pubdate = detail.pubdate,
+    )
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp, bottom = 8.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { expanded = !expanded }
+                .padding(horizontal = 20.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = stringResource(R.string.detail_info_title),
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onBackground,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(
+                onClick = { expanded = !expanded },
+                contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp),
+            ) {
+                Text(
+                    text = stringResource(
+                        if (expanded) R.string.detail_synopsis_collapse
+                        else R.string.detail_synopsis_expand,
+                    ),
+                    style = MaterialTheme.typography.labelLarge,
+                )
+            }
+        }
+        if (expanded) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(top = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                rows.forEach { row ->
+                    // 每行单个 Text：天然合并为一个语义节点，读屏朗读「标签：值」
+                    Text(
+                        text = "${stringResource(row.labelRes)}：${row.value}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
             }
         }
     }

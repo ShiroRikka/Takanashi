@@ -24,6 +24,11 @@ import kotlinx.serialization.json.JsonPrimitive
  * @param year 上映年份（CMS `vod_year`）；缺失或空白为 null。
  * @param category 分类（CMS `type_name`，如"国产动漫"）；缺失或空白为 null。
  * @param remarks 备注（CMS `vod_remarks`，如"更新至204集"）；缺失或空白为 null。
+ * @param director 导演（CMS `vod_director`，清洗后原文不拆分）；缺失为 null。
+ * @param actor 主演（CMS `vod_actor`，清洗后原文不拆分）；缺失为 null。
+ * @param area 地区（CMS `vod_area`，清洗后原文不拆分）；缺失为 null。
+ * @param language 语言（CMS `vod_lang`）；缺失为 null。
+ * @param pubdate 上映日期（CMS `vod_pubdate`，原样保留文本不格式化）；缺失为 null。
  */
 data class MovieDetail(
     val title: String,
@@ -33,6 +38,11 @@ data class MovieDetail(
     val year: String? = null,
     val category: String? = null,
     val remarks: String? = null,
+    val director: String? = null,
+    val actor: String? = null,
+    val area: String? = null,
+    val language: String? = null,
+    val pubdate: String? = null,
 ) {
     /** 没有可播放线路的详情不可播，UI 应显示"无可播放线路"。 */
     val playable: Boolean get() = lines.any { it.episodes.isNotEmpty() }
@@ -110,6 +120,8 @@ class DetailRepository(
      *   [DetailFetchException]（响应不是所请求的影片，调用方回退）；
      * - 缺 `vod_name` 或全空白 → [DetailFetchException]（无法确认点开的影片）；
      * - 缺 `vod_pic`/`vod_content`/`vod_year`/`type_name`/`vod_remarks` → null，不算失败；
+     * - `vod_director`/`vod_actor`/`vod_area`/`vod_lang`/`vod_pubdate` 只认标准字段名，
+     *   缺失 / `null` / 空白 / 非字符串 / 清洗后为空 → null，不算失败（见 [cleanMetadataText]）；
      * - `vod_play_url` 缺失/不可解析 → 无线路，详情仍可展示但不可播；
      * - `vod_play_from` 提供线路名（真实 CMS 的形状），缺失时回退到票面示例
      *   的"线路名内嵌在地址串"形状（见 [parsePlayLines]）。
@@ -143,7 +155,30 @@ class DetailRepository(
             year = item["vod_year"]?.stringOrNull()?.trim()?.takeIf { it.isNotEmpty() },
             category = item["type_name"]?.stringOrNull()?.trim()?.takeIf { it.isNotEmpty() },
             remarks = item["vod_remarks"]?.stringOrNull()?.trim()?.takeIf { it.isNotEmpty() },
+            director = cleanMetadataText(item["vod_director"]),
+            actor = cleanMetadataText(item["vod_actor"]),
+            area = cleanMetadataText(item["vod_area"]),
+            language = cleanMetadataText(item["vod_lang"]),
+            pubdate = cleanMetadataText(item["vod_pubdate"]),
         )
+    }
+
+    /**
+     * 元数据字段清洗：只接受 JSON 字符串（`JsonPrimitive.isString`），
+     * 去 HTML 标签 → 解码 `&nbsp;` `&amp;` `&lt;` `&gt;` → 空白压缩 → trim，空串视为缺失。
+     * `vod_pubdate` 同样走此清洗但不解析、不格式化日期文本。
+     */
+    private fun cleanMetadataText(element: JsonElement?): String? {
+        val raw = (element as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return null
+        return raw
+            .replace(TAG, "")
+            .replace(ENTITY_NBSP, " ")
+            .replace(ENTITY_AMP, "&")
+            .replace(ENTITY_LT, "<")
+            .replace(ENTITY_GT, ">")
+            .replace(WHITESPACE_RUN, " ")
+            .trim()
+            .takeIf { it.isNotEmpty() }
     }
 
     private fun JsonElement.stringOrNull(): String? =
@@ -166,6 +201,7 @@ class DetailRepository(
         val BR_TAG = Regex("<br\\s*/?>", RegexOption.IGNORE_CASE)
         val TAG = Regex("<[^>]*>")
         val SPACE_RUN = Regex("[\\t ]+")
+        val WHITESPACE_RUN = Regex("\\s+")
         const val ENTITY_NBSP = "&nbsp;"
         const val ENTITY_AMP = "&amp;"
         const val ENTITY_LT = "&lt;"

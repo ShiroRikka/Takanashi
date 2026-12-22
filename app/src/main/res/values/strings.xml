@@ -111,6 +111,12 @@
     <string name="detail_synopsis_title">简介</string>
     <string name="detail_synopsis_expand">展开</string>
     <string name="detail_synopsis_collapse">收起</string>
+    <string name="detail_info_title">详细信息</string>
+    <string name="detail_info_director">导演</string>
+    <string name="detail_info_actor">主演</string>
+    <string name="detail_info_area">地区</string>
+    <string name="detail_info_lang">语言</string>
+    <string name="detail_info_pubdate">上映日期</string>
     <string name="detail_episode_range">第 %1$d-%2$d 集</string>
     <string name="detail_error_title">影片详情加载失败</string>
     <string name="detail_error_hint">播放源可能暂时不可用，请检查网络后重试。</string>

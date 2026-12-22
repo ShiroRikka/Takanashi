@@ -47,6 +47,12 @@ class DetailRepositoryTest {
         year: String? = null,
         category: String? = null,
         remarks: String? = null,
+        director: String? = null,
+        actor: String? = null,
+        area: String? = null,
+        language: String? = null,
+        pubdate: String? = null,
+        rawFields: Map<String, String> = emptyMap(),
         code: Int = 1,
     ): String {
         val fields = buildList {
@@ -60,6 +66,12 @@ class DetailRepositoryTest {
             year?.let { add("\"vod_year\":\"$it\"") }
             category?.let { add("\"type_name\":\"$it\"") }
             remarks?.let { add("\"vod_remarks\":\"$it\"") }
+            director?.let { add("\"vod_director\":\"$it\"") }
+            actor?.let { add("\"vod_actor\":\"$it\"") }
+            area?.let { add("\"vod_area\":\"$it\"") }
+            language?.let { add("\"vod_lang\":\"$it\"") }
+            pubdate?.let { add("\"vod_pubdate\":\"$it\"") }
+            rawFields.forEach { (key, raw) -> add("\"$key\":$raw") }
             playFrom?.let { add("\"vod_play_from\":\"$it\"") }
             playUrl?.let { add("\"vod_play_url\":\"$it\"") }
         }
@@ -127,6 +139,184 @@ class DetailRepositoryTest {
         assertNull(detailBlank.year)
         assertNull(detailBlank.category)
         assertNull(detailBlank.remarks)
+    }
+
+    @Test
+    fun parsesDirectorActorAreaLanguageAndPubdate() = runTest {
+        val api = ScriptedSourceApi(
+            responses = mapOf(
+                primaryUrl() to detailResponse(
+                    director = " 导演甲 ",
+                    actor = " 演员甲 ",
+                    area = " 中国大陆 ",
+                    language = " 国语 ",
+                    pubdate = "2024-01-01(中国大陆)",
+                ),
+            ),
+        )
+
+        val detail = DetailRepository(api).fetchDetail(source, movieId)
+
+        assertEquals("导演甲", detail.director)
+        assertEquals("演员甲", detail.actor)
+        assertEquals("中国大陆", detail.area)
+        assertEquals("国语", detail.language)
+        assertEquals("2024-01-01(中国大陆)", detail.pubdate)
+    }
+
+    @Test
+    fun metadataFieldsAreCleanedOfHtmlTagsEntitiesAndWhitespace() = runTest {
+        val api = ScriptedSourceApi(
+            responses = mapOf(
+                primaryUrl() to detailResponse(
+                    director = "<span>张&nbsp;&nbsp;三</span> &amp; 李四",
+                    actor = "&lt;甲&gt;\n  乙\t丙",
+                    area = " <b>中国</b> 大陆 ",
+                    language = " 国语 &amp; 粤语 ",
+                    pubdate = " 2024 ",
+                ),
+            ),
+        )
+
+        val detail = DetailRepository(api).fetchDetail(source, movieId)
+
+        assertEquals("张 三 & 李四", detail.director)
+        assertEquals("<甲> 乙 丙", detail.actor)
+        assertEquals("中国 大陆", detail.area)
+        assertEquals("国语 & 粤语", detail.language)
+        assertEquals("2024", detail.pubdate)
+    }
+
+    @Test
+    fun pubdateIsKeptAsVerbatimTextWithoutDateFormatting() = runTest {
+        for (raw in listOf("2024-01-01(中国大陆)", "2024", "2024-01-01", "2024年1月")) {
+            val api = ScriptedSourceApi(
+                responses = mapOf(primaryUrl() to detailResponse(pubdate = raw)),
+            )
+            val detail = DetailRepository(api).fetchDetail(source, movieId)
+            assertEquals(raw, detail.pubdate)
+        }
+    }
+
+    @Test
+    fun actorAndDirectorAreNotSplitAtDataLayer() = runTest {
+        val api = ScriptedSourceApi(
+            responses = mapOf(
+                primaryUrl() to detailResponse(
+                    director = "张三,李四，王五、赵六/钱七",
+                    actor = "演员甲 / 演员乙,演员丙",
+                    area = "中国大陆,香港 / 台湾",
+                ),
+            ),
+        )
+
+        val detail = DetailRepository(api).fetchDetail(source, movieId)
+
+        assertEquals("张三,李四，王五、赵六/钱七", detail.director)
+        assertEquals("演员甲 / 演员乙,演员丙", detail.actor)
+        assertEquals("中国大陆,香港 / 台湾", detail.area)
+    }
+
+    @Test
+    fun missingOrBlankMetadataFieldsAreNullNotFailures() = runTest {
+        val missing = ScriptedSourceApi(
+            responses = mapOf(primaryUrl() to detailResponse()),
+        )
+        val detailMissing = DetailRepository(missing).fetchDetail(source, movieId)
+        assertNull(detailMissing.director)
+        assertNull(detailMissing.actor)
+        assertNull(detailMissing.area)
+        assertNull(detailMissing.language)
+        assertNull(detailMissing.pubdate)
+
+        val blank = ScriptedSourceApi(
+            responses = mapOf(
+                primaryUrl() to detailResponse(
+                    director = "  ",
+                    actor = "",
+                    area = "\t",
+                    language = "\n",
+                    pubdate = "   ",
+                ),
+            ),
+        )
+        val detailBlank = DetailRepository(blank).fetchDetail(source, movieId)
+        assertNull(detailBlank.director)
+        assertNull(detailBlank.actor)
+        assertNull(detailBlank.area)
+        assertNull(detailBlank.language)
+        assertNull(detailBlank.pubdate)
+    }
+
+    @Test
+    fun nullOrNonStringMetadataFieldsAreNullNotFailures() = runTest {
+        val api = ScriptedSourceApi(
+            responses = mapOf(
+                primaryUrl() to detailResponse(
+                    rawFields = mapOf(
+                        "vod_director" to "null",
+                        "vod_actor" to "123",
+                        "vod_area" to "[\"中国大陆\"]",
+                        "vod_lang" to "{\"name\":\"国语\"}",
+                        "vod_pubdate" to "true",
+                    ),
+                ),
+            ),
+        )
+
+        val detail = DetailRepository(api).fetchDetail(source, movieId)
+
+        assertEquals("测试影片", detail.title)
+        assertNull(detail.director)
+        assertNull(detail.actor)
+        assertNull(detail.area)
+        assertNull(detail.language)
+        assertNull(detail.pubdate)
+    }
+
+    @Test
+    fun htmlOnlyMetadataFieldsBecomeNull() = runTest {
+        val api = ScriptedSourceApi(
+            responses = mapOf(
+                primaryUrl() to detailResponse(
+                    director = "<br/>",
+                    actor = "<span>&nbsp;</span>",
+                    area = "  <p></p>  ",
+                ),
+            ),
+        )
+
+        val detail = DetailRepository(api).fetchDetail(source, movieId)
+
+        assertNull(detail.director)
+        assertNull(detail.actor)
+        assertNull(detail.area)
+    }
+
+    @Test
+    fun aliasMetadataFieldNamesAreIgnored() = runTest {
+        val api = ScriptedSourceApi(
+            responses = mapOf(
+                primaryUrl() to detailResponse(
+                    rawFields = mapOf(
+                        "vod_actors" to "\"演员甲\"",
+                        "vod_region" to "\"中国大陆\"",
+                        "vod_language" to "\"国语\"",
+                        "vod_release_date" to "\"2024-01-01\"",
+                        "vod_directors" to "\"导演甲\"",
+                    ),
+                ),
+            ),
+        )
+
+        val detail = DetailRepository(api).fetchDetail(source, movieId)
+
+        assertEquals("测试影片", detail.title)
+        assertNull(detail.director)
+        assertNull(detail.actor)
+        assertNull(detail.area)
+        assertNull(detail.language)
+        assertNull(detail.pubdate)
     }
 
     @Test
