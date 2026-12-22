@@ -20,6 +20,7 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.lang.reflect.Proxy
@@ -74,6 +75,7 @@ class PlayerControllerTest {
     private fun controller(
         store: UserDataStore,
         scope: CoroutineScope,
+        adFilterPreference: AdFilterPreference? = null,
     ): PlayerController = PlayerController(
         castController = CastController(
             castApi = object : DlnaCastApi {
@@ -90,6 +92,7 @@ class PlayerControllerTest {
         ),
         userDataStore = store,
         scope = scope,
+        adFilterPreference = adFilterPreference ?: AdFilterPreference(store, scope),
     )
 
     /** 可发现并接受投屏的投屏控制器：用于验证选集/换源后投屏媒体信息同步与过期标记。 */
@@ -1435,6 +1438,196 @@ class PlayerControllerTest {
         assertFalse(fake.calls.contains("play"))
         assertFalse(fake.playing)
         assertEquals(CastStopHint.CanResume, controller.state.value.castStopHint)
+    }
+
+    // ---- 广告过滤：媒体加载代号、计数提示去重与单一槽位（issue #143） ----
+
+    @Test
+    fun mediaLoadGenerationIncrementsOnlyWhenMediaItemIsDispatched() = runTest {
+        val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
+        val controller = controller(InMemoryUserDataStore(), scope)
+        val fake = FakePlayer()
+
+        assertEquals(0L, controller.mediaLoadGeneration)
+
+        // 未 start、没有可播集时 attach 不会下发媒体，代号不递增
+        controller.attach(fake.player)
+        assertEquals(0L, controller.mediaLoadGeneration)
+
+        controller.start(listOf(line1, line2), 0, 0)
+        assertEquals(1L, controller.mediaLoadGeneration)
+        assertEquals(1, fake.mediaUrls.size)
+
+        // 切集且地址变化：实际下发新 MediaItem，代号递增
+        controller.selectEpisode(1)
+        assertEquals(2L, controller.mediaLoadGeneration)
+        assertEquals(2, fake.mediaUrls.size)
+
+        // 重复选当前集被忽略，没有实际下发，不递增
+        controller.selectEpisode(1)
+        assertEquals(2L, controller.mediaLoadGeneration)
+
+        // 重试同一集强制重建媒体源：递增
+        controller.retryCurrent()
+        assertEquals(3L, controller.mediaLoadGeneration)
+        assertEquals(3, fake.mediaUrls.size)
+    }
+
+    @Test
+    fun staleOnAdFilteredGenerationAndNonPositiveCountAreIgnored() = runTest {
+        val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
+        val controller = controller(InMemoryUserDataStore(), scope)
+        val fake = FakePlayer()
+        controller.attach(fake.player)
+        controller.start(listOf(line1, line2), 0, 0)
+        val firstGeneration = controller.mediaLoadGeneration
+
+        controller.onAdFiltered(firstGeneration - 1, 3)
+        assertNull(controller.state.value.adFilterHint)
+        controller.onAdFiltered(firstGeneration + 1, 3)
+        assertNull(controller.state.value.adFilterHint)
+        controller.onAdFiltered(0L, 3)
+        assertNull(controller.state.value.adFilterHint)
+
+        controller.onAdFiltered(firstGeneration, 0)
+        assertNull(controller.state.value.adFilterHint)
+        controller.onAdFiltered(firstGeneration, -1)
+        assertNull(controller.state.value.adFilterHint)
+
+        // 切到下一集（新代号）后，旧代号的迟到回调不再提示
+        controller.selectEpisode(1)
+        controller.onAdFiltered(firstGeneration, 3)
+        assertNull(controller.state.value.adFilterHint)
+        controller.onAdFiltered(controller.mediaLoadGeneration, 4)
+        assertEquals(4, controller.state.value.adFilterHint)
+    }
+
+    @Test
+    fun onAdFilteredShowsHintOncePerGenerationAndRefreshDoesNotRepeat() = runTest {
+        val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
+        val controller = controller(InMemoryUserDataStore(), scope)
+        val fake = FakePlayer()
+        controller.attach(fake.player)
+        controller.start(listOf(line1, line2), 0, 0)
+        val generation = controller.mediaLoadGeneration
+
+        controller.onAdFiltered(generation, 3)
+        assertEquals(3, controller.state.value.adFilterHint)
+        assertEquals(CastStopHint.None, controller.state.value.castStopHint)
+
+        // 同一代号内播放列表刷新/重复解析：不重复提示，也不改已有计数
+        controller.onAdFiltered(generation, 2)
+        assertEquals(3, controller.state.value.adFilterHint)
+        controller.onAdFiltered(generation, 5)
+        assertEquals(3, controller.state.value.adFilterHint)
+
+        // 计时消失后，同一代号内再次回调（刷新）仍不重新提示
+        controller.dismissAdFilterHint()
+        assertNull(controller.state.value.adFilterHint)
+        controller.onAdFiltered(generation, 3)
+        assertNull(controller.state.value.adFilterHint)
+
+        // 下一次实际下发（新代号）才可再次提示
+        controller.selectEpisode(1)
+        val nextGeneration = controller.mediaLoadGeneration
+        assertTrue(nextGeneration > generation)
+        controller.onAdFiltered(nextGeneration, 2)
+        assertEquals(2, controller.state.value.adFilterHint)
+    }
+
+    @Test
+    fun adFilterHintAndCastStopHintShareSingleSlot() = runTest {
+        val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
+        val controller = controller(InMemoryUserDataStore(), scope)
+        val fake = FakePlayer()
+        controller.attach(fake.player)
+        controller.start(listOf(line1, line2), 0, 0)
+        val generation = controller.mediaLoadGeneration
+
+        // 开始/停止投屏（未在播）→ 停止投屏提示
+        controller.onCastActiveChanged(true)
+        controller.onCastActiveChanged(false)
+        assertEquals(CastStopHint.CanResume, controller.state.value.castStopHint)
+
+        // 广告过滤提示顶掉停止投屏提示（同一槽位）
+        controller.onAdFiltered(generation, 3)
+        assertEquals(3, controller.state.value.adFilterHint)
+        assertEquals(CastStopHint.None, controller.state.value.castStopHint)
+
+        // 新的停止投屏提示顶掉广告过滤提示
+        controller.onCastActiveChanged(true)
+        controller.onCastActiveChanged(false)
+        assertEquals(CastStopHint.CanResume, controller.state.value.castStopHint)
+        assertNull(controller.state.value.adFilterHint)
+    }
+
+    @Test
+    fun dismissPlayerHintAndOpenCastSheetClearHints() = runTest {
+        val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
+        val controller = controller(InMemoryUserDataStore(), scope)
+        val fake = FakePlayer()
+        controller.attach(fake.player)
+        controller.start(listOf(line1, line2), 0, 0)
+
+        controller.onAdFiltered(controller.mediaLoadGeneration, 3)
+        assertEquals(3, controller.state.value.adFilterHint)
+
+        // dismissPlayerHint 清空广告过滤提示（覆盖层出现时由页面调用）
+        controller.dismissPlayerHint()
+        assertNull(controller.state.value.adFilterHint)
+
+        // 停止投屏提示存在时打开投屏 Sheet 立即清空
+        controller.onCastActiveChanged(true)
+        controller.onCastActiveChanged(false)
+        assertEquals(CastStopHint.CanResume, controller.state.value.castStopHint)
+        controller.openCastSheet()
+        assertEquals(CastStopHint.None, controller.state.value.castStopHint)
+        assertNull(controller.state.value.adFilterHint)
+
+        // 广告过滤提示存在时打开投屏 Sheet 同样立即清空
+        controller.onCastActiveChanged(true)
+        controller.selectEpisode(1)
+        val generation = controller.mediaLoadGeneration
+        controller.onAdFiltered(generation, 2)
+        assertEquals(2, controller.state.value.adFilterHint)
+        controller.openCastSheet()
+        assertNull(controller.state.value.adFilterHint)
+        assertEquals(CastStopHint.None, controller.state.value.castStopHint)
+    }
+
+    @Test
+    fun startResetsHintsAndKeepsSharedAdFilterSwitch() = runTest {
+        val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
+        val store = InMemoryUserDataStore(UserData(adFilterEnabled = false))
+        val preference = AdFilterPreference(store, scope)
+        preference.start()
+        assertFalse(preference.enabled.value)
+
+        val controller = controller(store, scope, preference)
+        assertFalse(controller.adFilterEnabled.value)
+        assertFalse(controller.state.value.adFilterEnabled)
+
+        val fake = FakePlayer()
+        controller.attach(fake.player)
+        controller.start(listOf(line1, line2), 0, 0)
+        assertFalse(controller.state.value.adFilterEnabled)
+
+        // 共享真源切换后播放页状态同步
+        preference.setEnabled(true)
+        assertTrue(controller.adFilterEnabled.value)
+        assertTrue(controller.state.value.adFilterEnabled)
+
+        // 再次进入播放页保留当前开关，但清空两种轻提示
+        controller.onAdFiltered(controller.mediaLoadGeneration, 3)
+        assertEquals(3, controller.state.value.adFilterHint)
+        controller.onCastActiveChanged(true)
+        controller.onCastActiveChanged(false)
+        assertEquals(CastStopHint.CanResume, controller.state.value.castStopHint)
+        controller.onAdFiltered(controller.mediaLoadGeneration, 3)
+        controller.start(listOf(line1, line2), 0, 0)
+        assertTrue(controller.state.value.adFilterEnabled)
+        assertEquals(CastStopHint.None, controller.state.value.castStopHint)
+        assertNull(controller.state.value.adFilterHint)
     }
 
     /** 动态代理实现 media3 [Player]：只实现控制器会调用的方法并记录调用。 */

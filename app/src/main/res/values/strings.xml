@@ -53,6 +53,7 @@
     <string name="mine_update_auto_check_hint">冷启动后自动检查新版本，失败时不打扰</string>
     <string name="ad_filter_title">广告过滤</string>
     <string name="ad_filter_summary">过滤 HLS 播放列表中的广告分片（本机播放与中转投屏）</string>
+    <string name="ad_filter_applied_hint">已过滤 %1$d 个广告分片</string>
 
     <string name="config_url_label">配置 URL</string>
     <string name="config_save_url">保存并生效</string>
