@@ -285,8 +285,9 @@ internal fun PlayerSidebarBackdrop(
 }
 
 /**
- * 播放设置面板（规格 §5.2）：音量滑杆、亮度滑杆、自动下一集三行，顺序固定、间距 12dp；
- * 无倍速记忆区块。滑杆为 M3 原生 `Slider`，音量/亮度真源在 `PlayerUiState`（与手势 HUD 共用）。
+ * 播放设置面板（规格 §5.2）：音量滑杆、亮度滑杆、自动下一集、广告过滤四行，顺序固定、间距 12dp；
+ * 无倍速记忆区块。滑杆为 M3 原生 `Slider`，音量/亮度真源在 `PlayerUiState`（与手势 HUD 共用）；
+ * 广告过滤开关顺序在自动下一集之后，绑定全局单一真源（切换由控制器即时重载本机媒体源）。
  */
 @Composable
 internal fun PlayerSettingsPanel(
@@ -295,9 +296,11 @@ internal fun PlayerSettingsPanel(
     volume: Float,
     brightness: Float,
     autoNextEpisode: Boolean,
+    adFilterEnabled: Boolean,
     onVolumeChange: (Float) -> Unit,
     onBrightnessChange: (Float) -> Unit,
     onAutoNextChange: (Boolean) -> Unit,
+    onAdFilterChange: (Boolean) -> Unit,
     onClose: () -> Unit,
 ) {
     PlayerPanelScaffold(
@@ -311,9 +314,11 @@ internal fun PlayerSettingsPanel(
             volume = volume,
             brightness = brightness,
             autoNextEpisode = autoNextEpisode,
+            adFilterEnabled = adFilterEnabled,
             onVolumeChange = onVolumeChange,
             onBrightnessChange = onBrightnessChange,
             onAutoNextChange = onAutoNextChange,
+            onAdFilterChange = onAdFilterChange,
         )
     }
 }
@@ -323,9 +328,11 @@ private fun SettingsPanelContent(
     volume: Float,
     brightness: Float,
     autoNextEpisode: Boolean,
+    adFilterEnabled: Boolean,
     onVolumeChange: (Float) -> Unit,
     onBrightnessChange: (Float) -> Unit,
     onAutoNextChange: (Boolean) -> Unit,
+    onAdFilterChange: (Boolean) -> Unit,
 ) {
     val volumeDescription = stringResource(R.string.player_volume)
     val brightnessDescription = stringResource(R.string.player_brightness)
@@ -402,6 +409,30 @@ private fun SettingsPanelContent(
             Switch(
                 checked = autoNextEpisode,
                 onCheckedChange = onAutoNextChange,
+            )
+        }
+        // 广告过滤：两行文字 + Switch（顺序在自动下一集之后）；切换委托单一真源并经控制器即时生效
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(R.string.ad_filter_title),
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = stringResource(R.string.ad_filter_summary),
+                    fontSize = 11.5.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(
+                checked = adFilterEnabled,
+                onCheckedChange = onAdFilterChange,
             )
         }
     }
@@ -967,18 +998,21 @@ internal fun PlayerSpeedPopup(
 
 /**
  * 「更多」Popup（规格 §5.4）：与倍速 Popup 同一几何；固定行序
- * 倍速（`倍速 1X`）→ 选集/换源 → 投屏 → 设置，只列实际迁入项；
+ * 倍速（`倍速 1X`）→ 选集/换源 → 投屏 → 设置 → 广告过滤（无条件追加在末尾，只列实际迁入项）；
  * 行 = 18dp 装饰图标（CD null）+ 文字 13sp + 可选选中勾；点击关闭并执行对应入口。
+ * 广告过滤行沿用选中样式：开启时 `primaryContainer` 底 + 右侧勾 + `selected` 语义。
  */
 @Composable
 internal fun PlayerMorePopup(
     overflow: PlayerOverflow,
     speedLabel: String,
+    adFilterEnabled: Boolean,
     onDismissRequest: () -> Unit,
     onSpeedClick: () -> Unit,
     onEpisodesClick: () -> Unit,
     onCastClick: () -> Unit,
     onSettingsClick: () -> Unit,
+    onAdFilterClick: () -> Unit,
 ) {
     val density = LocalDensity.current
     val positionProvider = remember(density) { PlayerAnchoredPopupPositionProvider(density) }
@@ -1028,6 +1062,13 @@ internal fun PlayerMorePopup(
                         onClick = onSettingsClick,
                     )
                 }
+                // 广告过滤：只要「更多」Popup 出现即追加在「设置」之后（不新增 PlayerOverflow 字段）
+                PlayerPopupRow(
+                    label = stringResource(R.string.ad_filter_title),
+                    leadingIcon = PlayerIconKind.FilterAlt,
+                    isSelected = adFilterEnabled,
+                    onClick = onAdFilterClick,
+                )
             }
         }
     }

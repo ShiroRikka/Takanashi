@@ -1147,6 +1147,11 @@ fun PlayerScreen(
                             moreMenuOpen = false
                             toggleSettingsPanel()
                         },
+                        onMoreAdFilterClick = {
+                            touch()
+                            moreMenuOpen = false
+                            controller.setAdFilterEnabled(!adFilterEnabled)
+                        },
                         onOpenPanel = { toggleEpisodePanel() },
                         onToggleFullscreen = {
                             touch()
@@ -1218,6 +1223,7 @@ fun PlayerScreen(
             volume = state.volume,
             brightness = effectiveBrightness,
             autoNextEpisode = state.autoNextEpisode,
+            adFilterEnabled = adFilterEnabled,
             onVolumeChange = {
                 touch()
                 controller.setVolume(it)
@@ -1229,6 +1235,10 @@ fun PlayerScreen(
             onAutoNextChange = { enabled ->
                 touch()
                 controller.setAutoNextEpisode(enabled)
+            },
+            onAdFilterChange = { enabled ->
+                touch()
+                controller.setAdFilterEnabled(enabled)
             },
             onClose = onSettingsClose,
         )

@@ -9,6 +9,8 @@ import com.github.shirorikka.takanashi.data.detail.Episode
 import com.github.shirorikka.takanashi.data.detail.PlayLine
 import com.github.shirorikka.takanashi.data.user.AdFilterPreference
 import com.github.shirorikka.takanashi.data.user.InMemoryUserDataStore
+import com.github.shirorikka.takanashi.data.user.PlayRecord
+import com.github.shirorikka.takanashi.data.user.PlayProgress
 import com.github.shirorikka.takanashi.data.user.UserData
 import com.github.shirorikka.takanashi.data.user.UserDataStore
 import com.github.shirorikka.takanashi.ui.cast.CastController
@@ -63,6 +65,31 @@ class PlayerControllerTest {
         id = "uuid:tv-1",
         name = "客厅电视",
         address = "192.168.1.10",
+    )
+    private val movie = PlaybackMovieInfo(
+        ruleId = "https://api.example.com",
+        vodId = "vod-1",
+        title = "测试影片",
+        posterUrl = "https://img.example.com/1.jpg",
+        year = "2024",
+        remarks = "更新至2集",
+    )
+
+    private fun savedRecord(positionMs: Long = 120_000L) = PlayRecord(
+        ruleId = movie.ruleId,
+        vodId = movie.vodId,
+        title = movie.title,
+        posterUrl = movie.posterUrl,
+        year = movie.year,
+        remarks = movie.remarks,
+        lineIndex = 0,
+        lineName = "线路1",
+        episodeIndex = 0,
+        episodeName = "第01集",
+        positionMs = positionMs,
+        durationMs = 1_000_000L,
+        completed = false,
+        updatedAtMillis = 500L,
     )
 
     /** 经全屏键 + 横屏配置进入横屏全屏（规格 §3.2：全屏键是唯一入口）。 */
@@ -1630,6 +1657,218 @@ class PlayerControllerTest {
         assertNull(controller.state.value.adFilterHint)
     }
 
+    // ---- 广告过滤开关入口：单一真源同步与本机即时重载（issue #144） ----
+
+    @Test
+    fun setAdFilterEnabledDelegatesToSharedPreferenceAndSyncsState() = runTest {
+        val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
+        val store = InMemoryUserDataStore()
+        val preference = AdFilterPreference(store, scope)
+        val controller = controller(store, scope, preference)
+        assertTrue(controller.adFilterEnabled.value)
+        assertTrue(controller.state.value.adFilterEnabled)
+
+        controller.setAdFilterEnabled(false)
+
+        assertFalse(preference.enabled.value)
+        assertFalse(controller.adFilterEnabled.value)
+        assertFalse(controller.state.value.adFilterEnabled)
+        assertFalse(store.read().adFilterEnabled)
+
+        // 没有绑定播放器时只更新状态与偏好，不崩溃
+        controller.setAdFilterEnabled(true)
+        assertTrue(preference.enabled.value)
+        assertTrue(controller.state.value.adFilterEnabled)
+        assertTrue(store.read().adFilterEnabled)
+    }
+
+    @Test
+    fun settingSameAdFilterValueDoesNotReloadLocalMedia() = runTest {
+        val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
+        val controller = controller(InMemoryUserDataStore(), scope)
+        val fake = FakePlayer(durationMs = 1_000_000L)
+        controller.start(listOf(line1, line2), 0, 0)
+        controller.attach(fake.player)
+        fake.emitPlaybackState(Player.STATE_READY)
+        fake.emitIsPlaying(true)
+        val preparesBefore = fake.prepareCount
+        val mediaBefore = fake.mediaUrls.toList()
+
+        controller.setAdFilterEnabled(true) // 与当前值相同：不重建媒体源
+
+        assertTrue(controller.state.value.adFilterEnabled)
+        assertEquals(preparesBefore, fake.prepareCount)
+        assertEquals(mediaBefore, fake.mediaUrls)
+    }
+
+    @Test
+    fun togglingAdFilterWhilePlayingReloadsMediaSourceAndResumesAtSamePosition() = runTest {
+        val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
+        val store = InMemoryUserDataStore()
+        val controller = controller(store, scope)
+        val fake = FakePlayer(durationMs = 1_000_000L)
+        controller.start(listOf(line1, line2), 0, 0)
+        controller.attach(fake.player)
+        fake.emitPlaybackState(Player.STATE_READY)
+        fake.positionMs = 65_000L
+        fake.emitIsPlaying(true)
+        controller.refreshProgress()
+        val preparesBefore = fake.prepareCount
+        val generationBefore = controller.mediaLoadGeneration
+
+        controller.setAdFilterEnabled(false)
+
+        assertFalse(controller.adFilterEnabled.value)
+        assertFalse(controller.state.value.adFilterEnabled)
+        assertEquals(preparesBefore + 1, fake.prepareCount)
+        assertEquals("https://a/1.m3u8", fake.mediaUrls.last())
+        assertEquals(generationBefore + 1, controller.mediaLoadGeneration)
+        assertTrue(fake.playWhenReady)
+
+        // 重载期间播放器先报告不再播放、随后新媒体源 READY
+        fake.emitIsPlaying(false)
+        fake.emitPlaybackState(Player.STATE_READY)
+
+        assertEquals(65_000L, fake.seekTargets.last())
+        assertEquals(65_000L, fake.positionMs)
+        assertEquals(65_000L, controller.state.value.positionMs)
+        // 原本在播：READY 并 seek 回原位置后继续播放
+        assertTrue(fake.playing)
+        assertTrue(fake.playWhenReady)
+        assertTrue(controller.state.value.isPlaying)
+    }
+
+    @Test
+    fun togglingAdFilterWhilePausedReloadsAndStaysPausedAtSamePosition() = runTest {
+        val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
+        val controller = controller(InMemoryUserDataStore(), scope)
+        val fake = FakePlayer(durationMs = 1_000_000L)
+        controller.start(listOf(line1, line2), 0, 0)
+        controller.attach(fake.player)
+        fake.emitPlaybackState(Player.STATE_READY)
+        fake.positionMs = 40_000L
+        controller.refreshProgress()
+        val preparesBefore = fake.prepareCount
+        val callsBefore = fake.calls.size
+
+        controller.setAdFilterEnabled(false)
+
+        assertEquals(preparesBefore + 1, fake.prepareCount)
+        assertFalse(fake.playWhenReady)
+        assertFalse(fake.playing)
+        assertFalse(controller.state.value.isPlaying)
+
+        fake.emitPlaybackState(Player.STATE_READY)
+
+        assertEquals(40_000L, fake.seekTargets.last())
+        assertEquals(40_000L, fake.positionMs)
+        assertEquals(40_000L, controller.state.value.positionMs)
+        // 原本暂停：READY 后仍保持暂停，不自动开始播放
+        assertFalse(fake.playWhenReady)
+        assertFalse(fake.playing)
+        assertFalse(controller.state.value.isPlaying)
+        assertFalse(fake.calls.drop(callsBefore).contains("play"))
+    }
+
+    @Test
+    fun togglingAdFilterWhilePlayingDoesNotWriteTransientZeroProgress() = runTest {
+        val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
+        val store = CountingStore(UserData(playRecords = listOf(savedRecord(positionMs = 120_000L))))
+        val controller = controller(store, scope)
+        val fake = FakePlayer(durationMs = 1_000_000L)
+        controller.start(listOf(line1, line2), 0, 0, movie)
+        controller.attach(fake.player)
+        fake.emitPlaybackState(Player.STATE_READY)
+        assertEquals(120_000L, fake.positionMs)
+        fake.emitIsPlaying(true)
+
+        controller.setAdFilterEnabled(false)
+
+        // setMediaItem 把播放器位置瞬时归零；播放器报告不再播放时不得把 0 写入播放记录
+        assertEquals(0L, fake.positionMs)
+        fake.emitIsPlaying(false)
+        controller.refreshProgress()
+        val savedDuringReload = store.read().playRecords.single()
+        assertEquals(120_000L, savedDuringReload.positionMs)
+        assertTrue(store.writtenRecords.flatten().none { it.positionMs == 0L })
+
+        fake.emitPlaybackState(Player.STATE_READY)
+        fake.emitIsPlaying(true)
+
+        assertEquals(120_000L, fake.positionMs)
+        assertEquals(120_000L, store.read().playRecords.single().positionMs)
+        assertEquals(120_000L, controller.state.value.positionMs)
+        assertTrue(fake.playing)
+    }
+
+    @Test
+    fun togglingAdFilterWhileRelayCastingDoesNotRecastOrReloadLocalPlayback() = runTest {
+        val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
+        var castRequests = 0
+        val cast = CastController(
+            castApi = object : DlnaCastApi {
+                override fun discover(timeoutMillis: Long) = flowOf(listOf(tv))
+                override suspend fun cast(device: CastDevice, url: String, title: String?): Boolean {
+                    castRequests++
+                    return true
+                }
+                override suspend fun stop(): Boolean = true
+                override suspend fun idle() = Unit
+            },
+            relayProxy = object : RelayProxy {
+                override suspend fun proxyUrlFor(mediaUrl: String): String? =
+                    "http://192.168.1.10:8080/proxy/$mediaUrl"
+                override fun stop() = Unit
+            },
+            scope = scope,
+        )
+        val store = InMemoryUserDataStore()
+        val preference = AdFilterPreference(store, scope)
+        val controller = PlayerController(
+            castController = cast,
+            userDataStore = store,
+            scope = scope,
+            adFilterPreference = preference,
+        )
+        val fake = FakePlayer(durationMs = 1_000_000L)
+        controller.start(listOf(line1, line2), 0, 0)
+        controller.attach(fake.player)
+        fake.emitIsPlaying(true)
+        cast.open()
+        cast.selectMode(CastMode.Relay)
+        cast.castTo(tv)
+        assertTrue(cast.state.value.castConnected)
+        controller.onCastActiveChanged(cast.state.value.castConnected)
+        val preparesBefore = fake.prepareCount
+        val mediaBefore = fake.mediaUrls.toList()
+        val castUrlBefore = cast.state.value.active?.url
+        val callsBeforeToggle = fake.calls.size
+        assertEquals(1, castRequests)
+
+        controller.setAdFilterEnabled(false)
+
+        assertFalse(controller.state.value.adFilterEnabled)
+        assertFalse(preference.enabled.value)
+        // 中转投屏中不自动重投、不重载本地媒体；后续拉取/重新投屏才读新开关
+        assertEquals(1, castRequests)
+        assertEquals(castUrlBefore, cast.state.value.active?.url)
+        assertFalse(cast.state.value.needsRecast)
+        assertEquals(preparesBefore, fake.prepareCount)
+        assertEquals(mediaBefore, fake.mediaUrls)
+        assertEquals(callsBeforeToggle, fake.calls.size)
+    }
+
+    /** 计数包装的内存存储：回放每次写回后的播放记录，用于断言没有写入 0 进度。 */
+    private class CountingStore(initial: UserData = UserData()) : UserDataStore {
+        private val delegate = InMemoryUserDataStore(initial)
+        val writtenRecords = mutableListOf<List<PlayRecord>>()
+
+        override suspend fun read(): UserData = delegate.read()
+
+        override suspend fun update(transform: (UserData) -> UserData): UserData =
+            delegate.update(transform).also { writtenRecords += it.playRecords }
+    }
+
     /** 动态代理实现 media3 [Player]：只实现控制器会调用的方法并记录调用。 */
     private class FakePlayer(
         var durationMs: Long = 0L,
@@ -1641,6 +1880,7 @@ class PlayerControllerTest {
         var playWhenReady = false
         var prepareCount = 0
         val calls = mutableListOf<String>()
+        val seekTargets = mutableListOf<Long>()
         val mediaUrls = mutableListOf<String>()
         private val listeners = mutableListOf<Player.Listener>()
 
@@ -1685,7 +1925,9 @@ class PlayerControllerTest {
                 }
                 "seekTo" -> {
                     calls += "seekTo"
-                    positionMs = args[0] as Long
+                    val target = args[0] as Long
+                    seekTargets += target
+                    positionMs = target
                     null
                 }
                 "setPlaybackSpeed" -> {
@@ -1704,6 +1946,8 @@ class PlayerControllerTest {
                     calls += "setMediaItem"
                     val item = args[0] as MediaItem
                     mediaUrls += item.mediaId
+                    // 与真实播放器一致：换源后位置瞬时归零
+                    positionMs = 0L
                     null
                 }
                 "release" -> null
