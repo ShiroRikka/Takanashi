@@ -331,6 +331,80 @@ class LineSpeedTestTest {
         assertEquals(3, fastestLineIndex(results))
     }
 
+    @Test
+    fun fastestLineIndexTieBreakTable() {
+        data class Case(
+            val name: String,
+            val results: Map<Int, LineSpeedState>,
+            val expected: Int?,
+        )
+
+        val cases = listOf(
+            Case(
+                name = "highest score wins regardless of throughput and startup",
+                results = mapOf(
+                    0 to successState(score = 80, throughput = 5_000_000, startup = 100),
+                    1 to successState(score = 90, throughput = 500_000, startup = 900),
+                ),
+                expected = 1,
+            ),
+            Case(
+                name = "equal score -> higher throughput wins",
+                results = mapOf(
+                    0 to successState(score = 90, throughput = 2_000_000, startup = 300),
+                    1 to successState(score = 90, throughput = 3_000_000, startup = 800),
+                ),
+                expected = 1,
+            ),
+            Case(
+                name = "equal score and throughput -> shorter startup wins",
+                results = mapOf(
+                    0 to successState(score = 90, throughput = 3_000_000, startup = 500),
+                    1 to successState(score = 90, throughput = 3_000_000, startup = 200),
+                ),
+                expected = 1,
+            ),
+            Case(
+                name = "all equal -> smaller original index even when map order is reversed",
+                results = linkedMapOf(
+                    4 to successState(score = 90, throughput = 3_000_000, startup = 300),
+                    2 to successState(score = 90, throughput = 3_000_000, startup = 300),
+                ),
+                expected = 2,
+            ),
+            Case(
+                name = "failed and unsupported do not participate in selection",
+                results = mapOf(
+                    0 to successState(score = 70),
+                    1 to LineSpeedState.Failed(SpeedTestFailure.Timeout),
+                    2 to LineSpeedState.Unsupported,
+                    3 to successState(score = 85),
+                ),
+                expected = 3,
+            ),
+            Case(
+                name = "zero successes -> null",
+                results = mapOf(
+                    0 to LineSpeedState.Failed(SpeedTestFailure.Unreachable),
+                    1 to LineSpeedState.Unsupported,
+                ),
+                expected = null,
+            ),
+            Case(
+                name = "one success -> null",
+                results = mapOf(
+                    0 to successState(score = 100),
+                    1 to LineSpeedState.Failed(SpeedTestFailure.Timeout),
+                ),
+                expected = null,
+            ),
+        )
+
+        cases.forEach { case ->
+            assertEquals(case.name, case.expected, fastestLineIndex(case.results))
+        }
+    }
+
     // ---- 工具条状态派生 ----
 
     @Test
@@ -378,6 +452,129 @@ class LineSpeedTestTest {
         assertNull(speedTestToolbarState(2, results, testing = true, canceled = false).fastestIndex)
         assertNull(speedTestToolbarState(2, results, testing = false, canceled = true).fastestIndex)
         assertEquals(1, speedTestToolbarState(2, results, testing = false, canceled = false).fastestIndex)
+    }
+
+    @Test
+    fun toolbarStatePickFastestVisibilityAndEnabledTable() {
+        data class Case(
+            val name: String,
+            val total: Int,
+            val results: Map<Int, LineSpeedState>,
+            val testing: Boolean,
+            val canceled: Boolean,
+            val selectedLineIndex: Int,
+            val expectedFastest: Int?,
+            val expectedPickEnabled: Boolean,
+        )
+
+        val twoSuccesses = mapOf(0 to successState(score = 80), 1 to successState(score = 90))
+        val cases = listOf(
+            Case(
+                name = "two successes and another line selected -> fastest shown and pick enabled",
+                total = 2,
+                results = twoSuccesses,
+                testing = false,
+                canceled = false,
+                selectedLineIndex = 0,
+                expectedFastest = 1,
+                expectedPickEnabled = true,
+            ),
+            Case(
+                name = "selected line already fastest -> fastest shown, pick disabled but visible",
+                total = 2,
+                results = twoSuccesses,
+                testing = false,
+                canceled = false,
+                selectedLineIndex = 1,
+                expectedFastest = 1,
+                expectedPickEnabled = false,
+            ),
+            Case(
+                name = "testing round -> no fastest and no pick",
+                total = 2,
+                results = twoSuccesses,
+                testing = true,
+                canceled = false,
+                selectedLineIndex = 0,
+                expectedFastest = null,
+                expectedPickEnabled = false,
+            ),
+            Case(
+                name = "canceled round -> no fastest and no pick",
+                total = 2,
+                results = twoSuccesses,
+                testing = false,
+                canceled = true,
+                selectedLineIndex = 0,
+                expectedFastest = null,
+                expectedPickEnabled = false,
+            ),
+            Case(
+                name = "one success -> no fastest and no pick",
+                total = 2,
+                results = mapOf(
+                    0 to successState(score = 80),
+                    1 to LineSpeedState.Failed(SpeedTestFailure.Timeout),
+                ),
+                testing = false,
+                canceled = false,
+                selectedLineIndex = 0,
+                expectedFastest = null,
+                expectedPickEnabled = false,
+            ),
+            Case(
+                name = "zero successes -> no fastest and no pick",
+                total = 2,
+                results = mapOf(
+                    0 to LineSpeedState.Unsupported,
+                    1 to LineSpeedState.Failed(SpeedTestFailure.Unreachable),
+                ),
+                testing = false,
+                canceled = false,
+                selectedLineIndex = 0,
+                expectedFastest = null,
+                expectedPickEnabled = false,
+            ),
+            Case(
+                name = "round not all terminal -> no fastest and no pick",
+                total = 3,
+                results = mapOf(
+                    0 to successState(score = 80),
+                    1 to successState(score = 90),
+                    2 to LineSpeedState.Idle,
+                ),
+                testing = false,
+                canceled = false,
+                selectedLineIndex = 0,
+                expectedFastest = null,
+                expectedPickEnabled = false,
+            ),
+        )
+
+        cases.forEach { case ->
+            val state = speedTestToolbarState(
+                total = case.total,
+                results = case.results,
+                testing = case.testing,
+                canceled = case.canceled,
+                selectedLineIndex = case.selectedLineIndex,
+            )
+            assertEquals(case.name, case.expectedFastest, state.fastestIndex)
+            assertEquals(case.name, case.expectedPickEnabled, state.pickFastestEnabled)
+        }
+    }
+
+    @Test
+    fun speedBadgeAddsFastestPrefixOnlyForFastestLine() {
+        val cases = listOf(
+            Triple("320ms · 1.2MB/s", true, "最快 · 320ms · 1.2MB/s"),
+            Triple("320ms · 1.2MB/s", false, "320ms · 1.2MB/s"),
+            Triple("超时", false, "超时"),
+        )
+
+        cases.forEach { (badge, isFastest, expected) ->
+            assertEquals(expected, speedBadgeWithFastestPrefix(badge, "最快", isFastest))
+        }
     }
 
     private fun successState(

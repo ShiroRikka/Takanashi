@@ -88,12 +88,14 @@ sealed interface SpeedTestMainButton {
  * @param completed 已到终态的线路数；
  * @param total 线路总数；
  * @param fastestIndex 最快线路下标（仅整轮结束且未取消、成功线路 ≥ 2 时非空；#139 使用）。
+ * @param pickFastestEnabled 「选最快」按钮是否可用（最快线路存在且当前选中线路不是最快）。
  */
 data class SpeedTestToolbarState(
     val mainButton: SpeedTestMainButton,
     val completed: Int,
     val total: Int,
     val fastestIndex: Int?,
+    val pickFastestEnabled: Boolean,
 )
 
 private val DIRECT_LINK_EXTENSIONS = listOf(".mp4", ".flv", ".mkv", ".webm", ".avi", ".mov", ".m4v")
@@ -273,6 +275,13 @@ fun formatThroughput(throughputBps: Long): String =
 fun formatSpeedBadge(startupMs: Long, throughputBps: Long): String =
     "${formatStartupMs(startupMs)} · ${formatThroughput(throughputBps)}"
 
+/**
+ * 最快线路徽标前缀：最快线路徽标前加「最快 · 」，其余线路原样返回。
+ * [fastestPrefix] 由 UI 传入字符串资源（如「最快」）。
+ */
+fun speedBadgeWithFastestPrefix(badge: String, fastestPrefix: String, isFastest: Boolean): String =
+    if (isFastest) "$fastestPrefix · $badge" else badge
+
 /** 吞吐分（0–60），阈值闭区间、边界归更高档，1 MB/s = 1048576 B/s。 */
 fun throughputScore(throughputBps: Long): Int = when {
     throughputBps >= 2L * 1024 * 1024 -> 60
@@ -332,13 +341,15 @@ fun fastestLineIndex(results: Map<Int, LineSpeedState>): Int? {
  * - 测速中 → 主按钮「测速中 n/m」；
  * - 未测速且存在任何已测结果 → 主按钮「重新测速」；
  * - 未测速且无结果 → 主按钮「测速」；
- * - 最快线路仅在整轮结束（非测速中且未取消）且成功线路 ≥ 2 条时出现。
+ * - 最快线路仅在整轮结束（全部线路到终态、非测速中且未取消）且成功线路 ≥ 2 条时出现；
+ * - 当前选中线路已是最快时「选最快」禁用但不隐藏。
  */
 fun speedTestToolbarState(
     total: Int,
     results: Map<Int, LineSpeedState>,
     testing: Boolean,
     canceled: Boolean,
+    selectedLineIndex: Int = 0,
 ): SpeedTestToolbarState {
     val completed = results.values.count { it !is LineSpeedState.Idle && it !is LineSpeedState.Testing }
     val hasAnyResult = results.values.any { it !is LineSpeedState.Idle && it !is LineSpeedState.Testing }
@@ -347,11 +358,16 @@ fun speedTestToolbarState(
         hasAnyResult -> SpeedTestMainButton.Retest
         else -> SpeedTestMainButton.Start
     }
-    val fastest = if (!testing && !canceled) fastestLineIndex(results) else null
+    val allTerminal = (0 until total).all { index ->
+        val state = results[index]
+        state != null && state !is LineSpeedState.Idle && state !is LineSpeedState.Testing
+    }
+    val fastest = if (!testing && !canceled && allTerminal) fastestLineIndex(results) else null
     return SpeedTestToolbarState(
         mainButton = mainButton,
         completed = completed,
         total = total,
         fastestIndex = fastest,
+        pickFastestEnabled = fastest != null && selectedLineIndex != fastest,
     )
 }

@@ -52,13 +52,14 @@ data class DetailUiState(
     val speedTestActive: Boolean = false,
     val speedTestCanceled: Boolean = false,
 ) {
-    /** 工具条状态（主按钮文案、进度、最快线路下标）。 */
+    /** 工具条状态（主按钮文案、进度、最快线路下标与「选最快」可用性）。 */
     val speedTestToolbar: SpeedTestToolbarState
         get() = speedTestToolbarState(
             total = detail?.lines?.size ?: 0,
             results = lineSpeedResults,
             testing = speedTestActive,
             canceled = speedTestCanceled,
+            selectedLineIndex = selectedLineIndex,
         )
     /** 当前线路；无可播放线路时为 null。 */
     val selectedLine: PlayLine? get() = detail?.lines?.getOrNull(selectedLineIndex)
@@ -324,9 +325,14 @@ class DetailController(
         startSpeedTest()
     }
 
-    /** 选最快线路：只调用 [selectLine]，不自动播放、不改默认线路。 */
+    /**
+     * 选最快线路：只调用 [selectLine]（沿用同名集逻辑），不自动播放、不改默认线路。
+     * 当前选中已是最快或不存在最快线路时不改变选中状态。
+     */
     fun selectFastestLine() {
-        val fastest = _state.value.speedTestToolbar.fastestIndex ?: return
+        val toolbar = _state.value.speedTestToolbar
+        val fastest = toolbar.fastestIndex ?: return
+        if (!toolbar.pickFastestEnabled) return
         selectLine(fastest)
     }
 
