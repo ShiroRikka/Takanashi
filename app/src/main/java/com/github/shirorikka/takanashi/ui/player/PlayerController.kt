@@ -4,6 +4,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import com.github.shirorikka.takanashi.data.detail.PlayLine
+import com.github.shirorikka.takanashi.data.user.AdFilterPreference
 import com.github.shirorikka.takanashi.data.user.InMemoryUserDataStore
 import com.github.shirorikka.takanashi.data.user.PlayRecord
 import com.github.shirorikka.takanashi.data.user.PlayProgress
@@ -63,13 +64,18 @@ import kotlinx.coroutines.launch
  * @param scope 读取/写入偏好的协程作用域；生产由 Activity 注入主线程作用域，
  *   确保对播放器的调用发生在 ExoPlayer 的 applicaton 线程上。
  * @param nowMillis 当前时间（毫秒），用于记录更新时间与周期保存节流；测试可注入假时钟。
+ * @param adFilterPreference 广告过滤开关单一真源；投屏 Sheet 直投说明据此追加附注。
  */
 class PlayerController(
     private val castController: CastController,
     private val userDataStore: UserDataStore = InMemoryUserDataStore(),
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
     private val nowMillis: () -> Long = { System.currentTimeMillis() },
+    private val adFilterPreference: AdFilterPreference = AdFilterPreference(userDataStore),
 ) {
+
+    /** 广告过滤开关：供投屏 Sheet 在直投说明旁追加「直投不经过手机」附注。 */
+    val adFilterEnabled: StateFlow<Boolean> = adFilterPreference.enabled
 
     private val _state = MutableStateFlow(PlayerUiState())
     val state: StateFlow<PlayerUiState> = _state.asStateFlow()

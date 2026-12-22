@@ -103,18 +103,19 @@ class MainActivity : ComponentActivity() {
         this.relayProxy = relayProxy
         val castController = CastController(castApi, relayProxy)
 
-        val playerController = PlayerController(
-            castController = castController,
-            userDataStore = userDataStore,
-            scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
-        )
-
         // 广告过滤全局开关：进程内单一真源，设置页/播放器/中转投屏共用
         val adFilterPreference = AdFilterPreference(
             userDataStore = userDataStore,
             scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
         )
         adFilterPreference.start()
+
+        val playerController = PlayerController(
+            castController = castController,
+            userDataStore = userDataStore,
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+            adFilterPreference = adFilterPreference,
+        )
 
         val settingsController = SettingsController(
             userDataStore = userDataStore,

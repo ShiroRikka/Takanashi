@@ -251,27 +251,94 @@ class CastLogicTest {
         assertFalse(state.visible)
     }
 
-    /** 投屏入口默认直投，用户可切换到中转投屏；选择在面板收起/重开后保留。 */
+    /** 投屏入口不默认选中任何方式，用户可选直投或中转；选择在面板收起/重开后保留。 */
     @Test
-    fun defaultModeIsDirectAndUserCanChooseRelay() {
-        assertEquals(CastMode.Direct, withMedia().mode)
+    fun modeDefaultsToUnselectedAndUserCanChooseRelay() {
+        val opened = withMedia()
+        assertNull(opened.mode)
+        assertFalse(opened.modeUnselectedHint)
 
-        val relay = CastLogic.selectMode(withMedia(), CastMode.Relay)
+        val relay = CastLogic.selectMode(opened, CastMode.Relay)
 
         assertEquals(CastMode.Relay, relay.mode)
         assertTrue(relay.sheetVisible)
         assertEquals(CastMode.Relay, CastLogic.close(relay).mode)
         assertEquals(CastMode.Relay, CastLogic.open(CastLogic.close(relay)).mode)
+
+        // 投出与停止都不自动改投屏方式，选过的中转方式在本次会话内保留
+        val casted = CastLogic.castSucceeded(
+            CastLogic.castStarted(relay, tv),
+            tv,
+            line1Url,
+            mode = CastMode.Relay,
+            sourceUrl = line1Url,
+        )
+        assertEquals(CastMode.Relay, casted.mode)
+        assertEquals(CastMode.Relay, CastLogic.stop(casted).mode)
+    }
+
+    /** 未选方式时点设备只提示先选方式：不进入投屏中、不记录已投出，保留当前媒体。 */
+    @Test
+    fun castingWithoutSelectedModeOnlyShowsHint() {
+        val state = CastLogic.modeUnselected(withMedia())
+
+        assertTrue(state.modeUnselectedHint)
+        assertNull(state.mode)
+        assertFalse(state.casting)
+        assertNull(state.castingTo)
+        assertFalse(state.castConnected)
+        assertEquals(line1Url, state.mediaUrl)
+    }
+
+    /** 重新打开面板或选择方式都清掉「请先选择投屏方式」提示。 */
+    @Test
+    fun openAndSelectModeClearUnselectedModeHint() {
+        val hinted = CastLogic.modeUnselected(withMedia())
+
+        assertFalse(CastLogic.open(hinted).modeUnselectedHint)
+        assertFalse(CastLogic.selectMode(hinted, CastMode.Relay).modeUnselectedHint)
     }
 
     /** 投屏请求进行中不允许切换模式：避免面板显示的模式与实际推出去的方式不一致。 */
     @Test
     fun modeCannotChangeWhileCasting() {
-        val started = CastLogic.castStarted(withMedia(), tv)
+        val started = CastLogic.castStarted(
+            CastLogic.selectMode(withMedia(), CastMode.Direct),
+            tv,
+        )
 
         val state = CastLogic.selectMode(started, CastMode.Relay)
 
         assertEquals(CastMode.Direct, state.mode)
+    }
+
+    /** 直投说明在开启广告过滤时追加「直投不经过手机」附注；中转说明与未开启时不追加。 */
+    @Test
+    fun directNoteAppendsNoFilterNoteOnlyWhenAdFilterEnabled() {
+        assertEquals(
+            CastModeNote.Unselected,
+            CastLogic.modeNote(mode = null, adFilterEnabled = true),
+        )
+        assertEquals(
+            CastModeNote.Unselected,
+            CastLogic.modeNote(mode = null, adFilterEnabled = false),
+        )
+        assertEquals(
+            CastModeNote.Direct(noFilterNote = true),
+            CastLogic.modeNote(CastMode.Direct, adFilterEnabled = true),
+        )
+        assertEquals(
+            CastModeNote.Direct(noFilterNote = false),
+            CastLogic.modeNote(CastMode.Direct, adFilterEnabled = false),
+        )
+        assertEquals(
+            CastModeNote.Relay,
+            CastLogic.modeNote(CastMode.Relay, adFilterEnabled = true),
+        )
+        assertEquals(
+            CastModeNote.Relay,
+            CastLogic.modeNote(CastMode.Relay, adFilterEnabled = false),
+        )
     }
 
     /** 中转投屏记录推给电视的中转地址与实际媒体地址；换线路仍按媒体地址判断过期。 */
