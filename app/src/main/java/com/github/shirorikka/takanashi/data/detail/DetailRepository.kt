@@ -61,8 +61,8 @@ data class MovieDetail(
  * `vod_id` 校验不可省略：`ac=detail` 不带/忽略 `ids` 时服务端会返回最新列表，
  * 不校验会把最新第一条当成用户点开的影片。空结果（200 + `list=[]`）只回退一次。
  *
- * 容错原则：字段级脏数据宽容——缺封面/简介/年份/分类/备注不算失败，线路地址按
- * [parsePlayLines] 的宽容规则解析。
+ * 容错原则：字段级脏数据宽容——缺封面/简介/年份/分类/备注/导演/主演/地区/语言/上映日期
+ * 不算失败，线路地址按 [parsePlayLines] 的宽容规则解析。
  *
  * 网络侧 seam 是 [SourceApi]。
  */
@@ -172,10 +172,7 @@ class DetailRepository(
         val raw = (element as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return null
         return raw
             .replace(TAG, "")
-            .replace(ENTITY_NBSP, " ")
-            .replace(ENTITY_AMP, "&")
-            .replace(ENTITY_LT, "<")
-            .replace(ENTITY_GT, ">")
+            .let(::decodeEntities)
             .replace(WHITESPACE_RUN, " ")
             .trim()
             .takeIf { it.isNotEmpty() }
@@ -188,11 +185,15 @@ class DetailRepository(
     private fun stripHtml(html: String): String =
         html.replace(BR_TAG, "\n")
             .replace(TAG, "")
-            .replace(ENTITY_NBSP, " ")
+            .let(::decodeEntities)
+            .replace(SPACE_RUN, " ")
+
+    /** 解码 CMS 文本里常见的 HTML 实体（`&nbsp;` `&amp;` `&lt;` `&gt;`）。 */
+    private fun decodeEntities(text: String): String =
+        text.replace(ENTITY_NBSP, " ")
             .replace(ENTITY_AMP, "&")
             .replace(ENTITY_LT, "<")
             .replace(ENTITY_GT, ">")
-            .replace(SPACE_RUN, " ")
 
     private companion object {
         /** 坏源快速超时：单次详情请求（主请求或回退）最长等待时间。 */
@@ -201,7 +202,7 @@ class DetailRepository(
         val BR_TAG = Regex("<br\\s*/?>", RegexOption.IGNORE_CASE)
         val TAG = Regex("<[^>]*>")
         val SPACE_RUN = Regex("[\\t ]+")
-        val WHITESPACE_RUN = Regex("\\s+")
+        val WHITESPACE_RUN = Regex("[\\s\\p{Z}]+")
         const val ENTITY_NBSP = "&nbsp;"
         const val ENTITY_AMP = "&amp;"
         const val ENTITY_LT = "&lt;"
