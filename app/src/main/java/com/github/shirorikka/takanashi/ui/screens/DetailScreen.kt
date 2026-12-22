@@ -35,6 +35,7 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -49,6 +50,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -58,6 +61,11 @@ import com.github.shirorikka.takanashi.R
 import com.github.shirorikka.takanashi.data.detail.Episode
 import com.github.shirorikka.takanashi.data.detail.MovieDetail
 import com.github.shirorikka.takanashi.data.detail.PlayLine
+import com.github.shirorikka.takanashi.data.speed.LineSpeedState
+import com.github.shirorikka.takanashi.data.speed.SpeedTestFailure
+import com.github.shirorikka.takanashi.data.speed.SpeedTestMainButton
+import com.github.shirorikka.takanashi.data.speed.formatStartupMs
+import com.github.shirorikka.takanashi.data.speed.formatThroughput
 import com.github.shirorikka.takanashi.ui.components.FavoriteToggleButton
 import com.github.shirorikka.takanashi.ui.components.PosterImage
 import com.github.shirorikka.takanashi.ui.detail.DetailController
@@ -117,6 +125,10 @@ fun DetailScreen(
 ) {
     val state by controller.state.collectAsState()
     val favorites by favoritesController.favorites.collectAsState()
+    // 离开详情路由（包括进入播放页）立即取消在途测速，已完成结果保留在控制器内存中
+    DisposableEffect(controller) {
+        onDispose { controller.cancelSpeedTestOnLeave() }
+    }
     val phase = detailScreenPhase(state, routeRuleId, routeVodId, sourceAvailable)
     // 只有状态已对应本路由主目标时才展示其标题/源区，避免首帧闪现上一部影片的内容
     val routeMatched = sourceAvailable && state.matchesRoute(routeRuleId, routeVodId)
@@ -159,6 +171,9 @@ fun DetailScreen(
                 onToggleFavorite = favorite?.let { draft -> { favoritesController.toggleFavorite(draft) } },
                 onSelectLine = controller::selectLine,
                 onSelectSource = controller::selectSource,
+                onStartSpeedTest = controller::startSpeedTest,
+                onCancelSpeedTest = controller::cancelSpeedTest,
+                onRetestSpeedTest = controller::retestSpeedTest,
                 onPlayEpisode = onPlayEpisode,
                 onBack = onBack,
             )
@@ -190,6 +205,9 @@ private fun DetailContent(
     onToggleFavorite: (() -> Unit)?,
     onSelectLine: (Int) -> Unit,
     onSelectSource: (DetailSourceOption) -> Unit,
+    onStartSpeedTest: () -> Unit,
+    onCancelSpeedTest: () -> Unit,
+    onRetestSpeedTest: () -> Unit,
     onPlayEpisode: (lines: List<PlayLine>, lineIndex: Int, episodeIndex: Int) -> Unit,
     onBack: () -> Unit,
 ) {
@@ -255,10 +273,19 @@ private fun DetailContent(
                 NoPlayableLines()
             }
         } else {
+            item(key = "speed-toolbar") {
+                SpeedTestToolbar(
+                    state = state,
+                    onStart = onStartSpeedTest,
+                    onCancel = onCancelSpeedTest,
+                    onRetest = onRetestSpeedTest,
+                )
+            }
             item(key = "line-tabs") {
                 LineTabs(
                     lines = detail.lines,
                     selectedIndex = lineIndex,
+                    speedResults = state.lineSpeedResults,
                     onSelect = onSelectLine,
                 )
             }
@@ -648,11 +675,64 @@ private fun SourceSwitcher(
     }
 }
 
-/** 线路 Tab：线路较多时横向滚动，当前线路以主色高亮。 */
+/**
+ * 线路测速工具条（LineTabs 上方）：左侧主按钮随状态变化：
+ * 无结果且未测速 → 「测速」；测速中 → 进度「测速中 n/m」+「取消测速」；
+ * 存在任何已测结果且未测速 → 「重新测速」（清空重跑）。
+ */
+@Composable
+private fun SpeedTestToolbar(
+    state: DetailUiState,
+    onStart: () -> Unit,
+    onCancel: () -> Unit,
+    onRetest: () -> Unit,
+) {
+    val toolbar = state.speedTestToolbar
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        when (val mainButton = toolbar.mainButton) {
+            SpeedTestMainButton.Start -> TextButton(onClick = onStart) {
+                Text(text = stringResource(R.string.detail_speed_test_start))
+            }
+            is SpeedTestMainButton.Testing -> Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = stringResource(
+                        R.string.detail_speed_test_progress,
+                        mainButton.completed,
+                        mainButton.total,
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                TextButton(onClick = onCancel) {
+                    Text(text = stringResource(R.string.detail_speed_test_cancel))
+                }
+            }
+            SpeedTestMainButton.Retest -> TextButton(onClick = onRetest) {
+                Text(text = stringResource(R.string.detail_speed_test_retest))
+            }
+        }
+    }
+}
+
+/**
+ * 线路 Tab：线路较多时横向滚动，当前线路以主色高亮；双行 56dp：
+ * 第一行线路名，第二行测速结果徽标（未测无第二行；测速中/成功/失败/不支持各自文案）。
+ * 不重排 Tab（保持采集站线路顺序）；每个 Tab 语义朗读「线路名，状态/结果」。
+ */
 @Composable
 private fun LineTabs(
     lines: List<PlayLine>,
     selectedIndex: Int,
+    speedResults: Map<Int, LineSpeedState>,
     onSelect: (Int) -> Unit,
 ) {
     PrimaryScrollableTabRow(
@@ -662,22 +742,58 @@ private fun LineTabs(
     ) {
         lines.forEachIndexed { index, line ->
             val selected = index == selectedIndex
+            val badge = speedBadgeText(speedResults[index] ?: LineSpeedState.Idle)
+            val a11yLabel = if (badge == null) {
+                line.name
+            } else {
+                stringResource(R.string.detail_speed_test_a11y_success, line.name, badge)
+            }
             Tab(
                 selected = selected,
                 onClick = { onSelect(index) },
+                modifier = Modifier
+                    .height(56.dp)
+                    .semantics(mergeDescendants = true) { contentDescription = a11yLabel },
                 selectedContentColor = MaterialTheme.colorScheme.primary,
                 unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                 text = {
-                    Text(
-                        text = line.name,
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = line.name,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (badge != null) {
+                            Text(
+                                text = badge,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
                 },
             )
         }
+    }
+}
+
+/** 线路测速结果徽标文案；[LineSpeedState.Idle] 无第二行返回 null。 */
+@Composable
+private fun speedBadgeText(state: LineSpeedState): String? = when (state) {
+    LineSpeedState.Idle -> null
+    is LineSpeedState.Testing -> stringResource(R.string.detail_speed_test_testing)
+    is LineSpeedState.Success -> stringResource(
+        R.string.detail_speed_test_badge,
+        formatStartupMs(state.startupMs),
+        formatThroughput(state.throughputBps),
+    )
+    LineSpeedState.Unsupported -> stringResource(R.string.detail_speed_test_unsupported)
+    is LineSpeedState.Failed -> when (state.reason) {
+        SpeedTestFailure.Timeout -> stringResource(R.string.detail_speed_test_timeout)
+        SpeedTestFailure.Unreachable -> stringResource(R.string.detail_speed_test_unreachable)
     }
 }
 

@@ -124,6 +124,18 @@
     <string name="detail_no_playable_lines">该影片没有可播放线路</string>
     <string name="detail_source_title">播放源</string>
     <string name="detail_source_option">%1$s · %2$d 集</string>
+    <string name="detail_speed_test_start">测速</string>
+    <string name="detail_speed_test_retest">重新测速</string>
+    <string name="detail_speed_test_cancel">取消测速</string>
+    <string name="detail_speed_test_testing">测速中…</string>
+    <string name="detail_speed_test_progress">测速中 %1$d/%2$d</string>
+    <string name="detail_speed_test_unsupported">不支持测速</string>
+    <string name="detail_speed_test_timeout">超时</string>
+    <string name="detail_speed_test_unreachable">无法访问</string>
+    <string name="detail_speed_test_fastest">最快</string>
+    <string name="detail_speed_test_pick_fastest">选最快</string>
+    <string name="detail_speed_test_badge">%1$s · %2$s</string>
+    <string name="detail_speed_test_a11y_success">%1$s，%2$s</string>
 
     <string name="player_back">返回</string>
     <string name="player_no_episode">未选择集数</string>

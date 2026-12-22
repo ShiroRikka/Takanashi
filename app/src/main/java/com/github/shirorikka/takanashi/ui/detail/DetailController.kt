@@ -6,6 +6,10 @@ import com.github.shirorikka.takanashi.data.detail.MovieDetail
 import com.github.shirorikka.takanashi.data.detail.PlayLine
 import com.github.shirorikka.takanashi.data.detail.defaultLineIndex
 import com.github.shirorikka.takanashi.data.search.MovieSourceCandidate
+import com.github.shirorikka.takanashi.data.speed.LineSpeedState
+import com.github.shirorikka.takanashi.data.speed.LineSpeedTestRunner
+import com.github.shirorikka.takanashi.data.speed.SpeedTestToolbarState
+import com.github.shirorikka.takanashi.data.speed.speedTestToolbarState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -29,6 +33,9 @@ data class DetailSourceOption(
  * 详情页 UI 状态。
  *
  * @param posterCandidates 从聚合卡片带入的封面候选（切源不清空；新开影片重置）。
+ * @param lineSpeedResults 当前详情线路测速结果（按 `detail.lines` 下标存于本次详情会话内存）。
+ * @param speedTestActive 是否有测速轮次正在进行。
+ * @param speedTestCanceled 本轮测速是否被用户取消（取消后不显示最快/选最快）。
  */
 data class DetailUiState(
     val loading: Boolean = false,
@@ -41,7 +48,18 @@ data class DetailUiState(
     val sources: List<DetailSourceOption> = emptyList(),
     val selectedSource: PlaySource? = null,
     val selectedVodId: String? = null,
+    val lineSpeedResults: Map<Int, LineSpeedState> = emptyMap(),
+    val speedTestActive: Boolean = false,
+    val speedTestCanceled: Boolean = false,
 ) {
+    /** 工具条状态（主按钮文案、进度、最快线路下标）。 */
+    val speedTestToolbar: SpeedTestToolbarState
+        get() = speedTestToolbarState(
+            total = detail?.lines?.size ?: 0,
+            results = lineSpeedResults,
+            testing = speedTestActive,
+            canceled = speedTestCanceled,
+        )
     /** 当前线路；无可播放线路时为 null。 */
     val selectedLine: PlayLine? get() = detail?.lines?.getOrNull(selectedLineIndex)
 
@@ -95,12 +113,16 @@ fun DetailSourceOption.matches(source: PlaySource?, vodId: String?): Boolean =
 class DetailController(
     private val repository: DetailRepository,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+    private val speedTestRunner: LineSpeedTestRunner? = null,
 ) {
     private val _state = MutableStateFlow(DetailUiState())
     val state: StateFlow<DetailUiState> = _state.asStateFlow()
 
     private var loadJob: Job? = null
     private var loadGeneration = 0L
+
+    private var speedTestJob: Job? = null
+    private var speedTestGeneration = 0L
 
     /** 缓存键 `ruleId + NUL + vodId`。 */
     private val detailsBySource = mutableMapOf<String, MovieDetail>()
@@ -112,6 +134,7 @@ class DetailController(
         posterCandidates: List<String> = emptyList(),
     ) {
         loadJob?.cancel()
+        clearSpeedTest()
         val generation = ++loadGeneration
         detailsBySource.clear()
         val options = buildList {
@@ -142,6 +165,7 @@ class DetailController(
 
     fun failOpen() {
         loadJob?.cancel()
+        clearSpeedTest()
         ++loadGeneration
         detailsBySource.clear()
         _state.value = DetailUiState(error = true)
@@ -155,6 +179,7 @@ class DetailController(
         if (current.isShowing(source, vodId)) return
 
         loadJob?.cancel()
+        clearSpeedTest()
         val generation = ++loadGeneration
         val key = sourceKey(source.ruleId, vodId)
         val cached = detailsBySource[key]
@@ -192,6 +217,7 @@ class DetailController(
         val source = current.selectedSource ?: return
         val vodId = current.selectedVodId ?: return
         loadJob?.cancel()
+        clearSpeedTest()
         val generation = ++loadGeneration
         val cached = detailsBySource[sourceKey(source.ruleId, vodId)]
         _state.update { state ->
@@ -224,6 +250,128 @@ class DetailController(
             if (index in 0 until count) state.copy(selectedEpisodeIndex = index) else state
         }
     }
+
+    /**
+     * 对当前详情全部线路发起一轮手动测速（已有轮次进行中时忽略）。
+     * 每条线路完成即渐进更新结果；测速失败/不支持不影响详情、默认线路与缓存。
+     */
+    fun startSpeedTest() {
+        val runner = speedTestRunner ?: return
+        val current = _state.value
+        if (current.speedTestActive) return
+        val detail = current.detail ?: return
+        val lines = detail.lines
+        if (lines.isEmpty()) return
+        speedTestJob?.cancel()
+        val generation = ++speedTestGeneration
+        _state.update { state ->
+            state.copy(
+                lineSpeedResults = lines.indices.associateWith { LineSpeedState.Idle },
+                speedTestActive = true,
+                speedTestCanceled = false,
+            )
+        }
+        val urls = lines.map { it.episodes.firstOrNull()?.url.orEmpty() }
+        speedTestJob = scope.launch {
+            try {
+                runner.run(urls) { index, lineState ->
+                    if (generation != speedTestGeneration) return@run
+                    _state.update { state ->
+                        if (generation != speedTestGeneration || !state.speedTestActive) {
+                            state
+                        } else {
+                            state.copy(lineSpeedResults = state.lineSpeedResults + (index to lineState))
+                        }
+                    }
+                }
+                if (generation != speedTestGeneration) return@launch
+                _state.update { state ->
+                    if (generation != speedTestGeneration) state else state.copy(speedTestActive = false)
+                }
+            } catch (cause: CancellationException) {
+                throw cause
+            }
+        }
+    }
+
+    /**
+     * 取消在途测速：取消在途请求，已完成线路保留，未完成回待测，
+     * 本轮按已结束处理（不显示最快/选最快）。
+     */
+    fun cancelSpeedTest() {
+        val current = _state.value
+        if (!current.speedTestActive) return
+        cancelSpeedTestJob()
+        _state.update { state ->
+            state.copy(
+                lineSpeedResults = unfinishedToIdle(state.lineSpeedResults),
+                speedTestActive = false,
+                speedTestCanceled = true,
+            )
+        }
+    }
+
+    /** 清空全部测速结果并重跑全部线路。 */
+    fun retestSpeedTest() {
+        cancelSpeedTestJob()
+        _state.update { state ->
+            state.copy(
+                lineSpeedResults = emptyMap(),
+                speedTestActive = false,
+                speedTestCanceled = false,
+            )
+        }
+        startSpeedTest()
+    }
+
+    /** 选最快线路：只调用 [selectLine]，不自动播放、不改默认线路。 */
+    fun selectFastestLine() {
+        val fastest = _state.value.speedTestToolbar.fastestIndex ?: return
+        selectLine(fastest)
+    }
+
+    /**
+     * 离开详情路由（包括进入播放页）：立即取消在途测速，已完成结果保留；
+     * 未开始或已完成时状态不变（返回同一影片详情仍可见结果）。
+     */
+    fun cancelSpeedTestOnLeave() {
+        if (!_state.value.speedTestActive) return
+        cancelSpeedTestJob()
+        _state.update { state ->
+            state.copy(
+                lineSpeedResults = unfinishedToIdle(state.lineSpeedResults),
+                speedTestActive = false,
+                speedTestCanceled = true,
+            )
+        }
+    }
+
+    private fun cancelSpeedTestJob() {
+        speedTestJob?.cancel()
+        speedTestJob = null
+        ++speedTestGeneration
+    }
+
+    /** 取消在途测速并清空结果（open/selectSource/retry 时调用）。 */
+    private fun clearSpeedTest() {
+        cancelSpeedTestJob()
+        _state.update { state ->
+            if (state.lineSpeedResults.isEmpty() && !state.speedTestActive && !state.speedTestCanceled) {
+                state
+            } else {
+                state.copy(
+                    lineSpeedResults = emptyMap(),
+                    speedTestActive = false,
+                    speedTestCanceled = false,
+                )
+            }
+        }
+    }
+
+    private fun unfinishedToIdle(results: Map<Int, LineSpeedState>): Map<Int, LineSpeedState> =
+        results.mapValues { (_, state) ->
+            if (state is LineSpeedState.Testing) LineSpeedState.Idle else state
+        }
 
     private fun startLoad(source: PlaySource, vodId: String, generation: Long) {
         val key = sourceKey(source.ruleId, vodId)
