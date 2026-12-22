@@ -1,5 +1,6 @@
 package com.github.shirorikka.takanashi.ui.settings
 
+import com.github.shirorikka.takanashi.data.user.AdFilterPreference
 import com.github.shirorikka.takanashi.data.user.FakeSharedPreferences
 import com.github.shirorikka.takanashi.data.user.InMemoryUserDataStore
 import com.github.shirorikka.takanashi.data.user.SharedPrefsUserDataStore
@@ -14,7 +15,9 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -128,6 +131,46 @@ class SettingsControllerTest {
         controller.setThemeMode(ThemeMode.Dark)
 
         assertEquals(ThemeMode.Dark, controller.themeMode.value)
+    }
+
+    @Test
+    fun adFilterDelegatesToInjectedSharedPreferenceAndPersists() = runTest {
+        val store = InMemoryUserDataStore()
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        val preference = AdFilterPreference(store, CoroutineScope(dispatcher))
+        preference.start()
+        val controller = SettingsController(
+            userDataStore = store,
+            cacheCleaner = FakeCacheCleaner(),
+            scope = CoroutineScope(dispatcher),
+            adFilterPreference = preference,
+        )
+
+        assertTrue(controller.adFilterEnabled.value)
+        controller.setAdFilterEnabled(false)
+
+        assertFalse(controller.adFilterEnabled.value)
+        assertFalse(preference.enabled.value)
+        assertFalse(store.read().adFilterEnabled)
+    }
+
+    @Test
+    fun adFilterReflectsChangesMadeOnSharedPreference() = runTest {
+        val store = InMemoryUserDataStore(UserData(adFilterEnabled = false))
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        val preference = AdFilterPreference(store, CoroutineScope(dispatcher))
+        val controller = SettingsController(
+            userDataStore = store,
+            cacheCleaner = FakeCacheCleaner(),
+            scope = CoroutineScope(dispatcher),
+            adFilterPreference = preference,
+        )
+
+        preference.start()
+        assertFalse(controller.adFilterEnabled.value)
+
+        preference.setEnabled(true)
+        assertTrue(controller.adFilterEnabled.value)
     }
 
     @Test

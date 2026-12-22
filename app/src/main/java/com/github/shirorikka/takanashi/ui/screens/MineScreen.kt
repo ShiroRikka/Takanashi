@@ -51,6 +51,7 @@ fun MineScreen(
 ) {
     val ruleState by ruleController.state.collectAsState()
     val appearance by settingsController.appearance.collectAsState()
+    val adFilterEnabled by settingsController.adFilterEnabled.collectAsState()
     val cacheResult by settingsController.cacheClearResult.collectAsState()
     val updateState by appUpdateController.state.collectAsState()
     val checkFeedback = updateCheckFeedback(updateState.checking, updateState.feedback)
@@ -96,7 +97,20 @@ fun MineScreen(
         }
         item {
             MineGroup(title = "播放") {
-                MineRow(title = "播放设置", subtitle = "倍速记忆、自动下一集、手势控制（在播放页内调整）")
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    MineRow(title = "播放设置", subtitle = "倍速记忆、自动下一集、手势控制（在播放页内调整）")
+                    HorizontalDivider()
+                    MineRow(
+                        title = stringResource(R.string.ad_filter_title),
+                        subtitle = stringResource(R.string.ad_filter_summary),
+                        trailing = {
+                            Switch(
+                                checked = adFilterEnabled,
+                                onCheckedChange = settingsController::setAdFilterEnabled,
+                            )
+                        },
+                    )
+                }
             }
         }
         item {

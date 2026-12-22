@@ -16,6 +16,7 @@ import com.github.shirorikka.takanashi.data.search.SearchRepository
 import com.github.shirorikka.takanashi.data.source.OkHttpSourceApi
 import com.github.shirorikka.takanashi.data.speed.LineSpeedTestRunner
 import com.github.shirorikka.takanashi.data.speed.OkHttpSpeedProbeClient
+import com.github.shirorikka.takanashi.data.user.AdFilterPreference
 import com.github.shirorikka.takanashi.data.user.SharedPrefsUserDataStore
 import com.github.shirorikka.takanashi.ui.cast.CastController
 import com.github.shirorikka.takanashi.ui.detail.DetailController
@@ -108,9 +109,17 @@ class MainActivity : ComponentActivity() {
             scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
         )
 
+        // 广告过滤全局开关：进程内单一真源，设置页/播放器/中转投屏共用
+        val adFilterPreference = AdFilterPreference(
+            userDataStore = userDataStore,
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+        )
+        adFilterPreference.start()
+
         val settingsController = SettingsController(
             userDataStore = userDataStore,
             cacheCleaner = CoilImageCacheCleaner(applicationContext.imageLoader),
+            adFilterPreference = adFilterPreference,
         )
         settingsController.start()
         val appInfo = loadAppInfo(this)
