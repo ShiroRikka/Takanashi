@@ -20,6 +20,9 @@ if ! git -C "$TARGET_ABS" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   exit 1
 fi
 
+# 提交前护栏（check-style + 单测）：每个 worktree 都指向仓库内 hooks 目录
+git -C "$TARGET_ABS" config core.hooksPath scripts/git-hooks
+
 if [ -f "$TARGET_ABS/local.properties" ]; then
   echo "local.properties already present: $TARGET_ABS/local.properties"
   exit 0

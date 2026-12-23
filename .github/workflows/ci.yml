@@ -1,0 +1,48 @@
+name: CI
+
+# PR 级轻量护栏：只跑机械风格检查与单元测试（不做签名与发版）。
+# main 的 push 仍由 android-release.yml 做完整的构建、测试与滚动发布。
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      # v3 默认 packages 是 "tools platform-tools"，而 Google 已从 SDK 索引里移除 tools，
+      # sdkmanager 会以 exit 1 失败并中断本步；这里显式只装仍存在的 platform-tools。
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools'
+
+      - name: Install required Android SDK packages
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager --install "platforms;android-37.0" "build-tools;36.0.0" "platform-tools"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Check repo style
+        run: bash scripts/ci/check-style.sh
+
+      - name: Run unit tests
+        run: ./gradlew test --console=plain

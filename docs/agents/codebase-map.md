@@ -18,9 +18,14 @@
 | 广告过滤 | `data/hls/HlsAdFilter.kt`（共享纯函数）、`data/user/AdFilterPreference.kt`（进程单例真源）、`data/cast/RelayAdFiltering.kt`（中转代理过滤与会话上报门） |
 | 投屏 | `ui/cast/CastLogic.kt` + `CastController.kt`、`data/cast/RelayProxy.kt` / `LocalRelayProxy.kt`（本机 HTTP 代理、播放列表改写、白名单）、`JupnpDlnaCastApi.kt`（直投控制点）、`RelayCastService.kt` |
 | 用户数据 | `data/user/UserData.kt`、`SharedPrefsUserDataStore.kt`、`AdFilterPreference.kt`、`PlayProgress.kt`、`Favorite.kt`、`PlayRecord.kt` |
-| 详情/线路测速 | `ui/detail/DetailController.kt`、`data/detail/DetailRepository.kt`、`data/speed/LineSpeedTest.kt`（纯解析/评分/徽标）、`LineSpeedTestRunner.kt`、`OkHttpSpeedProbeClient.kt` |
+| 详情/线路测速 | `ui/detail/DetailController.kt`（多源详情并行加载、平铺/无法播放线路派生、URL 键测速结果）、`ui/screens/DetailScreen.kt`（平铺线路 + 无法播放折叠）、`data/detail/DetailRepository.kt`、`data/detail/PlayLines.kt`（`PlayLine.playable/unplayable`、`defaultLineIndex`）、`data/speed/LineSpeedTest.kt`（纯解析/评分/徽标）、`LineSpeedTestRunner.kt`（HLS 两阶段 + 直链单次 Range）、`OkHttpSpeedProbeClient.kt` |
 | 搜索 | `data/search/SearchRepository.kt`、`SearchAggregation.kt`、`SearchRelevance.kt`、`ui/search/SearchController.kt` |
 | 规则/更新 | `data/rule/*`、`ui/rules/*`、`data/update/*`、`ui/update/*` |
+
+## 外部规则仓库与真实源核对
+
+- 规则仓库的本地克隆通常在 `../TakanashiRules`，`index.json` 列出全部规则的 `id/name/api`。
+- 核对真实 CMS 响应或线路形态：对规则 `api` 请求 `?ac=videolist&wd=<关键词>&pg=1` 取 `vod_id`，再请求 `?ac=videolist&ids=<vod_id>` 看 `vod_play_from` / `vod_play_url`（`?url=` 包装源按 `data/source/CmsUrls.kt` 拼参，请求头参考 `CmsUrls.BROWSER_USER_AGENT` + `Accept: application/json`）。
 
 ## 资源与文案
 
