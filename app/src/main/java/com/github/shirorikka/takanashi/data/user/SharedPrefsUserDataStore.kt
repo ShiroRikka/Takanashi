@@ -70,7 +70,8 @@ class SharedPrefsUserDataStore(
             val clean = candidate.sanitized()
             DecodedUserData(
                 data = clean,
-                migrated = !hasVersionMarker || candidate.userDataVersion < CURRENT_USER_DATA_VERSION,
+                // 无版本标记的旧 JSON 按 LEGACY 处理；低于当前版本即需写回迁移后的快照
+                migrated = candidate.userDataVersion < CURRENT_USER_DATA_VERSION,
             )
         } catch (cause: Exception) {
             // 损坏的数据宽容回退默认；下一次 update 会用合法 JSON 覆盖
