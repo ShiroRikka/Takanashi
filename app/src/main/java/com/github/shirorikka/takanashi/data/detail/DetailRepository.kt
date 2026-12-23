@@ -44,8 +44,14 @@ data class MovieDetail(
     val language: String? = null,
     val pubdate: String? = null,
 ) {
-    /** 没有可播放线路的详情不可播，UI 应显示"无可播放线路"。 */
-    val playable: Boolean get() = lines.any { it.episodes.isNotEmpty() }
+    /** 全部线路都是无法播放的线路（或没有线路）时不可播，UI 应显示"无可播放线路"。 */
+    val playable: Boolean get() = lines.any { it.playable && it.episodes.isNotEmpty() }
+
+    /** 可播放线路（不含任何 `/share/` 播放页地址），保持采集站线路顺序。 */
+    val playableLines: List<PlayLine> get() = lines.filter { it.playable }
+
+    /** 无法播放的线路（含任一 `/share/` 播放页地址），详情页折叠置灰展示。 */
+    val unplayableLines: List<PlayLine> get() = lines.filter { it.unplayable }
 }
 
 /**

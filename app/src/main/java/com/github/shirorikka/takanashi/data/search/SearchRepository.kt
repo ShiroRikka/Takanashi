@@ -342,8 +342,11 @@ class SearchRepository(
             playFrom = rawString(item, "vod_play_from").orEmpty(),
             playUrl = rawString(item, "vod_play_url").orEmpty(),
         )
-        val episodeCount = lines.maxOfOrNull { it.episodes.size } ?: 0
-        if (episodeCount == 0) return null
+        // 完全解析不出合法集的条目丢弃；解析到线路但全部是 /share/ 播放页的保留，
+        // 标记 hasPlayableLines=false 供搜索页标注「无法播放的源」。
+        if (lines.isEmpty()) return null
+        val playableLines = lines.filter { it.playable }
+        val episodeCount = playableLines.maxOfOrNull { it.episodes.size } ?: 0
         return SearchMovie(
             title = title,
             posterUrl = CoverUrl.normalize(rawString(item, "vod_pic"), api),
@@ -355,6 +358,7 @@ class SearchRepository(
                 ?.trim()
                 ?.takeIf { it.isNotEmpty() },
             episodeCount = episodeCount,
+            hasPlayableLines = playableLines.isNotEmpty(),
         )
     }
 

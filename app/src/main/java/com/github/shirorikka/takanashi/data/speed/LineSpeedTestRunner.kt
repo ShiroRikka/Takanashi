@@ -12,7 +12,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 /**
  * 线路测速编排（两阶段探测，纯协程逻辑，不依赖 Android）：
  *
- * - 地址分类：`/share/<id>` 与直链扩展名直接判 [LineSpeedState.Unsupported]，不发请求；
+ * - 地址分类：`/share/<id>` 播放页地址直接判 [LineSpeedState.Unsupported]，不发请求；
+ *   直链媒体（mp4/flv/…）不做预检，单次 `Range` 512KB 采样（TTFB 作启动耗时、读满或 EOF 算吞吐）；
+ * - HLS（M3U8 与 resolve 后的 PLAY）：
  * - 阶段一预检：全线路并发 [PREFLIGHT_CONCURRENCY]（6），每线路 [LINE_TIMEOUT_MILLIS]（5s）
  *   总超时（含 master 两跳）；2xx 且去 BOM/空白后以 `#EXTM3U` 开头才继续，非 HLS / 无媒体分片 → 不支持；
  *   master 播放列表选 `BANDWIDTH` 最高变体（全部缺可解析 `BANDWIDTH` 时取第一个有效变体），
@@ -59,9 +61,15 @@ open class LineSpeedTestRunner(
         onUpdate: (Int, LineSpeedState) -> Unit,
     ): LineSpeedState {
         val url = PlaybackUrls.resolve(rawUrl)
-        if (url.isBlank() || isUnsupportedLineUrl(url)) {
+        if (url.isBlank() || isSharePageLineUrl(url)) {
             onUpdate(index, LineSpeedState.Unsupported)
             return LineSpeedState.Unsupported
+        }
+        if (isDirectMediaUrl(url)) {
+            onUpdate(index, LineSpeedState.Testing(SpeedTestPhase.Sampling))
+            val state = samplingPermits.withPermit { sampleDirect(url) }
+            onUpdate(index, state)
+            return state
         }
         onUpdate(index, LineSpeedState.Testing(SpeedTestPhase.Preflight))
         val playlist = preflight(url, preflightPermits)
@@ -170,6 +178,22 @@ open class LineSpeedTestRunner(
             score = lineSpeedScore(firstSuccess.ttfbMs, middleSuccess.throughputBps, bandwidthBps),
             resolution = resolution,
             bandwidthBps = bandwidthBps,
+        )
+    }
+
+    /** 直链媒体单次探测：`Range: bytes=0-512KB`，TTFB 作启动耗时，读取吞吐作吞吐。 */
+    private suspend fun sampleDirect(url: String): LineSpeedState {
+        val range = ByteRange(start = 0L, endExclusive = DEFAULT_PROBE_LENGTH_BYTES)
+        val result = withTimeoutOrNull(REQUEST_TIMEOUT_MILLIS) {
+            probeSegmentOrFailure(url, range)
+        } ?: SegmentProbeResult.Timeout
+        val success = result as? SegmentProbeResult.Success
+        if (success == null) return LineSpeedState.Failed(result.toFailure())
+        if (success.bytesRead <= 0L) return LineSpeedState.Failed(SpeedTestFailure.Unreachable)
+        return LineSpeedState.Success(
+            startupMs = success.ttfbMs,
+            throughputBps = success.throughputBps,
+            score = lineSpeedScore(success.ttfbMs, success.throughputBps, bandwidthBps = null),
         )
     }
 

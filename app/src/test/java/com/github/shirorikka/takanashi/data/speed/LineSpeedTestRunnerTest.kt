@@ -31,25 +31,35 @@ class LineSpeedTestRunnerTest {
     }
 
     @Test
-    fun shareAndDirectLinkUrlsAreUnsupportedWithoutRequests() = runTest {
-        val client = FakeSpeedProbeClient()
+    fun sharePageUrlIsUnsupportedWithoutRequestsAndDirectMediaUsesSingleRangeProbe() = runTest {
+        val directUrl = "https://cdn.example/video.MP4?token=1"
+        val client = FakeSpeedProbeClient(
+            probes = mapOf(
+                directUrl to SegmentProbeResult.Success(ttfbMs = 250, throughputBps = 3_000_000, bytesRead = 524_288),
+            ),
+        )
         val runner = LineSpeedTestRunner(client)
         val events = mutableListOf<Pair<Int, LineSpeedState>>()
 
         val result = runner.run(
             urls = listOf(
                 "https://x.example/share/abc",
-                "https://cdn.example/video.MP4?token=1",
+                directUrl,
                 "https://cdn.example/live.m3u8",
             ),
         ) { index, state -> events += index to state }
 
         assertEquals(LineSpeedState.Unsupported, result[0])
-        assertEquals(LineSpeedState.Unsupported, result[1])
+        val direct = result[1] as LineSpeedState.Success
+        assertEquals(250, direct.startupMs)
+        assertEquals(3_000_000, direct.throughputBps)
+        assertNull(direct.bandwidthBps)
         assertEquals(LineSpeedState.Failed(SpeedTestFailure.Unreachable), result[2])
         assertTrue(client.playlistRequests.none { it.contains("/share/") || it.contains(".MP4") })
         assertEquals(listOf("https://cdn.example/live.m3u8"), client.playlistRequests)
-        // 每条线路先收到预检测试中，再收到终态
+        // 直链不走播放列表预检，只发一次 Range 512KB 采样
+        assertEquals(listOf(directUrl to ByteRange(0, 512L * 1024L)), client.probeRequests)
+        // HLS 线路先收到预检测试中，再收到终态
         assertEquals(2 to LineSpeedState.Testing(SpeedTestPhase.Preflight), events.first { it.first == 2 })
     }
 

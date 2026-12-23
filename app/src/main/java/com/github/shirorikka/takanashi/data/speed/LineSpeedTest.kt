@@ -84,29 +84,33 @@ sealed interface SpeedTestMainButton {
 /**
  * 工具条状态派生结果：
  *
- * @param mainButton 主按钮形态（无结果且未测速 → 测速；测速中 → 进度；有任何结果且未测速 → 重新测速）；
- * @param completed 已到终态的线路数；
- * @param total 线路总数；
- * @param fastestIndex 最快线路下标（仅整轮结束且未取消、成功线路 ≥ 2 时非空；#139 使用）。
- * @param pickFastestEnabled 「选最快」按钮是否可用（最快线路存在且当前选中线路不是最快）。
+ * @param mainButton 主按钮形态（当前待测 URL 内无结果且未测速 → 测速；测速中 → 进度；
+ *   有任何结果且未测速 → 重新测速）；
+ * @param completed 已到终态的唯一 URL 数；
+ * @param total 唯一待测 URL 总数；
+ * @param fastestUrl 最快 URL（仅整轮结束、未取消且成功 URL ≥ 2 个时非空）；
+ *   所有映射到该 URL 的线路行徽标前加「最快」前缀。不再提供「选最快」按钮。
  */
 data class SpeedTestToolbarState(
     val mainButton: SpeedTestMainButton,
     val completed: Int,
     val total: Int,
-    val fastestIndex: Int?,
-    val pickFastestEnabled: Boolean,
+    val fastestUrl: String?,
 )
 
 private val DIRECT_LINK_EXTENSIONS = listOf(".mp4", ".flv", ".mkv", ".webm", ".avi", ".mov", ".m4v")
 
+/** 是否为 `/share/<id>` 播放页地址（**无法播放**，不测速、不投屏）。 */
+fun isSharePageLineUrl(rawUrl: String): Boolean =
+    PlayUrlShape.isSharePageUrl(PlaybackUrls.resolve(rawUrl))
+
 /**
- * 地址分类：`/share/<id>` 或常见直链扩展名（仅 URL 路径、忽略大小写、不含 query/fragment）的线路
- * 直接判「不支持测速」，不发出任何请求。
+ * 是否为直链媒体地址（mp4/flv 等常见直链扩展名；仅 URL 路径、忽略大小写、不含 query/fragment）。
+ * 直链媒体可本机播放、可直投，测速走单次 Range 采样。
  */
-fun isUnsupportedLineUrl(rawUrl: String): Boolean {
+fun isDirectMediaUrl(rawUrl: String): Boolean {
     val resolved = PlaybackUrls.resolve(rawUrl)
-    if (PlayUrlShape.isSharePageUrl(resolved)) return true
+    if (PlayUrlShape.isSharePageUrl(resolved)) return false
     val path = resolved.toHttpUrlOrNull()?.encodedPath ?: return false
     val lowerPath = path.lowercase(Locale.US)
     return DIRECT_LINK_EXTENSIONS.any { lowerPath.endsWith(it) }
@@ -317,15 +321,15 @@ fun lineSpeedScore(startupMs: Long, throughputBps: Long, bandwidthBps: Long? = n
 }
 
 /**
- * 最快线路下标：仅成功线路 ≥ 2 条时评选；总分最高优先，并列按吞吐更高 →
- * 启动耗时更短 → 原下标更小。不足 2 条成功或没有成功时返回 null。
+ * 最快 URL：仅成功结果 ≥ 2 个时评选；总分最高优先，并列按吞吐更高 →
+ * 启动耗时更短 → URL 字典序更小。不足 2 个成功或没有成功时返回 null。
  */
-fun fastestLineIndex(results: Map<Int, LineSpeedState>): Int? {
+fun fastestLineUrl(results: Map<String, LineSpeedState>): String? {
     val successes = results.filterValues { it is LineSpeedState.Success }
     if (successes.size < 2) return null
     return successes.entries
         .sortedWith(
-            compareByDescending<Map.Entry<Int, LineSpeedState>> { (it.value as LineSpeedState.Success).score }
+            compareByDescending<Map.Entry<String, LineSpeedState>> { (it.value as LineSpeedState.Success).score }
                 .thenByDescending { (it.value as LineSpeedState.Success).throughputBps }
                 .thenBy { (it.value as LineSpeedState.Success).startupMs }
                 .thenBy { it.key },
@@ -335,37 +339,39 @@ fun fastestLineIndex(results: Map<Int, LineSpeedState>): Int? {
 }
 
 /**
- * 工具条状态派生（纯函数）：
+ * 工具条状态派生（纯函数，按 resolve 后唯一 URL 统计进度与最快标记）：
  * - 测速中 → 主按钮「测速中 n/m」；
- * - 未测速且存在任何已测结果 → 主按钮「重新测速」；
+ * - 未测速且 [targetUrls] 内存在任何已测终态结果 → 主按钮「重新测速」；
  * - 未测速且无结果 → 主按钮「测速」；
- * - 最快线路仅在整轮结束（全部线路到终态、非测速中且未取消）且成功线路 ≥ 2 条时出现；
- * - 当前选中线路已是最快时「选最快」禁用但不隐藏。
+ * - 最快 URL 仅在整轮结束（全部待测 URL 到终态、非测速中且未取消）且成功 URL ≥ 2 个时出现。
  */
 fun speedTestToolbarState(
-    total: Int,
-    results: Map<Int, LineSpeedState>,
+    targetUrls: List<String>,
+    results: Map<String, LineSpeedState>,
     testing: Boolean,
     canceled: Boolean,
-    selectedLineIndex: Int = 0,
 ): SpeedTestToolbarState {
-    val completed = results.values.count { it !is LineSpeedState.Idle && it !is LineSpeedState.Testing }
-    val hasAnyResult = results.values.any { it !is LineSpeedState.Idle && it !is LineSpeedState.Testing }
-    val mainButton = when {
-        testing -> SpeedTestMainButton.Testing(completed = completed, total = total)
-        hasAnyResult -> SpeedTestMainButton.Retest
-        else -> SpeedTestMainButton.Start
-    }
-    val allTerminal = (0 until total).all { index ->
-        val state = results[index]
+    val uniqueTargets = targetUrls.distinct()
+    val terminal = uniqueTargets.filter { url ->
+        val state = results[url]
         state != null && state !is LineSpeedState.Idle && state !is LineSpeedState.Testing
     }
-    val fastest = if (!testing && !canceled && allTerminal) fastestLineIndex(results) else null
+    val completed = terminal.size
+    val mainButton = when {
+        testing -> SpeedTestMainButton.Testing(completed = completed, total = uniqueTargets.size)
+        completed > 0 -> SpeedTestMainButton.Retest
+        else -> SpeedTestMainButton.Start
+    }
+    val allTerminal = uniqueTargets.isNotEmpty() && completed == uniqueTargets.size
+    val fastest = if (!testing && !canceled && allTerminal) {
+        fastestLineUrl(results.filterKeys { it in uniqueTargets })
+    } else {
+        null
+    }
     return SpeedTestToolbarState(
         mainButton = mainButton,
         completed = completed,
-        total = total,
-        fastestIndex = fastest,
-        pickFastestEnabled = fastest != null && selectedLineIndex != fastest,
+        total = uniqueTargets.size,
+        fastestUrl = fastest,
     )
 }

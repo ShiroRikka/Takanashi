@@ -258,4 +258,37 @@ class SearchMovieParsingTest {
         assertTrue(group.movies.isEmpty())
         assertFalse(group.failed)
     }
+
+    @Test
+    fun entryWithOnlySharePageLinesIsKeptAsUnplayable() = runTest {
+        val (group, _) = searchSingle(
+            movie(
+                name = "仅云播影片",
+                playFrom = "feifan",
+                playUrl = "第01集\$https://vip.example/share/abc",
+            ),
+        )
+
+        val parsed = group.movies.single()
+        assertEquals("仅云播影片", parsed.title)
+        assertFalse(parsed.hasPlayableLines)
+        assertEquals(0, parsed.episodeCount)
+    }
+
+    @Test
+    fun mixedLineWithAnyShareEpisodeIsExcludedFromPlayableEpisodeCount() = runTest {
+        val (group, _) = searchSingle(
+            movie(
+                name = "混合线路影片",
+                playFrom = "线路甲\$\$\$线路乙",
+                playUrl = "第01集\$https://vip.example/play/1#第02集\$https://vip.example/share/2" +
+                    "\$\$\$" +
+                    "正片\$https://cdn.example/x.m3u8",
+            ),
+        )
+
+        val parsed = group.movies.single()
+        assertTrue(parsed.hasPlayableLines)
+        assertEquals(1, parsed.episodeCount)
+    }
 }

@@ -1,10 +1,10 @@
 # CMS 源处理规格：保留失败可见与多线路解析，按规则模型重定身份与默认线路
 
-> **修订（2026-12-22，观影增强地图 #126 / 收口票 #132）**：① **影片详情** 的元数据字段从 `year`/`category`/`remarks` 扩展为再加 `vod_director` / `vod_actor` / `vod_area` / `vod_lang` / `vod_pubdate`（`MovieDetail` 对应 `director`/`actor`/`area`/`language`/`pubdate`），缺失宽容、清洗口径见 `docs/specs/viewing-enhancements.md` §1；② **修订（2026-12-22，地图 #126 / 收口票 #132）**：把「不对地址做网络可用性预检」放宽为「**不做自动预检**；**影片详情** 页可按需手动 **线路测速**，测速失败不计入 **播放失败**」（见 `docs/specs/viewing-enhancements.md` §3）。
+> **修订（2026-12-22，观影增强地图 #126 / 收口票 #132）**：① **影片详情** 的元数据字段从 `year`/`category`/`remarks` 扩展为再加 `vod_director` / `vod_actor` / `vod_area` / `vod_lang` / `vod_pubdate`（`MovieDetail` 对应 `director`/`actor`/`area`/`language`/`pubdate`），缺失宽容、清洗口径见 `docs/specs/viewing-enhancements.md` §1；② **修订（2026-12-22，地图 #126 / 收口票 #132）**：把「不对地址做网络可用性预检」放宽为「**不做自动预检**；**影片详情** 页可按需手动 **线路测速**，测速失败不计入 **播放失败**」（见 `docs/specs/viewing-enhancements.md` §3） ③ **修订（2026-12-23，ADR-0013）**：撤掉「云播」称谓，`/share/<id>` 不再算 **可播地址**（整条 **无法播放的线路** 折叠置灰、本机与投屏均不可播）；`/play/<单段>` 补全后等价 HLS；**搜索**排除只有 **无法播放的线路** 的 **无法播放的源** 并在搜索页单独标注；`defaultLineIndex` 只选 **可播放线路**；详情页平铺同片全部可播放线路并对全部可播放线路做手动 **线路测速**。
 
 Takanashi 转型后推荐配置 URL 退役、播放源由已安装规则声明（#57/#59），源身份改为规则标识；同时 #54 的 MoonTVPlus 调研与 #55 的 FreeTV 现状盘点确认：CMS 搜索协议本身与 MoonTVPlus 一致，多数源不出结果源于源/网络而非客户端协议，但现有链路留有若干代码缺口（搜索主/旧契约共用 8s 超时、无 GBK/BOM 兜底、`集名$url` 不校验 scheme、「精确匹配」只看卡片首片名、`defaultEntry` 不看 `vod_id`、`/share/` 线路可能被选为默认线路等）。2026-12-19 与用户逐项敲定后，锁定 Takanashi 的 CMS 源处理规格，完整文件级变更见 `docs/specs/cms-source-handling.md`。
 
-核心决定：保留 FreeTV 现有 CMS 引擎与失败可见性、多线路解析与成功页 10 分钟缓存；不引入 MoonTVPlus 的 `.m3u8` 严格过滤、5 页抓取、失败静默、负缓存、`detail` HTML 抓取或图片代理；搜索主/旧契约、详情两次尝试各自独立 8s；响应解码补 GB18030/BOM/trim 兜底；缓存键与详情身份键改用规则标识；聚合默认源只在有 `vod_id` 的条目中选取，精确匹配过滤按任一源标题判定；线路解析收紧为 http(s) 可播地址并清洗集名/线路名；`/play/<单段>` 保留 `/index.m3u8` 补全，`/share/<id>` 不解析但可作可播地址，默认线路跳过仅含 `/share/` 的线路；封面保持直连 + 现有请求头，并把卡片封面候选带入详情页回退。本 ADR 取代 ADR-0004。
+核心决定：保留 FreeTV 现有 CMS 引擎与失败可见性、多线路解析与成功页 10 分钟缓存；不引入 MoonTVPlus 的 `.m3u8` 严格过滤、5 页抓取、失败静默、负缓存、`detail` HTML 抓取或图片代理；搜索主/旧契约、详情两次尝试各自独立 8s；响应解码补 GB18030/BOM/trim 兜底；缓存键与详情身份键改用规则标识；聚合默认源只在有 `vod_id` 的条目中选取，精确匹配过滤按任一源标题判定；线路解析收紧为 http(s) 可播地址并清洗集名/线路名；`/play/<单段>` 保留 `/index.m3u8` 补全，`/share/<id>` 不解析；2026-12-23 起不再算可播地址，含 `/share/` 的线路整条判为无法播放的线路；封面保持直连 + 现有请求头，并把卡片封面候选带入详情页回退。本 ADR 取代 ADR-0004。
 
 ## Considered Options
 

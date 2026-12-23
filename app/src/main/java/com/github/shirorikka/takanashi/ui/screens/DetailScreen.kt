@@ -29,9 +29,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -51,6 +49,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -71,7 +70,10 @@ import com.github.shirorikka.takanashi.ui.components.FavoriteToggleButton
 import com.github.shirorikka.takanashi.ui.components.PosterImage
 import com.github.shirorikka.takanashi.ui.detail.DetailController
 import com.github.shirorikka.takanashi.ui.detail.DetailInfoRow
+import com.github.shirorikka.takanashi.ui.detail.DetailLineItem
 import com.github.shirorikka.takanashi.ui.detail.DetailSourceOption
+import com.github.shirorikka.takanashi.ui.detail.SourceDetailState
+import com.github.shirorikka.takanashi.ui.detail.key
 import com.github.shirorikka.takanashi.ui.detail.DetailScreenPhase
 import com.github.shirorikka.takanashi.ui.detail.DetailUiState
 import com.github.shirorikka.takanashi.ui.detail.detailScreenPhase
@@ -97,8 +99,9 @@ private const val SYNOPSIS_COLLAPSED_LINES = 3
 
 /**
  * 详情页（全屏二级页）：Hero 背景封面/前景海报、标题与元信息、
- * 可折叠简介、可切换播放源（仅聚合搜索带入候选时展示）、横向滚动线路 Tab 与
- * 按每 50 集分段的选集网格（见 GLOSSARY.md「播放源」「线路」「集」「影片详情」）。
+ * 可折叠简介、可切换播放源（仅聚合搜索带入候选时展示）、跨源平铺的可播放线路列表
+ * （「源名 · 线路名」+ 测速徽标）、底部折叠的「无法播放的线路」与按每 50 集分段的选集网格
+ * （见 GLOSSARY.md「播放源」「线路」「集」「影片详情」「无法播放的线路」「线路测速」）。
  *
  * - 顶部返回按钮调用 [onBack]；
  * - 详情加载成功后顶部栏提供收藏/取消收藏按钮（issue #29）：键为当前选中源的
@@ -171,12 +174,11 @@ fun DetailScreen(
                 state = state,
                 isFavorite = isFavorite,
                 onToggleFavorite = favorite?.let { draft -> { favoritesController.toggleFavorite(draft) } },
-                onSelectLine = controller::selectLine,
+                onSelectLine = { option, lineIndex -> controller.selectLine(option, lineIndex) },
                 onSelectSource = controller::selectSource,
                 onStartSpeedTest = controller::startSpeedTest,
                 onCancelSpeedTest = controller::cancelSpeedTest,
                 onRetestSpeedTest = controller::retestSpeedTest,
-                onSelectFastest = controller::selectFastestLine,
                 onPlayEpisode = onPlayEpisode,
                 onBack = onBack,
             )
@@ -206,12 +208,11 @@ private fun DetailContent(
     state: DetailUiState,
     isFavorite: Boolean,
     onToggleFavorite: (() -> Unit)?,
-    onSelectLine: (Int) -> Unit,
+    onSelectLine: (DetailSourceOption, Int) -> Unit,
     onSelectSource: (DetailSourceOption) -> Unit,
     onStartSpeedTest: () -> Unit,
     onCancelSpeedTest: () -> Unit,
     onRetestSpeedTest: () -> Unit,
-    onSelectFastest: () -> Unit,
     onPlayEpisode: (lines: List<PlayLine>, lineIndex: Int, episodeIndex: Int) -> Unit,
     onBack: () -> Unit,
 ) {
@@ -272,42 +273,59 @@ private fun DetailContent(
             }
         }
 
-        if (selectedLine == null || episodes.isEmpty()) {
+        val playableLines = state.playableLines
+        val unplayableLines = state.unplayableLines
+        if (playableLines.isEmpty() && unplayableLines.isEmpty()) {
             item(key = "no-lines") {
                 NoPlayableLines()
             }
         } else {
-            item(key = "speed-toolbar") {
-                SpeedTestToolbar(
-                    state = state,
-                    onStart = onStartSpeedTest,
-                    onCancel = onCancelSpeedTest,
-                    onRetest = onRetestSpeedTest,
-                    onSelectFastest = onSelectFastest,
-                )
+            if (playableLines.isNotEmpty()) {
+                item(key = "speed-toolbar") {
+                    SpeedTestToolbar(
+                        state = state,
+                        onStart = onStartSpeedTest,
+                        onCancel = onCancelSpeedTest,
+                        onRetest = onRetestSpeedTest,
+                    )
+                }
+                item(key = "line-list") {
+                    PlayableLineList(
+                        items = playableLines,
+                        selectedKey = state.selectedLineItem?.key,
+                        speedResults = state.lineSpeedResults,
+                        fastestUrl = state.speedTestToolbar.fastestUrl,
+                        onSelect = onSelectLine,
+                    )
+                }
+            } else {
+                item(key = "no-lines") {
+                    NoPlayableLines()
+                }
             }
-            item(key = "line-tabs") {
-                LineTabs(
-                    lines = detail.lines,
-                    selectedIndex = lineIndex,
-                    speedResults = state.lineSpeedResults,
-                    fastestIndex = state.speedTestToolbar.fastestIndex,
-                    onSelect = onSelectLine,
-                )
-            }
-            // 每段（50 集）是独立的 LazyColumn item：长剧集只构建可见段，不一次性铺满整页网格
-            ranges.forEach { range ->
-                if (ranges.size > 1) {
-                    item(key = "range-header-$lineIndex-${range.start}") {
-                        EpisodeRangeHeader(range = range)
+            if (selectedLine != null && episodes.isNotEmpty()) {
+                // 每段（50 集）是独立的 LazyColumn item：长剧集只构建可见段，不一次性铺满整页网格
+                ranges.forEach { range ->
+                    if (ranges.size > 1) {
+                        item(key = "range-header-$lineIndex-${range.start}") {
+                            EpisodeRangeHeader(range = range)
+                        }
+                    }
+                    item(key = "range-grid-$lineIndex-${range.start}") {
+                        EpisodeGridPage(
+                            episodes = episodes.subList(range.start, range.end),
+                            startIndex = range.start,
+                            selectedIndex = state.selectedEpisodeIndex,
+                            onSelect = { index -> onPlayEpisode(detail.lines, lineIndex, index) },
+                        )
                     }
                 }
-                item(key = "range-grid-$lineIndex-${range.start}") {
-                    EpisodeGridPage(
-                        episodes = episodes.subList(range.start, range.end),
-                        startIndex = range.start,
-                        selectedIndex = state.selectedEpisodeIndex,
-                        onSelect = { index -> onPlayEpisode(detail.lines, lineIndex, index) },
+            }
+            if (unplayableLines.isNotEmpty()) {
+                item(key = "unplayable-lines") {
+                    UnplayableLinesSection(
+                        items = unplayableLines,
+                        resetKey = detailKey,
                     )
                 }
             }
@@ -657,19 +675,23 @@ private fun SourceSwitcher(
         ) {
             state.sources.forEach { option ->
                 val selected = option.matches(state.selectedSource, state.selectedVodId)
+                val failed = state.sourceState(option) is SourceDetailState.Failed
                 FilterChip(
                     selected = selected,
-                    onClick = { if (switchable) onSelectSource(option) },
+                    onClick = { if (switchable || failed) onSelectSource(option) },
                     label = {
                         Text(
-                            text = if (option.episodeCount != null) {
-                                stringResource(
+                            text = when {
+                                failed -> stringResource(
+                                    R.string.detail_source_load_failed,
+                                    option.source.name,
+                                )
+                                option.episodeCount != null -> stringResource(
                                     R.string.detail_source_option,
                                     option.source.name,
                                     option.episodeCount,
                                 )
-                            } else {
-                                option.source.name
+                                else -> option.source.name
                             },
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -682,10 +704,10 @@ private fun SourceSwitcher(
 }
 
 /**
- * 线路测速工具条（LineTabs 上方）：左侧主按钮随状态变化：
+ * 线路测速工具条：主按钮随状态变化：
  * 无结果且未测速 → 「测速」；测速中 → 进度「测速中 n/m」+「取消测速」；
  * 存在任何已测结果且未测速 → 「重新测速」（清空重跑）。
- * 右侧「选最快」仅在整轮结束且成功线路 ≥ 2 条时出现；当前选中已是最快时禁用但不隐藏。
+ * 不提供「选最快」按钮，由用户看线路行徽标自行点选。
  */
 @Composable
 private fun SpeedTestToolbar(
@@ -693,7 +715,6 @@ private fun SpeedTestToolbar(
     onStart: () -> Unit,
     onCancel: () -> Unit,
     onRetest: () -> Unit,
-    onSelectFastest: () -> Unit,
 ) {
     val toolbar = state.speedTestToolbar
     Row(
@@ -701,7 +722,7 @@ private fun SpeedTestToolbar(
             .fillMaxWidth()
             .padding(horizontal = 20.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.Start,
     ) {
         when (val mainButton = toolbar.mainButton) {
             SpeedTestMainButton.Start -> TextButton(onClick = onStart) {
@@ -728,75 +749,141 @@ private fun SpeedTestToolbar(
                 Text(text = stringResource(R.string.detail_speed_test_retest))
             }
         }
-        if (toolbar.fastestIndex != null) {
-            TextButton(
-                onClick = onSelectFastest,
-                enabled = toolbar.pickFastestEnabled,
+    }
+}
+
+/**
+ * 可播放线路平铺列表（跨播放源，按播放源配置顺序 → 源内线路顺序，不重排）：
+ * 每行「源名 · 线路名」+ 测速结果徽标（最快线路徽标前加「最快 ·」）；
+ * 点击一行切到对应播放源并选中该线路；语义朗读「源名，线路名，状态/结果」。
+ */
+@Composable
+private fun PlayableLineList(
+    items: List<DetailLineItem>,
+    selectedKey: String?,
+    speedResults: Map<String, LineSpeedState>,
+    fastestUrl: String?,
+    onSelect: (DetailSourceOption, Int) -> Unit,
+) {
+    val fastestPrefix = stringResource(R.string.detail_speed_test_fastest)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        items.forEach { item ->
+            val selected = item.key == selectedKey
+            val badge = speedBadgeText(speedResults[item.resolvedUrl] ?: LineSpeedState.Idle)?.let { text ->
+                speedBadgeWithFastestPrefix(
+                    badge = text,
+                    fastestPrefix = fastestPrefix,
+                    isFastest = fastestUrl != null && item.resolvedUrl == fastestUrl,
+                )
+            }
+            val a11yLabel = if (badge == null) {
+                item.displayName
+            } else {
+                stringResource(R.string.detail_speed_test_a11y_success, item.displayName, badge)
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp)
+                    .clip(MaterialTheme.shapes.small)
+                    .background(
+                        if (selected) MaterialTheme.colorScheme.primaryContainer
+                        else MaterialTheme.colorScheme.surfaceContainerLow,
+                    )
+                    .clickable { onSelect(item.option, item.lineIndex) }
+                    .semantics(mergeDescendants = true) { contentDescription = a11yLabel }
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(text = stringResource(R.string.detail_speed_test_pick_fastest))
+                Text(
+                    text = item.displayName,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                    else MaterialTheme.colorScheme.onSurface,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (badge != null) {
+                    Text(
+                        text = badge,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
     }
 }
 
 /**
- * 线路 Tab：线路较多时横向滚动，当前线路以主色高亮；双行 56dp：
- * 第一行线路名，第二行测速结果徽标（未测无第二行；测速中/成功/失败/不支持各自文案，
- * 最快线路成功徽标前加「最快 ·」）。
- * 不重排 Tab（保持采集站线路顺序）；每个 Tab 语义朗读「线路名，状态/结果」。
+ * 底部折叠区「无法播放的线路（N）」：默认收起；展开后逐行「源名 · 线路名」置灰、
+ * 不可点击（避免误触）；不参与测速与最快评选。N=0 时调用方不渲染本节。
  */
 @Composable
-private fun LineTabs(
-    lines: List<PlayLine>,
-    selectedIndex: Int,
-    speedResults: Map<Int, LineSpeedState>,
-    fastestIndex: Int?,
-    onSelect: (Int) -> Unit,
+private fun UnplayableLinesSection(
+    items: List<DetailLineItem>,
+    resetKey: String,
 ) {
-    val fastestPrefix = stringResource(R.string.detail_speed_test_fastest)
-    PrimaryScrollableTabRow(
-        selectedTabIndex = selectedIndex,
-        edgePadding = 20.dp,
-        containerColor = MaterialTheme.colorScheme.background,
+    var expanded by rememberSaveable(resetKey) { mutableStateOf(false) }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 6.dp),
     ) {
-        lines.forEachIndexed { index, line ->
-            val selected = index == selectedIndex
-            val badge = speedBadgeText(speedResults[index] ?: LineSpeedState.Idle)?.let { text ->
-                speedBadgeWithFastestPrefix(text, fastestPrefix, isFastest = index == fastestIndex)
-            }
-            val a11yLabel = if (badge == null) {
-                line.name
-            } else {
-                stringResource(R.string.detail_speed_test_a11y_success, line.name, badge)
-            }
-            Tab(
-                selected = selected,
-                onClick = { onSelect(index) },
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { expanded = !expanded }
+                .padding(vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = stringResource(R.string.detail_unplayable_lines_header, items.size),
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+            )
+            ExpandCollapseButton(expanded = expanded, onToggle = { expanded = !expanded })
+        }
+        if (expanded) {
+            Column(
                 modifier = Modifier
-                    .height(56.dp)
-                    .semantics(mergeDescendants = true) { contentDescription = a11yLabel },
-                selectedContentColor = MaterialTheme.colorScheme.primary,
-                unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                text = {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    .fillMaxWidth()
+                    .padding(top = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                items.forEach { item ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(44.dp)
+                            .clip(MaterialTheme.shapes.small)
+                            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                            .semantics(mergeDescendants = true) { disabled() }
+                            .padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         Text(
-                            text = line.name,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            text = item.displayName,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        if (badge != null) {
-                            Text(
-                                text = badge,
-                                style = MaterialTheme.typography.labelSmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
                     }
-                },
-            )
+                }
+            }
         }
     }
 }

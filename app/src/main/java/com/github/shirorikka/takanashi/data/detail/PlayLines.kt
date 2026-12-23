@@ -17,6 +17,15 @@ data class PlayLine(
 ) {
     /** 按下标取集；越界返回 null。 */
     fun episodeAt(index: Int): Episode? = episodes.getOrNull(index)
+
+    /**
+     * 是否为「无法播放的线路」：含任一 **播放页地址**（`/share/<id>`）集即整条线路无法播放。
+     * 该线路本机播放与投屏都不可播放，也不参与测速。
+     */
+    val unplayable: Boolean get() = episodes.any { PlayUrlShape.isSharePageUrl(it.url) }
+
+    /** 可播放线路（不含任何 `/share/` 播放页地址，可用于本机播放、投屏与测速）。 */
+    val playable: Boolean get() = !unplayable
 }
 
 /**
@@ -85,14 +94,12 @@ fun parsePlayLines(playFrom: String, playUrl: String): List<PlayLine> {
 }
 
 /**
- * 默认线路下标：从第 0 条起第一条「含至少一个非 `/share/` 可播地址的集」的线路；
- * 全部线路都只含 `/share/` 形态地址或没有线路时为 0。
+ * 默认线路下标：从第 0 条起第一条可播放线路（不含任何 `/share/` 播放页地址）；
+ * 全部线路都是无法播放的线路或没有线路时返回 0（无默认线路，UI 不选中播放）。
  */
 fun defaultLineIndex(lines: List<PlayLine>): Int {
     if (lines.isEmpty()) return 0
-    val index = lines.indexOfFirst { line ->
-        line.episodes.any { !PlayUrlShape.isSharePageUrl(it.url) }
-    }
+    val index = lines.indexOfFirst { line -> line.playable }
     return if (index >= 0) index else 0
 }
 

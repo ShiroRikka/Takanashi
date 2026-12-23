@@ -12,7 +12,10 @@ import com.github.shirorikka.takanashi.data.config.PlaySource
  * @param vodId 采集站的影片 ID（CMS `vod_id`，数字/字符串统一为字符串）；缺失时为空串，此时无法进入详情页。
  * @param year 四位年份（`vod_year`，如 `"2026"`）；缺失或非法时为 null。
  * @param remarks 备注（`vod_remarks`，如 `"更新至204集"`）；缺失/空白时为 null。
- * @param episodeCount 可播集数：按共用分集解析得到的最多线路集数（至少 1）。
+ * @param episodeCount 可播集数：可播放线路（不含 `/share/` 播放页地址）中的最多集数；
+ *   全部线路都是无法播放的线路时为 0。
+ * @param hasPlayableLines 是否存在至少一条可播放线路；false 表示该条目只有 `/share/`
+ *   播放页线路（无法播放的条目），不参与聚合卡片/默认源/候选源，仅供来源标注。
  */
 data class SearchMovie(
     val title: String,
@@ -21,6 +24,7 @@ data class SearchMovie(
     val year: String? = null,
     val remarks: String? = null,
     val episodeCount: Int = 0,
+    val hasPlayableLines: Boolean = true,
 ) {
     /** 有 `vod_id` 才能拉取详情。 */
     val hasDetail: Boolean get() = vodId.isNotBlank()

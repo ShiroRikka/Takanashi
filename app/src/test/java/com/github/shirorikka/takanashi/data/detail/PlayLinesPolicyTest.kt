@@ -67,18 +67,25 @@ class PlayLinesPolicyTest {
     }
 
     @Test
-    fun defaultLineSkipsShareOnlyLinesFallsBackToZero() {
-        val lines = listOf(
-            PlayLine("share", listOf(Episode("1", "https://x.example/share/1"))),
-            PlayLine("mixed", listOf(Episode("1", "https://x.example/share/2"), Episode("2", "https://x.example/play/3"))),
-            PlayLine("plain", listOf(Episode("1", "https://x.example/a.m3u8"))),
+    fun lineWithAnyShareEpisodeIsUnplayableAndDefaultLineSkipsIt() {
+        val shareOnly = PlayLine("share", listOf(Episode("1", "https://x.example/share/1")))
+        val mixed = PlayLine(
+            "mixed",
+            listOf(
+                Episode("1", "https://x.example/share/2"),
+                Episode("2", "https://x.example/play/3"),
+            ),
         )
-        assertEquals(1, defaultLineIndex(lines))
+        val plain = PlayLine("plain", listOf(Episode("1", "https://x.example/a.m3u8")))
+        val lines = listOf(shareOnly, mixed, plain)
+
+        assertTrue(shareOnly.unplayable)
+        assertTrue(mixed.unplayable)
+        assertTrue(plain.playable)
+        assertEquals(2, defaultLineIndex(lines))
         assertEquals(0, defaultLineIndex(emptyList()))
-        assertEquals(
-            0,
-            defaultLineIndex(listOf(PlayLine("s", listOf(Episode("1", "https://x.example/share/1"))))),
-        )
+        // 全部线路都无法播放时返回 0（无默认线路，UI 不选中播放）
+        assertEquals(0, defaultLineIndex(listOf(shareOnly, mixed)))
     }
 
     @Test

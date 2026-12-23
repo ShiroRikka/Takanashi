@@ -80,6 +80,7 @@
     <string name="search_all_failed">全部播放源查询失败，可展开“失败”列表查看原因并重试单个源</string>
     <string name="search_failed_count">失败 %1$d</string>
     <string name="search_empty_result_sources">返回 0 条结果的源：%1$s</string>
+    <string name="search_unplayable_sources">无法播放的源（仅返回网页播放页线路）：%1$s</string>
     <string name="search_suspected_unavailable_sources">疑似搜索不可用（返回结果均不含关键词）：%1$s</string>
     <string name="search_failure_timeout">请求超时</string>
     <string name="search_failure_http">HTTP 错误</string>
@@ -127,6 +128,8 @@
     <string name="detail_no_playable_lines">该影片没有可播放线路</string>
     <string name="detail_source_title">播放源</string>
     <string name="detail_source_option">%1$s · %2$d 集</string>
+    <string name="detail_source_load_failed">%1$s（加载失败）</string>
+    <string name="detail_unplayable_lines_header">无法播放的线路（%1$d）</string>
     <string name="detail_speed_test_start">测速</string>
     <string name="detail_speed_test_retest">重新测速</string>
     <string name="detail_speed_test_cancel">取消测速</string>
@@ -136,7 +139,6 @@
     <string name="detail_speed_test_timeout">超时</string>
     <string name="detail_speed_test_unreachable">无法访问</string>
     <string name="detail_speed_test_fastest">最快</string>
-    <string name="detail_speed_test_pick_fastest">选最快</string>
     <string name="detail_speed_test_badge">%1$s · %2$s</string>
     <string name="detail_speed_test_a11y_success">%1$s，%2$s</string>
 

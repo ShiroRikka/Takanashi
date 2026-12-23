@@ -30,7 +30,9 @@ class CmsDirtyFixtureRegressionTest {
         assertEquals(1, normal.size)
         assertEquals("演示影片", normal.single().title)
         assertEquals("2026", normal.single().year)
-        assertEquals(2, normal.single().episodeCount)
+        // 线路甲含 /share/ 集 → 整条无法播放；只有线路乙 1 集可播放
+        assertEquals(1, normal.single().episodeCount)
+        assertTrue(normal.single().hasPlayableLines)
         assertEquals("https://img.example.test/a.jpg", normal.single().posterUrl)
 
         val bigId = repo.parseMovies(fixture("search-big-id.json"), api)

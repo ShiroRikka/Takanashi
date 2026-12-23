@@ -440,7 +440,7 @@ class DetailRepositoryTest {
                 primaryUrl() to detailResponse(
                     playFrom = "ukyun${dollar}${dollar}${dollar}ukm3u8",
                     playUrl = "https://uk.example/share/1#https://uk.example/share/2${dollar}${dollar}${dollar}" +
-                        "https://uk.example/play/3#https://uk.example/share/4",
+                        "https://uk.example/play/3#https://uk.example/play/4",
                 ),
             ),
         )
@@ -459,10 +459,13 @@ class DetailRepositoryTest {
         assertEquals(
             listOf(
                 Episode("第1集", "https://uk.example/play/3"),
-                Episode("第2集", "https://uk.example/share/4"),
+                Episode("第2集", "https://uk.example/play/4"),
             ),
             detail.lines[1].episodes,
         )
+        // 云播 /share/ 线路为无法播放线路；/play/ 线路可播放
+        assertEquals(listOf("ukyun"), detail.unplayableLines.map { it.name })
+        assertEquals(listOf("ukm3u8"), detail.playableLines.map { it.name })
     }
 
     @Test

@@ -719,10 +719,11 @@ private fun ColumnScope.SearchBody(
             val failed = state.failedSources
             val emptyResultSources = state.emptyResultSources
             val suspectedSources = state.suspectedSearchUnavailableSources
-            // 源过滤条只为有结果的源提供入口，按播放源配置顺序排列（失败源在失败面板中展示）
+            val unplayableSources = state.unplayableSources
+            // 源过滤条只为有可播放结果的源提供入口，按播放源配置顺序排列（失败源在失败面板中展示）
             val sourceOrder = state.sources.withIndex().associate { (index, source) -> source to index }
             val succeededWithMovies = aggregate.groups
-                .filter { !it.failed && it.movies.isNotEmpty() }
+                .filter { !it.failed && it.movies.any { movie -> movie.hasPlayableLines } }
                 .sortedBy { group -> sourceOrder[group.source] ?: Int.MAX_VALUE }
             when {
                 // 全部源失败：明确提示 + 失败列表（含原因与单源重试）
@@ -751,6 +752,7 @@ private fun ColumnScope.SearchBody(
                     SourceResultStatusSummary(
                         emptyResultSources = emptyResultSources,
                         suspectedSources = suspectedSources,
+                        unplayableSources = unplayableSources,
                     )
                     EmptySearchHint(R.string.search_no_results)
                 }
@@ -786,11 +788,14 @@ private fun ColumnScope.SearchBody(
                                 onSelect = onSelectSource,
                             )
                         }
-                        if (emptyResultSources.isNotEmpty() || suspectedSources.isNotEmpty()) {
+                        if (emptyResultSources.isNotEmpty() || suspectedSources.isNotEmpty() ||
+                            unplayableSources.isNotEmpty()
+                        ) {
                             item(key = "source-status", span = { GridItemSpan(maxLineSpan) }) {
                                 SourceResultStatusSummary(
                                     emptyResultSources = emptyResultSources,
                                     suspectedSources = suspectedSources,
+                                    unplayableSources = unplayableSources,
                                 )
                             }
                         }
@@ -930,12 +935,23 @@ private fun FailedSourceRow(
 private fun SourceResultStatusSummary(
     emptyResultSources: List<SourceSearchResult>,
     suspectedSources: List<SourceSearchResult>,
+    unplayableSources: List<SourceSearchResult> = emptyList(),
 ) {
-    if (emptyResultSources.isEmpty() && suspectedSources.isEmpty()) return
+    if (emptyResultSources.isEmpty() && suspectedSources.isEmpty() && unplayableSources.isEmpty()) return
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
+        if (unplayableSources.isNotEmpty()) {
+            Text(
+                text = stringResource(
+                    R.string.search_unplayable_sources,
+                    unplayableSources.joinToString("、") { it.source.name },
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         if (emptyResultSources.isNotEmpty()) {
             Text(
                 text = stringResource(

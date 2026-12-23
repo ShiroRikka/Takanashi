@@ -80,8 +80,9 @@ data class AggregatedMovie(
      */
     val defaultEntry: AggregatedSource
         get() {
-            val detailEntries = sources.filter { it.movie.hasDetail }
-            val candidates = detailEntries.ifEmpty { sources }
+            val playableEntries = sources.filter { it.movie.hasPlayableLines }
+            val detailEntries = playableEntries.filter { it.movie.hasDetail }
+            val candidates = detailEntries.ifEmpty { playableEntries }
             return candidates.reduce { best, candidate ->
                 if (candidate.movie.episodeCount > best.movie.episodeCount) candidate else best
             }
@@ -103,7 +104,9 @@ data class AggregatedMovie(
      */
     fun openEntry(sourceFilter: PlaySource? = null): AggregatedSource {
         if (sourceFilter != null) {
-            sources.firstOrNull { it.source == sourceFilter && it.movie.hasDetail }?.let { return it }
+            sources.firstOrNull {
+                it.source == sourceFilter && it.movie.hasDetail && it.movie.hasPlayableLines
+            }?.let { return it }
         }
         return defaultEntry
     }
@@ -117,7 +120,7 @@ data class AggregatedMovie(
         return MovieOpenTarget(
             entry = entry,
             candidates = sources
-                .filter { it.source != entry.source && it.movie.hasDetail }
+                .filter { it.source != entry.source && it.movie.hasDetail && it.movie.hasPlayableLines }
                 .map { it.toCandidate() },
             posterCandidates = posterCandidates,
         )
@@ -195,6 +198,7 @@ object SearchAggregation {
         orderedGroups.forEach { group ->
             val sourceOrderIndex = orderIndex[group.source] ?: Int.MAX_VALUE
             group.movies.forEach { movie ->
+                if (!movie.hasPlayableLines) return@forEach
                 val normalizedTitle = normalizeTitle(movie.title)
                 if (normalizedTitle.isEmpty()) return@forEach
                 val bucket = buckets.getOrPut(normalizedTitle) { TitleBucket() }

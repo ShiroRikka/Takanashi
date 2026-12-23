@@ -17,34 +17,38 @@ class LineSpeedTestTest {
     // ---- 地址分类 ----
 
     @Test
-    fun sharePageUrlsAreUnsupported() {
-        assertTrue(isUnsupportedLineUrl("https://x.example/share/abc"))
-        assertTrue(isUnsupportedLineUrl("https://x.example/SHARE/abc?x=1"))
-        assertTrue(isUnsupportedLineUrl("https://x.example/share/abc#frag"))
-        assertFalse(isUnsupportedLineUrl("https://x.example/play/abc/index.m3u8"))
+    fun sharePageUrlsAreClassifiedAsShare() {
+        assertTrue(isSharePageLineUrl("https://x.example/share/abc"))
+        assertTrue(isSharePageLineUrl("https://x.example/SHARE/abc?x=1"))
+        assertTrue(isSharePageLineUrl("https://x.example/share/abc#frag"))
+        assertFalse(isSharePageLineUrl("https://x.example/play/abc/index.m3u8"))
+        assertFalse(isSharePageLineUrl("https://cdn.example/video/file.mp4"))
     }
 
     @Test
-    fun directLinkExtensionsAreUnsupportedIgnoringCaseAndQuery() {
+    fun directLinkExtensionsAreDirectMediaIgnoringCaseAndQuery() {
         listOf(".mp4", ".flv", ".mkv", ".webm", ".avi", ".mov", ".m4v").forEach { extension ->
             assertTrue(
-                "expected $extension to be unsupported",
-                isUnsupportedLineUrl("https://cdn.example/video/file${extension.uppercase()}?token=1"),
+                "expected $extension to be direct media",
+                isDirectMediaUrl("https://cdn.example/video/file${extension.uppercase()}?token=1"),
             )
         }
-        assertTrue(isUnsupportedLineUrl("https://cdn.example/a/video.mp4"))
-        assertTrue(isUnsupportedLineUrl("https://cdn.example/a/video.MP4?x=1#frag"))
-        assertFalse(isUnsupportedLineUrl("https://cdn.example/video/file.m3u8?token=.mp4"))
-        assertFalse(isUnsupportedLineUrl("https://cdn.example/video.mp4/index.m3u8"))
-        // 仅主机名以扩展名结尾不算直链，需正常请求预检
-        assertFalse(isUnsupportedLineUrl("https://cdn.mp4"))
-        assertFalse(isUnsupportedLineUrl("https://cdn.mp4?x=1"))
-        assertFalse(isUnsupportedLineUrl("https://cdn.example/play/abc"))
+        assertTrue(isDirectMediaUrl("https://cdn.example/a/video.mp4"))
+        assertTrue(isDirectMediaUrl("https://cdn.example/a/video.MP4?x=1#frag"))
+        assertFalse(isDirectMediaUrl("https://cdn.example/video/file.m3u8?token=.mp4"))
+        assertFalse(isDirectMediaUrl("https://cdn.example/video.mp4/index.m3u8"))
+        // 仅主机名以扩展名结尾不算直链，走 HLS 预检
+        assertFalse(isDirectMediaUrl("https://cdn.mp4"))
+        assertFalse(isDirectMediaUrl("https://cdn.mp4?x=1"))
+        assertFalse(isDirectMediaUrl("https://cdn.example/play/abc"))
+        // /share/ 播放页不是直链媒体（归无法播放线路）
+        assertFalse(isDirectMediaUrl("https://cdn.example/share/video.mp4"))
     }
 
     @Test
-    fun playPageUrlsAreNotClassifiedAsDirectLinks() {
-        assertFalse(isUnsupportedLineUrl("https://cdn.example/play/abc"))
+    fun playPageUrlsAreNotClassifiedAsDirectLinksOrShare() {
+        assertFalse(isDirectMediaUrl("https://cdn.example/play/abc"))
+        assertFalse(isSharePageLineUrl("https://cdn.example/play/abc"))
     }
 
     // ---- m3u8 解析 ----
@@ -323,263 +327,269 @@ class LineSpeedTestTest {
         assertEquals(100, lineSpeedScore(300, 2 * 1024 * 1024, bandwidthBps = null))
     }
 
-    // ---- 最快线路 ----
+    // ---- 最快 URL ----
 
     @Test
-    fun fastestLineIndexRequiresAtLeastTwoSuccesses() {
+    fun fastestLineUrlRequiresAtLeastTwoSuccesses() {
         val results = mapOf(
-            0 to successState(score = 80),
-            1 to LineSpeedState.Failed(SpeedTestFailure.Timeout),
-            2 to LineSpeedState.Unsupported,
+            "u0" to successState(score = 80),
+            "u1" to LineSpeedState.Failed(SpeedTestFailure.Timeout),
+            "u2" to LineSpeedState.Unsupported,
         )
 
-        assertNull(fastestLineIndex(results))
-        assertNull(fastestLineIndex(emptyMap()))
+        assertNull(fastestLineUrl(results))
+        assertNull(fastestLineUrl(emptyMap()))
     }
 
     @Test
-    fun fastestLineIndexPicksHighestScoreThenThroughputThenStartupThenIndex() {
+    fun fastestLineUrlPicksHighestScoreThenThroughputThenStartupThenUrl() {
         val results = mapOf(
-            0 to successState(score = 70, throughput = 1_000, startup = 500),
-            1 to successState(score = 90, throughput = 2_000, startup = 400),
-            2 to successState(score = 90, throughput = 3_000, startup = 400),
-            3 to successState(score = 90, throughput = 3_000, startup = 300),
-            4 to successState(score = 90, throughput = 3_000, startup = 300),
+            "u0" to successState(score = 70, throughput = 1_000, startup = 500),
+            "u1" to successState(score = 90, throughput = 2_000, startup = 400),
+            "u2" to successState(score = 90, throughput = 3_000, startup = 400),
+            "u3" to successState(score = 90, throughput = 3_000, startup = 300),
+            "u4" to successState(score = 90, throughput = 3_000, startup = 300),
         )
 
-        assertEquals(3, fastestLineIndex(results))
+        assertEquals("u3", fastestLineUrl(results))
     }
 
     @Test
-    fun fastestLineIndexTieBreakTable() {
+    fun fastestLineUrlTieBreakTable() {
         data class Case(
             val name: String,
-            val results: Map<Int, LineSpeedState>,
-            val expected: Int?,
+            val results: Map<String, LineSpeedState>,
+            val expected: String?,
         )
 
         val cases = listOf(
             Case(
                 name = "highest score wins regardless of throughput and startup",
                 results = mapOf(
-                    0 to successState(score = 80, throughput = 5_000_000, startup = 100),
-                    1 to successState(score = 90, throughput = 500_000, startup = 900),
+                    "a" to successState(score = 80, throughput = 5_000_000, startup = 100),
+                    "b" to successState(score = 90, throughput = 500_000, startup = 900),
                 ),
-                expected = 1,
+                expected = "b",
             ),
             Case(
                 name = "equal score -> higher throughput wins",
                 results = mapOf(
-                    0 to successState(score = 90, throughput = 2_000_000, startup = 300),
-                    1 to successState(score = 90, throughput = 3_000_000, startup = 800),
+                    "a" to successState(score = 90, throughput = 2_000_000, startup = 300),
+                    "b" to successState(score = 90, throughput = 3_000_000, startup = 800),
                 ),
-                expected = 1,
+                expected = "b",
             ),
             Case(
                 name = "equal score and throughput -> shorter startup wins",
                 results = mapOf(
-                    0 to successState(score = 90, throughput = 3_000_000, startup = 500),
-                    1 to successState(score = 90, throughput = 3_000_000, startup = 200),
+                    "a" to successState(score = 90, throughput = 3_000_000, startup = 500),
+                    "b" to successState(score = 90, throughput = 3_000_000, startup = 200),
                 ),
-                expected = 1,
+                expected = "b",
             ),
             Case(
-                name = "all equal -> smaller original index even when map order is reversed",
+                name = "all equal -> lexicographically smaller URL even when map order is reversed",
                 results = linkedMapOf(
-                    4 to successState(score = 90, throughput = 3_000_000, startup = 300),
-                    2 to successState(score = 90, throughput = 3_000_000, startup = 300),
+                    "u4" to successState(score = 90, throughput = 3_000_000, startup = 300),
+                    "u2" to successState(score = 90, throughput = 3_000_000, startup = 300),
                 ),
-                expected = 2,
+                expected = "u2",
             ),
             Case(
                 name = "failed and unsupported do not participate in selection",
                 results = mapOf(
-                    0 to successState(score = 70),
-                    1 to LineSpeedState.Failed(SpeedTestFailure.Timeout),
-                    2 to LineSpeedState.Unsupported,
-                    3 to successState(score = 85),
+                    "a" to successState(score = 70),
+                    "b" to LineSpeedState.Failed(SpeedTestFailure.Timeout),
+                    "c" to LineSpeedState.Unsupported,
+                    "d" to successState(score = 85),
                 ),
-                expected = 3,
+                expected = "d",
             ),
             Case(
                 name = "zero successes -> null",
                 results = mapOf(
-                    0 to LineSpeedState.Failed(SpeedTestFailure.Unreachable),
-                    1 to LineSpeedState.Unsupported,
+                    "a" to LineSpeedState.Failed(SpeedTestFailure.Unreachable),
+                    "b" to LineSpeedState.Unsupported,
                 ),
                 expected = null,
             ),
             Case(
                 name = "one success -> null",
                 results = mapOf(
-                    0 to successState(score = 100),
-                    1 to LineSpeedState.Failed(SpeedTestFailure.Timeout),
+                    "a" to successState(score = 100),
+                    "b" to LineSpeedState.Failed(SpeedTestFailure.Timeout),
                 ),
                 expected = null,
             ),
         )
 
         cases.forEach { case ->
-            assertEquals(case.name, case.expected, fastestLineIndex(case.results))
+            assertEquals(case.name, case.expected, fastestLineUrl(case.results))
         }
     }
 
-    // ---- 工具条状态派生 ----
+    // ---- 工具条状态派生（按 resolve 后唯一 URL） ----
 
     @Test
     fun toolbarStateShowsStartWhenNoResults() {
         val state = speedTestToolbarState(
-            total = 2,
-            results = mapOf(0 to LineSpeedState.Idle),
+            targetUrls = listOf("u0", "u1"),
+            results = mapOf("u0" to LineSpeedState.Idle),
             testing = false,
             canceled = false,
         )
 
         assertEquals(SpeedTestMainButton.Start, state.mainButton)
         assertEquals(0, state.completed)
-        assertNull(state.fastestIndex)
+        assertEquals(2, state.total)
+        assertNull(state.fastestUrl)
     }
 
     @Test
     fun toolbarStateShowsProgressAndCompletedWhileTesting() {
         val results = mapOf(
-            0 to successState(score = 80),
-            1 to LineSpeedState.Testing(SpeedTestPhase.Sampling),
-            2 to LineSpeedState.Testing(SpeedTestPhase.Preflight),
+            "u0" to successState(score = 80),
+            "u1" to LineSpeedState.Testing(SpeedTestPhase.Sampling),
+            "u2" to LineSpeedState.Testing(SpeedTestPhase.Preflight),
         )
 
-        val state = speedTestToolbarState(total = 3, results = results, testing = true, canceled = false)
+        val state = speedTestToolbarState(
+            targetUrls = listOf("u0", "u1", "u2", "u0"),
+            results = results,
+            testing = true,
+            canceled = false,
+        )
 
         assertEquals(SpeedTestMainButton.Testing(completed = 1, total = 3), state.mainButton)
-        assertNull(state.fastestIndex)
+        assertNull(state.fastestUrl)
     }
 
     @Test
     fun toolbarStateShowsRetestWhenAnyResultAndNotTesting() {
-        val results = mapOf(0 to LineSpeedState.Failed(SpeedTestFailure.Timeout))
+        val results = mapOf("u0" to LineSpeedState.Failed(SpeedTestFailure.Timeout))
 
-        val state = speedTestToolbarState(total = 2, results = results, testing = false, canceled = false)
+        val state = speedTestToolbarState(
+            targetUrls = listOf("u0", "u1"),
+            results = results,
+            testing = false,
+            canceled = false,
+        )
 
         assertEquals(SpeedTestMainButton.Retest, state.mainButton)
-        assertNull(state.fastestIndex)
+        assertNull(state.fastestUrl)
     }
 
     @Test
     fun toolbarStateShowsFastestOnlyWhenRoundFinishedWithTwoSuccesses() {
-        val results = mapOf(0 to successState(score = 80), 1 to successState(score = 90))
+        val results = mapOf("u0" to successState(score = 80), "u1" to successState(score = 90))
+        val urls = listOf("u0", "u1")
 
-        assertNull(speedTestToolbarState(2, results, testing = true, canceled = false).fastestIndex)
-        assertNull(speedTestToolbarState(2, results, testing = false, canceled = true).fastestIndex)
-        assertEquals(1, speedTestToolbarState(2, results, testing = false, canceled = false).fastestIndex)
+        assertNull(speedTestToolbarState(urls, results, testing = true, canceled = false).fastestUrl)
+        assertNull(speedTestToolbarState(urls, results, testing = false, canceled = true).fastestUrl)
+        assertEquals("u1", speedTestToolbarState(urls, results, testing = false, canceled = false).fastestUrl)
     }
 
     @Test
-    fun toolbarStatePickFastestVisibilityAndEnabledTable() {
+    fun toolbarStateFastestTableByTargetUrls() {
         data class Case(
             val name: String,
-            val total: Int,
-            val results: Map<Int, LineSpeedState>,
+            val targetUrls: List<String>,
+            val results: Map<String, LineSpeedState>,
             val testing: Boolean,
             val canceled: Boolean,
-            val selectedLineIndex: Int,
-            val expectedFastest: Int?,
-            val expectedPickEnabled: Boolean,
+            val expectedFastest: String?,
         )
 
-        val twoSuccesses = mapOf(0 to successState(score = 80), 1 to successState(score = 90))
+        val twoSuccesses = mapOf("u0" to successState(score = 80), "u1" to successState(score = 90))
         val cases = listOf(
             Case(
-                name = "two successes and another line selected -> fastest shown and pick enabled",
-                total = 2,
+                name = "two successes and round finished -> fastest URL shown",
+                targetUrls = listOf("u0", "u1"),
                 results = twoSuccesses,
                 testing = false,
                 canceled = false,
-                selectedLineIndex = 0,
-                expectedFastest = 1,
-                expectedPickEnabled = true,
+                expectedFastest = "u1",
             ),
             Case(
-                name = "selected line already fastest -> fastest shown, pick disabled but visible",
-                total = 2,
-                results = twoSuccesses,
-                testing = false,
-                canceled = false,
-                selectedLineIndex = 1,
-                expectedFastest = 1,
-                expectedPickEnabled = false,
-            ),
-            Case(
-                name = "testing round -> no fastest and no pick",
-                total = 2,
+                name = "testing round -> no fastest",
+                targetUrls = listOf("u0", "u1"),
                 results = twoSuccesses,
                 testing = true,
                 canceled = false,
-                selectedLineIndex = 0,
                 expectedFastest = null,
-                expectedPickEnabled = false,
             ),
             Case(
-                name = "canceled round -> no fastest and no pick",
-                total = 2,
+                name = "canceled round -> no fastest",
+                targetUrls = listOf("u0", "u1"),
                 results = twoSuccesses,
                 testing = false,
                 canceled = true,
-                selectedLineIndex = 0,
                 expectedFastest = null,
-                expectedPickEnabled = false,
             ),
             Case(
-                name = "one success -> no fastest and no pick",
-                total = 2,
+                name = "one success -> no fastest",
+                targetUrls = listOf("u0", "u1"),
                 results = mapOf(
-                    0 to successState(score = 80),
-                    1 to LineSpeedState.Failed(SpeedTestFailure.Timeout),
+                    "u0" to successState(score = 80),
+                    "u1" to LineSpeedState.Failed(SpeedTestFailure.Timeout),
                 ),
                 testing = false,
                 canceled = false,
-                selectedLineIndex = 0,
                 expectedFastest = null,
-                expectedPickEnabled = false,
             ),
             Case(
-                name = "zero successes -> no fastest and no pick",
-                total = 2,
+                name = "zero successes -> no fastest",
+                targetUrls = listOf("u0", "u1"),
                 results = mapOf(
-                    0 to LineSpeedState.Unsupported,
-                    1 to LineSpeedState.Failed(SpeedTestFailure.Unreachable),
+                    "u0" to LineSpeedState.Unsupported,
+                    "u1" to LineSpeedState.Failed(SpeedTestFailure.Unreachable),
                 ),
                 testing = false,
                 canceled = false,
-                selectedLineIndex = 0,
                 expectedFastest = null,
-                expectedPickEnabled = false,
             ),
             Case(
-                name = "round not all terminal -> no fastest and no pick",
-                total = 3,
+                name = "round not all terminal -> no fastest",
+                targetUrls = listOf("u0", "u1", "u2"),
                 results = mapOf(
-                    0 to successState(score = 80),
-                    1 to successState(score = 90),
-                    2 to LineSpeedState.Idle,
+                    "u0" to successState(score = 80),
+                    "u1" to successState(score = 90),
+                    "u2" to LineSpeedState.Idle,
                 ),
                 testing = false,
                 canceled = false,
-                selectedLineIndex = 0,
                 expectedFastest = null,
-                expectedPickEnabled = false,
+            ),
+            Case(
+                name = "stale results outside target URLs are ignored",
+                targetUrls = listOf("u0", "u1"),
+                results = mapOf(
+                    "u0" to successState(score = 80),
+                    "u1" to successState(score = 90),
+                    "old" to successState(score = 100),
+                ),
+                testing = false,
+                canceled = false,
+                expectedFastest = "u1",
+            ),
+            Case(
+                name = "duplicate target URLs count once",
+                targetUrls = listOf("u0", "u1", "u0", "u1"),
+                results = twoSuccesses,
+                testing = false,
+                canceled = false,
+                expectedFastest = "u1",
             ),
         )
 
         cases.forEach { case ->
             val state = speedTestToolbarState(
-                total = case.total,
+                targetUrls = case.targetUrls,
                 results = case.results,
                 testing = case.testing,
                 canceled = case.canceled,
-                selectedLineIndex = case.selectedLineIndex,
             )
-            assertEquals(case.name, case.expectedFastest, state.fastestIndex)
-            assertEquals(case.name, case.expectedPickEnabled, state.pickFastestEnabled)
+            assertEquals(case.name, case.expectedFastest, state.fastestUrl)
         }
     }
 

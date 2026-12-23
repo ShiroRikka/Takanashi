@@ -57,10 +57,23 @@ data class SearchUiState(
     val failedSources: List<SourceSearchResult>
         get() = aggregate?.failedGroups.orEmpty()
 
-    /** 成功返回（非失败）但没有任何可播影片的源（"返回 0 条"，见 ADR-0004）。 */
+    /** 成功返回（非失败）但没有任何影片条目（连不可播放条目也没有）的源（"返回 0 条"，见 ADR-0004）。 */
     val emptyResultSources: List<SourceSearchResult>
         get() = aggregate?.groups
             ?.filter { !it.failed && it.movies.isEmpty() }
+            .orEmpty()
+
+    /**
+     * 无法播放的源：成功返回了非空影片列表，但所有条目都只有 `/share/` 播放页线路
+     * （`hasPlayableLines = false`），对方对此查询没有任何可播放影片。
+     * 不参与聚合卡片/默认源/候选源，仅在搜索结果状态摘要中单独标注。
+     */
+    val unplayableSources: List<SourceSearchResult>
+        get() = aggregate?.groups
+            ?.filter { group ->
+                !group.failed && group.movies.isNotEmpty() &&
+                    group.movies.none { it.hasPlayableLines }
+            }
             .orEmpty()
 
     /**
@@ -73,8 +86,9 @@ data class SearchUiState(
             if (normalizedQuery.isEmpty()) return emptyList()
             return aggregate?.groups
                 ?.filter { group ->
-                    !group.failed && group.movies.isNotEmpty() &&
-                        group.movies.none { movie ->
+                    val playableMovies = group.movies.filter { it.hasPlayableLines }
+                    !group.failed && playableMovies.isNotEmpty() &&
+                        playableMovies.none { movie ->
                             SearchAggregation.normalizeTitle(movie.title).contains(normalizedQuery)
                         }
                 }

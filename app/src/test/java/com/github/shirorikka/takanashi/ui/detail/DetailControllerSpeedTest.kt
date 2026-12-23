@@ -31,10 +31,13 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * [DetailController] 线路测速接线与生命周期测试（#137/#140）：启动/渐进刷新/取消/重新测速、
- * selectLine/selectEpisode 保留结果且不重测、open/selectSource（含缓存命中）/retry
- * 取消在途并清空、离开详情路由取消在途并保留已完成（返回仍可见、重开/换片清空）、
- * 测速固定测第 0 集且失败/不支持不影响默认线路、详情缓存、收藏与播放记录。
+ * [DetailController] 线路测速接线与生命周期测试（2026-12-23 全源平铺修订）：
+ * - `open` 并发拉取全部候选源详情；平铺派生可播放线路与无法播放线路；
+ * - 测速对页面内全部可播放线路第 0 集执行，按 resolve 后 URL 去重并共享结果；
+ * - 渐进刷新/取消/重新测速；切源、选线、选集保留结果且不重测；
+ * - 离开详情路由取消在途并保留已完成；重开/换片清空；单源失败可重试；
+ * - 测速失败/不支持不影响详情、默认线路、收藏与播放记录；
+ * - 不再有「选最快」操作，最快以 URL 标记。
  */
 class DetailControllerSpeedTest {
 
@@ -99,8 +102,18 @@ class DetailControllerSpeedTest {
         ),
     )
 
+    private fun candidateB(vodId: String = "b1"): MovieSourceCandidate = MovieSourceCandidate(
+        source = sourceB,
+        vodId = vodId,
+        episodeCount = 1,
+        title = "测试影片",
+        posterUrl = null,
+        year = null,
+        remarks = null,
+    )
+
     @Test
-    fun startSpeedTestReportsProgressiveStatesAndFinalResults() = runTest {
+    fun startSpeedTestReportsProgressiveStatesKeyedByResolvedUrl() = runTest {
         val client = FakeSpeedProbeClient(
             playlists = mapOf(
                 media("https://l1.example/index.m3u8", "s0.ts", "s1.ts"),
@@ -119,41 +132,34 @@ class DetailControllerSpeedTest {
         )
         val controller = controller(baseApi(), client, CoroutineScope(UnconfinedTestDispatcher(testScheduler)))
         controller.open(sourceA, "a1")
-        val seenStates = mutableListOf<LineSpeedState>()
-        controller.startSpeedTest()
 
+        controller.startSpeedTest()
         val running = controller.state.value
         assertTrue(running.speedTestActive)
-        assertEquals(LineSpeedState.Testing(SpeedTestPhase.Preflight), running.lineSpeedResults[0])
-        assertEquals(SpeedTestMainButton.Testing(completed = 0, total = 2), running.speedTestToolbar.mainButton)
+        assertEquals(SpeedTestMainButton.Testing(0, 2), running.speedTestToolbar.mainButton)
 
-        // 线路一先完成：渐进刷新，线路二仍在测
         advanceTimeBy(100)
         runCurrent()
-        seenStates += controller.state.value.lineSpeedResults[0]!!
         val midway = controller.state.value
-        assertTrue(midway.lineSpeedResults[0] is LineSpeedState.Success)
-        assertTrue(midway.lineSpeedResults[1] is LineSpeedState.Testing)
-        assertTrue(midway.speedTestActive)
+        assertTrue(midway.lineSpeedResults["https://l1.example/index.m3u8"] is LineSpeedState.Success)
+        assertTrue(midway.lineSpeedResults["https://l2.example/index.m3u8"] is LineSpeedState.Testing)
 
-        advanceTimeBy(5_000)
+        advanceTimeBy(1_000)
         runCurrent()
         val done = controller.state.value
         assertFalse(done.speedTestActive)
-        val l1 = done.lineSpeedResults[0] as LineSpeedState.Success
-        val l2 = done.lineSpeedResults[1] as LineSpeedState.Success
-        assertEquals(320L, l1.startupMs)
-        assertEquals(1_258_291L, l1.throughputBps)
-        assertEquals(400L, l2.startupMs)
-        assertEquals(2_097_152L, l2.throughputBps)
-        assertTrue(l1.score > 0)
+        val l1 = done.lineSpeedResults["https://l1.example/index.m3u8"] as LineSpeedState.Success
+        val l2 = done.lineSpeedResults["https://l2.example/index.m3u8"] as LineSpeedState.Success
+        assertEquals(320, l1.startupMs)
+        assertEquals(2_097_152, l2.throughputBps)
+        assertEquals(2, done.speedTestToolbar.completed)
+        assertEquals(2, done.speedTestToolbar.total)
+        assertEquals("https://l2.example/index.m3u8", done.speedTestToolbar.fastestUrl)
         assertEquals(SpeedTestMainButton.Retest, done.speedTestToolbar.mainButton)
-        assertEquals(1, done.speedTestToolbar.fastestIndex)
-        assertEquals(1, seenStates.size)
     }
 
     @Test
-    fun cancelKeepsFinishedMarksUnfinishedIdleAndSuppressesFastest() = runTest {
+    fun cancelSpeedTestKeepsCompletedUrlResetsUnfinishedAndHidesFastest() = runTest {
         val client = FakeSpeedProbeClient(
             playlists = mapOf(
                 media("https://l1.example/index.m3u8", "s0.ts"),
@@ -161,7 +167,7 @@ class DetailControllerSpeedTest {
             ),
             probes = mapOf(
                 "https://l1.example/s0.ts" to SegmentProbeResult.Success(200, 2_000_000, 524_288),
-                "https://l2.example/s0.ts" to SegmentProbeResult.Success(200, 2_000_000, 524_288),
+                "https://l2.example/s0.ts" to SegmentProbeResult.Success(200, 1_000_000, 524_288),
             ),
             playlistDelays = mapOf(
                 "https://l1.example/index.m3u8" to 100L,
@@ -170,28 +176,28 @@ class DetailControllerSpeedTest {
         )
         val controller = controller(baseApi(), client, CoroutineScope(UnconfinedTestDispatcher(testScheduler)))
         controller.open(sourceA, "a1")
+
         controller.startSpeedTest()
         advanceTimeBy(100)
         runCurrent()
-        assertTrue(controller.state.value.lineSpeedResults[0] is LineSpeedState.Success)
-
         controller.cancelSpeedTest()
 
         val state = controller.state.value
         assertFalse(state.speedTestActive)
-        assertTrue(state.lineSpeedResults[0] is LineSpeedState.Success)
-        assertEquals(LineSpeedState.Idle, state.lineSpeedResults[1])
+        assertTrue(state.speedTestCanceled)
+        assertTrue(state.lineSpeedResults["https://l1.example/index.m3u8"] is LineSpeedState.Success)
+        assertEquals(LineSpeedState.Idle, state.lineSpeedResults["https://l2.example/index.m3u8"])
+        assertNull(state.speedTestToolbar.fastestUrl)
         assertEquals(SpeedTestMainButton.Retest, state.speedTestToolbar.mainButton)
-        assertNull(state.speedTestToolbar.fastestIndex)
+        assertEquals(1, client.cancelledPlaylistRequests.count { it == "https://l2.example/index.m3u8" })
 
-        // 取消后在途请求不再更新状态
         advanceTimeBy(20_000)
         runCurrent()
-        assertEquals(LineSpeedState.Idle, controller.state.value.lineSpeedResults[1])
+        assertEquals(LineSpeedState.Idle, controller.state.value.lineSpeedResults["https://l2.example/index.m3u8"])
     }
 
     @Test
-    fun retestClearsAllResultsAndRerunsEveryLine() = runTest {
+    fun retestWhileActiveCancelsOldRoundAndStartsFreshRound() = runTest {
         val client = FakeSpeedProbeClient(
             playlists = mapOf(
                 media("https://l1.example/index.m3u8", "s0.ts"),
@@ -203,7 +209,7 @@ class DetailControllerSpeedTest {
             ),
             playlistDelays = mapOf(
                 "https://l1.example/index.m3u8" to 100L,
-                "https://l2.example/index.m3u8" to 1_000L,
+                "https://l2.example/index.m3u8" to 2_000L,
             ),
         )
         val controller = controller(baseApi(), client, CoroutineScope(UnconfinedTestDispatcher(testScheduler)))
@@ -211,16 +217,25 @@ class DetailControllerSpeedTest {
         controller.startSpeedTest()
         advanceTimeBy(100)
         runCurrent()
-        controller.cancelSpeedTest()
-        assertTrue(controller.state.value.lineSpeedResults[0] is LineSpeedState.Success)
+        assertTrue(controller.state.value.lineSpeedResults["https://l1.example/index.m3u8"] is LineSpeedState.Success)
+        assertTrue(controller.state.value.lineSpeedResults["https://l2.example/index.m3u8"] is LineSpeedState.Testing)
 
         controller.retestSpeedTest()
 
         val restarted = controller.state.value
         assertTrue(restarted.speedTestActive)
-        assertEquals(LineSpeedState.Testing(SpeedTestPhase.Preflight), restarted.lineSpeedResults[0])
-        assertEquals(LineSpeedState.Testing(SpeedTestPhase.Preflight), restarted.lineSpeedResults[1])
-        advanceTimeBy(15_000)
+        assertFalse(restarted.speedTestCanceled)
+        assertEquals(
+            LineSpeedState.Testing(SpeedTestPhase.Preflight),
+            restarted.lineSpeedResults["https://l1.example/index.m3u8"],
+        )
+        assertEquals(
+            LineSpeedState.Testing(SpeedTestPhase.Preflight),
+            restarted.lineSpeedResults["https://l2.example/index.m3u8"],
+        )
+        assertEquals(1, client.cancelledPlaylistRequests.count { it == "https://l2.example/index.m3u8" })
+
+        advanceTimeBy(2_500)
         runCurrent()
         val done = controller.state.value
         assertFalse(done.speedTestActive)
@@ -230,693 +245,7 @@ class DetailControllerSpeedTest {
     }
 
     @Test
-    fun selectLineAndSelectEpisodeKeepSpeedResults() = runTest {
-        val client = FakeSpeedProbeClient(
-            playlists = mapOf(
-                media("https://l1.example/index.m3u8", "s0.ts"),
-                media("https://l2.example/index.m3u8", "s0.ts"),
-            ),
-            probes = mapOf(
-                "https://l1.example/s0.ts" to SegmentProbeResult.Success(200, 2_000_000, 524_288),
-                "https://l2.example/s0.ts" to SegmentProbeResult.Success(200, 2_000_000, 524_288),
-            ),
-        )
-        val controller = controller(baseApi(), client, CoroutineScope(UnconfinedTestDispatcher(testScheduler)))
-        controller.open(sourceA, "a1")
-        controller.startSpeedTest()
-        advanceTimeBy(100)
-        runCurrent()
-        val results = controller.state.value.lineSpeedResults
-
-        controller.selectLine(1)
-        controller.selectEpisode(0)
-
-        assertEquals(results, controller.state.value.lineSpeedResults)
-        assertEquals(1, controller.state.value.selectedLineIndex)
-    }
-
-    @Test
-    fun openSelectSourceAndRetryClearSpeedResults() = runTest {
-        val api = ScriptedSourceApi(
-            responses = mapOf(
-                "${sourceA.api}?ac=videolist&ids=a1" to detailJson(
-                    lines = listOf("线路一" to listOf("https://l1.example/index.m3u8")),
-                ),
-                "${sourceB.api}?ac=videolist&ids=b1" to detailJson(
-                    vodId = "b1",
-                    lines = listOf("线路一" to listOf("https://l1.example/index.m3u8")),
-                ),
-            ),
-        )
-        val client = FakeSpeedProbeClient(
-            playlists = mapOf(
-                media("https://l1.example/index.m3u8", "s0.ts"),
-            ),
-            probes = mapOf(
-                "https://l1.example/s0.ts" to SegmentProbeResult.Success(200, 2_000_000, 524_288),
-            ),
-        )
-        val controller = controller(api, client, CoroutineScope(UnconfinedTestDispatcher(testScheduler)))
-        controller.open(
-            sourceA,
-            "a1",
-            candidates = listOf(
-                MovieSourceCandidate(
-                    source = sourceB,
-                    vodId = "b1",
-                    episodeCount = 1,
-                    title = "测试影片",
-                    posterUrl = null,
-                    year = null,
-                    remarks = null,
-                ),
-            ),
-        )
-        controller.startSpeedTest()
-        advanceTimeBy(100)
-        runCurrent()
-        assertTrue(controller.state.value.lineSpeedResults.isNotEmpty())
-
-        // 切换播放源（含缓存命中路径）清空结果
-        controller.selectSource(sourceB, "b1")
-        assertTrue(controller.state.value.lineSpeedResults.isEmpty())
-        controller.startSpeedTest()
-        advanceTimeBy(100)
-        runCurrent()
-        assertTrue(controller.state.value.lineSpeedResults.isNotEmpty())
-        controller.selectSource(sourceA, "a1") // 缓存命中
-        assertTrue(controller.state.value.lineSpeedResults.isEmpty())
-
-        // retry 清空结果
-        controller.startSpeedTest()
-        advanceTimeBy(100)
-        runCurrent()
-        assertTrue(controller.state.value.lineSpeedResults.isNotEmpty())
-        controller.retry()
-        assertTrue(controller.state.value.lineSpeedResults.isEmpty())
-
-        // open 清空结果
-        controller.startSpeedTest()
-        advanceTimeBy(100)
-        runCurrent()
-        assertTrue(controller.state.value.lineSpeedResults.isNotEmpty())
-        controller.open(sourceA, "a1")
-        assertTrue(controller.state.value.lineSpeedResults.isEmpty())
-    }
-
-    @Test
-    fun selectFastestLineSelectsFastestOriginalLineIndex() = runTest {
-        val client = FakeSpeedProbeClient(
-            playlists = mapOf(
-                media("https://l1.example/index.m3u8", "s0.ts"),
-                media("https://l2.example/index.m3u8", "s0.ts"),
-            ),
-            probes = mapOf(
-                "https://l1.example/s0.ts" to SegmentProbeResult.Success(2_500, 102_400, 524_288),
-                "https://l2.example/s0.ts" to SegmentProbeResult.Success(200, 2_097_152, 524_288),
-            ),
-        )
-        val controller = controller(baseApi(), client, CoroutineScope(UnconfinedTestDispatcher(testScheduler)))
-        controller.open(sourceA, "a1")
-        controller.startSpeedTest()
-        advanceTimeBy(100)
-        runCurrent()
-        assertEquals(1, controller.state.value.speedTestToolbar.fastestIndex)
-
-        controller.selectFastestLine()
-
-        assertEquals(1, controller.state.value.selectedLineIndex)
-        // 不自动播放、不改默认线路之外的状态
-        assertFalse(controller.state.value.error)
-    }
-
-    @Test
-    fun selectFastestLineOnlyCallsSelectLineKeepsResultsAndDoesNotChangeDefaultLine() = runTest {
-        val api = ScriptedSourceApi(
-            responses = mapOf(
-                "${sourceA.api}?ac=videolist&ids=a1" to detailJson(
-                    lines = listOf(
-                        "线路一" to listOf(
-                            "https://l1.example/index.m3u8",
-                            "https://l1.example/ep2.m3u8",
-                        ),
-                        "线路二" to listOf(
-                            "https://l2.example/index.m3u8",
-                            "https://l2.example/ep2.m3u8",
-                        ),
-                    ),
-                ),
-            ),
-        )
-        val client = FakeSpeedProbeClient(
-            playlists = mapOf(
-                media("https://l1.example/index.m3u8", "s0.ts"),
-                media("https://l2.example/index.m3u8", "s0.ts"),
-            ),
-            probes = mapOf(
-                "https://l1.example/s0.ts" to SegmentProbeResult.Success(2_500, 102_400, 524_288),
-                "https://l2.example/s0.ts" to SegmentProbeResult.Success(200, 2_097_152, 524_288),
-            ),
-        )
-        val controller = controller(api, client, CoroutineScope(UnconfinedTestDispatcher(testScheduler)))
-        controller.open(sourceA, "a1")
-        // 默认线路为第 0 条，先选中第 2 集
-        controller.selectEpisode(1)
-        controller.startSpeedTest()
-        advanceTimeBy(100)
-        runCurrent()
-        val before = controller.state.value
-        assertEquals(0, before.selectedLineIndex)
-        assertEquals(1, before.selectedEpisodeIndex)
-        assertEquals(1, before.speedTestToolbar.fastestIndex)
-        assertTrue(before.speedTestToolbar.pickFastestEnabled)
-
-        controller.selectFastestLine()
-
-        val after = controller.state.value
-        // 只改选中线路（及同名集），结果与最快保持不变，详情与默认线路不受影响
-        assertEquals(1, after.selectedLineIndex)
-        assertEquals(1, after.selectedEpisodeIndex)
-        assertEquals(before.lineSpeedResults, after.lineSpeedResults)
-        assertEquals(1, after.speedTestToolbar.fastestIndex)
-        assertEquals(before.detail, after.detail)
-        assertEquals(before.selectedSource, after.selectedSource)
-        assertFalse(after.error)
-        assertFalse(after.loading)
-        // 当前选中已是最快：按钮禁用但不隐藏（最快仍存在）
-        assertFalse(after.speedTestToolbar.pickFastestEnabled)
-
-        // 重新打开同一源（缓存命中/重新拉取）默认线路仍按原规则选第 0 条
-        controller.retry()
-        advanceTimeBy(100)
-        runCurrent()
-        assertEquals(0, controller.state.value.selectedLineIndex)
-    }
-
-    @Test
-    fun pickFastestHiddenForFewerThanTwoSuccessesOrCanceled() = runTest {
-        // 1 条成功 + 1 条失败：不显示最快与选最快
-        val oneSuccessApi = ScriptedSourceApi(
-            responses = mapOf(
-                "${sourceA.api}?ac=videolist&ids=a1" to detailJson(
-                    lines = listOf(
-                        "线路一" to listOf("https://l1.example/index.m3u8"),
-                        "线路二" to listOf("https://l2.example/index.m3u8"),
-                    ),
-                ),
-            ),
-        )
-        val oneSuccessClient = FakeSpeedProbeClient(
-            playlists = mapOf(
-                media("https://l1.example/index.m3u8", "s0.ts"),
-                "https://l2.example/index.m3u8" to PlaylistFetchResult.Unreachable,
-            ),
-            probes = mapOf(
-                "https://l1.example/s0.ts" to SegmentProbeResult.Success(200, 2_097_152, 524_288),
-            ),
-        )
-        val one = controller(oneSuccessApi, oneSuccessClient, CoroutineScope(UnconfinedTestDispatcher(testScheduler)))
-        one.open(sourceA, "a1")
-        one.startSpeedTest()
-        advanceTimeBy(100)
-        runCurrent()
-        assertNull(one.state.value.speedTestToolbar.fastestIndex)
-        assertFalse(one.state.value.speedTestToolbar.pickFastestEnabled)
-        assertEquals(SpeedTestMainButton.Retest, one.state.value.speedTestToolbar.mainButton)
-        // 无最快时 selectFastestLine 不改变选中线路
-        one.selectFastestLine()
-        assertEquals(0, one.state.value.selectedLineIndex)
-
-        // 0 条成功：只保留重新测速，不显示最快/选最快
-        val zeroClient = FakeSpeedProbeClient(
-            playlists = mapOf(
-                "https://l1.example/index.m3u8" to PlaylistFetchResult.Unreachable,
-                "https://l2.example/index.m3u8" to PlaylistFetchResult.Unreachable,
-            ),
-        )
-        val zero = controller(baseApi(), zeroClient, CoroutineScope(UnconfinedTestDispatcher(testScheduler)))
-        zero.open(sourceA, "a1")
-        zero.startSpeedTest()
-        advanceTimeBy(100)
-        runCurrent()
-        assertNull(zero.state.value.speedTestToolbar.fastestIndex)
-        assertFalse(zero.state.value.speedTestToolbar.pickFastestEnabled)
-        assertEquals(SpeedTestMainButton.Retest, zero.state.value.speedTestToolbar.mainButton)
-
-        // 取消后即使已有两条成功也不显示最快/选最快
-        val cancelClient = FakeSpeedProbeClient(
-            playlists = mapOf(
-                media("https://l1.example/index.m3u8", "s0.ts"),
-                media("https://l2.example/index.m3u8", "s0.ts"),
-                media("https://l3.example/index.m3u8", "s0.ts"),
-            ),
-            probes = mapOf(
-                "https://l1.example/s0.ts" to SegmentProbeResult.Success(200, 2_097_152, 524_288),
-                "https://l2.example/s0.ts" to SegmentProbeResult.Success(200, 1_048_576, 524_288),
-                "https://l3.example/s0.ts" to SegmentProbeResult.Success(200, 1_048_576, 524_288),
-            ),
-            playlistDelays = mapOf(
-                "https://l1.example/index.m3u8" to 100L,
-                "https://l2.example/index.m3u8" to 100L,
-                "https://l3.example/index.m3u8" to 10_000L,
-            ),
-        )
-        val threeLinesApi = ScriptedSourceApi(
-            responses = mapOf(
-                "${sourceA.api}?ac=videolist&ids=a1" to detailJson(
-                    lines = listOf(
-                        "线路一" to listOf("https://l1.example/index.m3u8"),
-                        "线路二" to listOf("https://l2.example/index.m3u8"),
-                        "线路三" to listOf("https://l3.example/index.m3u8"),
-                    ),
-                ),
-            ),
-        )
-        val canceled = controller(threeLinesApi, cancelClient, CoroutineScope(UnconfinedTestDispatcher(testScheduler)))
-        canceled.open(sourceA, "a1")
-        canceled.startSpeedTest()
-        advanceTimeBy(100)
-        runCurrent()
-        assertTrue(canceled.state.value.lineSpeedResults.values.count { it is LineSpeedState.Success } == 2)
-        canceled.cancelSpeedTest()
-        assertNull(canceled.state.value.speedTestToolbar.fastestIndex)
-        assertFalse(canceled.state.value.speedTestToolbar.pickFastestEnabled)
-    }
-
-    @Test
-    fun leaveRouteCancelsInFlightButKeepsFinishedAndFastest() = runTest {
-        val client = FakeSpeedProbeClient(
-            playlists = mapOf(
-                media("https://l1.example/index.m3u8", "s0.ts"),
-                media("https://l2.example/index.m3u8", "s0.ts"),
-            ),
-            probes = mapOf(
-                "https://l1.example/s0.ts" to SegmentProbeResult.Success(200, 2_000_000, 524_288),
-                "https://l2.example/s0.ts" to SegmentProbeResult.Success(200, 1_048_576, 524_288),
-            ),
-            playlistDelays = mapOf(
-                "https://l1.example/index.m3u8" to 100L,
-                "https://l2.example/index.m3u8" to 10_000L,
-            ),
-        )
-        val controller = controller(baseApi(), client, CoroutineScope(UnconfinedTestDispatcher(testScheduler)))
-        controller.open(sourceA, "a1")
-        controller.startSpeedTest()
-        advanceTimeBy(100)
-        runCurrent()
-
-        controller.cancelSpeedTestOnLeave()
-
-        val interrupted = controller.state.value
-        assertFalse(interrupted.speedTestActive)
-        assertTrue(interrupted.speedTestCanceled)
-        assertTrue(interrupted.lineSpeedResults[0] is LineSpeedState.Success)
-        assertEquals(LineSpeedState.Idle, interrupted.lineSpeedResults[1])
-        assertEquals(SpeedTestMainButton.Retest, interrupted.speedTestToolbar.mainButton)
-        assertNull(interrupted.speedTestToolbar.fastestIndex)
-        assertFalse(interrupted.speedTestToolbar.pickFastestEnabled)
-        assertEquals(1, client.cancelledPlaylistRequests.count { it == "https://l2.example/index.m3u8" })
-        // 在途请求被取消后即使时间继续推进也不会回写结果
-        advanceTimeBy(20_000)
-        runCurrent()
-        assertEquals(interrupted.lineSpeedResults, controller.state.value.lineSpeedResults)
-
-        // 已完成一轮后离开路由：结果与最快保留
-        val finishedClient = FakeSpeedProbeClient(
-            playlists = mapOf(
-                media("https://l1.example/index.m3u8", "s0.ts"),
-                media("https://l2.example/index.m3u8", "s0.ts"),
-            ),
-            probes = mapOf(
-                "https://l1.example/s0.ts" to SegmentProbeResult.Success(200, 2_000_000, 524_288),
-                "https://l2.example/s0.ts" to SegmentProbeResult.Success(200, 1_048_576, 524_288),
-            ),
-        )
-        val other = controller(baseApi(), finishedClient, CoroutineScope(UnconfinedTestDispatcher(testScheduler)))
-        other.open(sourceA, "a1")
-        other.startSpeedTest()
-        advanceTimeBy(100)
-        runCurrent()
-        val beforeLeave = other.state.value.lineSpeedResults
-        assertEquals(0, other.state.value.speedTestToolbar.fastestIndex)
-
-        other.cancelSpeedTestOnLeave()
-
-        val afterFinishedLeave = other.state.value
-        assertEquals(beforeLeave, afterFinishedLeave.lineSpeedResults)
-        assertEquals(0, afterFinishedLeave.speedTestToolbar.fastestIndex)
-        assertFalse(afterFinishedLeave.speedTestCanceled)
-        assertEquals(SpeedTestMainButton.Retest, afterFinishedLeave.speedTestToolbar.mainButton)
-
-        // 离开后重开详情：结果与最快清空
-        other.open(sourceA, "a1")
-        val reopened = other.state.value
-        assertTrue(reopened.lineSpeedResults.isEmpty())
-        assertFalse(reopened.speedTestActive)
-        assertFalse(reopened.speedTestCanceled)
-        assertNull(reopened.speedTestToolbar.fastestIndex)
-        assertEquals(SpeedTestMainButton.Start, reopened.speedTestToolbar.mainButton)
-    }
-
-    @Test
-    fun enteringPlayerCancelsInFlightButKeepsFinishedAndSelectedEpisode() = runTest {
-        val api = ScriptedSourceApi(
-            responses = mapOf(
-                "${sourceA.api}?ac=videolist&ids=a1" to detailJson(
-                    lines = listOf(
-                        "线路一" to listOf(
-                            "https://l1.example/ep0.m3u8",
-                            "https://l1.example/ep1.m3u8",
-                        ),
-                        "线路二" to listOf(
-                            "https://l2.example/ep0.m3u8",
-                            "https://l2.example/ep1.m3u8",
-                        ),
-                    ),
-                ),
-            ),
-        )
-        val client = FakeSpeedProbeClient(
-            playlists = mapOf(
-                media("https://l1.example/ep0.m3u8", "s0.ts"),
-                media("https://l2.example/ep0.m3u8", "s0.ts"),
-            ),
-            probes = mapOf(
-                "https://l1.example/s0.ts" to SegmentProbeResult.Success(200, 2_000_000, 524_288),
-                "https://l2.example/s0.ts" to SegmentProbeResult.Success(200, 2_000_000, 524_288),
-            ),
-            playlistDelays = mapOf(
-                "https://l1.example/ep0.m3u8" to 100L,
-                "https://l2.example/ep0.m3u8" to 2_000L,
-            ),
-        )
-        val controller = controller(api, client, CoroutineScope(UnconfinedTestDispatcher(testScheduler)))
-        controller.open(sourceA, "a1")
-        controller.startSpeedTest()
-        advanceTimeBy(100)
-        runCurrent()
-        assertTrue(controller.state.value.lineSpeedResults[0] is LineSpeedState.Success)
-        assertTrue(controller.state.value.lineSpeedResults[1] is LineSpeedState.Testing)
-
-        // 进入播放页：NavHost 先 selectEpisode 再导航，离开详情路由触发 cancelSpeedTestOnLeave
-        controller.selectEpisode(1)
-        controller.cancelSpeedTestOnLeave()
-
-        val left = controller.state.value
-        assertFalse(left.speedTestActive)
-        assertTrue(left.speedTestCanceled)
-        assertEquals(1, left.selectedEpisodeIndex)
-        assertTrue(left.lineSpeedResults[0] is LineSpeedState.Success)
-        assertEquals(LineSpeedState.Idle, left.lineSpeedResults[1])
-        assertEquals(SpeedTestMainButton.Retest, left.speedTestToolbar.mainButton)
-        assertNull(left.speedTestToolbar.fastestIndex)
-        assertEquals(1, client.cancelledPlaylistRequests.count { it == "https://l2.example/ep0.m3u8" })
-
-        // 在播放页期间无回写；返回同一影片详情结果仍可见且不自动重测
-        advanceTimeBy(2_500)
-        runCurrent()
-        assertEquals(LineSpeedState.Idle, controller.state.value.lineSpeedResults[1])
-        assertEquals(left.lineSpeedResults, controller.state.value.lineSpeedResults)
-        assertEquals(2, client.playlistRequests.size)
-    }
-
-    @Test
-    fun speedTestFailureDoesNotAffectDetailDefaultLineOrCache() = runTest {
-        val api = baseApi()
-        val client = FakeSpeedProbeClient(
-            playlists = mapOf(
-                "https://l1.example/index.m3u8" to PlaylistFetchResult.Unreachable,
-                "https://l2.example/index.m3u8" to PlaylistFetchResult.Success(
-                    "#EXTM3U\n#EXT-X-VERSION:3\n",
-                    "https://l2.example/index.m3u8",
-                ),
-            ),
-        )
-        val controller = controller(api, client, CoroutineScope(UnconfinedTestDispatcher(testScheduler)))
-        controller.open(sourceA, "a1")
-        val before = controller.state.value
-
-        controller.startSpeedTest()
-        advanceTimeBy(100)
-        runCurrent()
-
-        val after = controller.state.value
-        assertEquals(LineSpeedState.Failed(SpeedTestFailure.Unreachable), after.lineSpeedResults[0])
-        assertEquals(LineSpeedState.Unsupported, after.lineSpeedResults[1])
-        assertFalse(after.error)
-        assertFalse(after.loading)
-        assertEquals(before.detail, after.detail)
-        assertEquals(before.selectedLineIndex, after.selectedLineIndex)
-        assertEquals(before.selectedEpisodeIndex, after.selectedEpisodeIndex)
-        assertEquals(SpeedTestMainButton.Retest, after.speedTestToolbar.mainButton)
-        assertNull(after.speedTestToolbar.fastestIndex)
-    }
-
-    @Test
-    fun startSpeedTestOnLineWithShareUrlSendsNoRequest() = runTest {
-        val api = ScriptedSourceApi(
-            responses = mapOf(
-                "${sourceA.api}?ac=videolist&ids=a1" to detailJson(
-                    lines = listOf("线路一" to listOf("https://x.example/share/abc")),
-                ),
-            ),
-        )
-        val client = FakeSpeedProbeClient()
-        val controller = controller(api, client, CoroutineScope(UnconfinedTestDispatcher(testScheduler)))
-        controller.open(sourceA, "a1")
-
-        controller.startSpeedTest()
-        advanceTimeBy(100)
-        runCurrent()
-
-        assertEquals(LineSpeedState.Unsupported, controller.state.value.lineSpeedResults[0])
-        assertTrue(client.playlistRequests.isEmpty())
-        assertTrue(client.probeRequests.isEmpty())
-    }
-
-    @Test
-    fun openNewMovieAndReopenCancelInFlightAndClearResults() = runTest {
-        val api = ScriptedSourceApi(
-            responses = mapOf(
-                "${sourceA.api}?ac=videolist&ids=a1" to detailJson(
-                    lines = listOf(
-                        "线路一" to listOf("https://l1.example/index.m3u8"),
-                        "线路二" to listOf("https://l2.example/index.m3u8"),
-                    ),
-                ),
-                "${sourceA.api}?ac=videolist&ids=a2" to detailJson(
-                    vodId = "a2",
-                    name = "第二部影片",
-                    lines = listOf("新线路" to listOf("https://l3.example/index.m3u8")),
-                ),
-            ),
-        )
-        val client = FakeSpeedProbeClient(
-            playlists = mapOf(
-                media("https://l1.example/index.m3u8", "s0.ts"),
-                media("https://l2.example/index.m3u8", "s0.ts"),
-            ),
-            probes = mapOf(
-                "https://l1.example/s0.ts" to SegmentProbeResult.Success(200, 2_000_000, 524_288),
-                "https://l2.example/s0.ts" to SegmentProbeResult.Success(200, 2_000_000, 524_288),
-            ),
-            playlistDelays = mapOf(
-                "https://l1.example/index.m3u8" to 100L,
-                "https://l2.example/index.m3u8" to 10_000L,
-            ),
-        )
-        val controller = controller(api, client, CoroutineScope(UnconfinedTestDispatcher(testScheduler)))
-        controller.open(sourceA, "a1")
-        controller.startSpeedTest()
-        advanceTimeBy(100)
-        runCurrent()
-        assertTrue(controller.state.value.lineSpeedResults[0] is LineSpeedState.Success)
-        assertTrue(controller.state.value.lineSpeedResults[1] is LineSpeedState.Testing)
-
-        // 打开另一部影片：取消在途测速并清空结果
-        controller.open(sourceA, "a2")
-        val otherMovie = controller.state.value
-        assertFalse(otherMovie.speedTestActive)
-        assertTrue(otherMovie.lineSpeedResults.isEmpty())
-        assertFalse(otherMovie.speedTestCanceled)
-        assertEquals(SpeedTestMainButton.Start, otherMovie.speedTestToolbar.mainButton)
-        assertNull(otherMovie.speedTestToolbar.fastestIndex)
-        assertEquals(1, client.cancelledPlaylistRequests.count { it == "https://l2.example/index.m3u8" })
-
-        // 重开同一影片：同样取消在途测速并清空结果
-        controller.open(sourceA, "a1")
-        controller.startSpeedTest()
-        advanceTimeBy(100)
-        runCurrent()
-        assertTrue(controller.state.value.lineSpeedResults[0] is LineSpeedState.Success)
-        assertTrue(controller.state.value.lineSpeedResults[1] is LineSpeedState.Testing)
-        controller.open(sourceA, "a1")
-        val reopened = controller.state.value
-        assertFalse(reopened.speedTestActive)
-        assertTrue(reopened.lineSpeedResults.isEmpty())
-        assertFalse(reopened.speedTestCanceled)
-        assertEquals(SpeedTestMainButton.Start, reopened.speedTestToolbar.mainButton)
-        assertEquals(2, client.cancelledPlaylistRequests.count { it == "https://l2.example/index.m3u8" })
-
-        advanceTimeBy(20_000)
-        runCurrent()
-        assertTrue(controller.state.value.lineSpeedResults.isEmpty())
-    }
-
-    @Test
-    fun selectSourceCancelsInFlightAndClearsResultsIncludingCacheHit() = runTest {
-        val api = ScriptedSourceApi(
-            responses = mapOf(
-                "${sourceA.api}?ac=videolist&ids=a1" to detailJson(
-                    lines = listOf(
-                        "线路一" to listOf("https://l1.example/index.m3u8"),
-                        "线路二" to listOf("https://l2.example/index.m3u8"),
-                    ),
-                ),
-                "${sourceB.api}?ac=videolist&ids=b1" to detailJson(
-                    vodId = "b1",
-                    name = "源B影片",
-                    lines = listOf(
-                        "线路一" to listOf("https://l3.example/index.m3u8"),
-                        "线路二" to listOf("https://l4.example/index.m3u8"),
-                    ),
-                ),
-            ),
-        )
-        val client = FakeSpeedProbeClient(
-            playlists = mapOf(
-                media("https://l1.example/index.m3u8", "s0.ts"),
-                media("https://l2.example/index.m3u8", "s0.ts"),
-                media("https://l3.example/index.m3u8", "s0.ts"),
-                media("https://l4.example/index.m3u8", "s0.ts"),
-            ),
-            probes = mapOf(
-                "https://l1.example/s0.ts" to SegmentProbeResult.Success(200, 2_000_000, 524_288),
-                "https://l2.example/s0.ts" to SegmentProbeResult.Success(200, 2_000_000, 524_288),
-                "https://l3.example/s0.ts" to SegmentProbeResult.Success(200, 2_000_000, 524_288),
-                "https://l4.example/s0.ts" to SegmentProbeResult.Success(200, 2_000_000, 524_288),
-            ),
-            playlistDelays = mapOf(
-                "https://l2.example/index.m3u8" to 10_000L,
-                "https://l4.example/index.m3u8" to 10_000L,
-            ),
-        )
-        val candidate = MovieSourceCandidate(
-            source = sourceB,
-            vodId = "b1",
-            episodeCount = 2,
-            title = "测试影片",
-            posterUrl = null,
-            year = null,
-            remarks = null,
-        )
-        val controller = controller(api, client, CoroutineScope(UnconfinedTestDispatcher(testScheduler)))
-        controller.open(sourceA, "a1", candidates = listOf(candidate))
-        controller.startSpeedTest()
-        advanceTimeBy(100)
-        runCurrent()
-        assertTrue(controller.state.value.lineSpeedResults[0] is LineSpeedState.Success)
-        assertTrue(controller.state.value.lineSpeedResults[1] is LineSpeedState.Testing)
-
-        // 切换到未缓存源：取消在途测速并清空结果
-        controller.selectSource(sourceB, "b1")
-        val switched = controller.state.value
-        assertEquals(sourceB, switched.selectedSource)
-        assertFalse(switched.speedTestActive)
-        assertTrue(switched.lineSpeedResults.isEmpty())
-        assertFalse(switched.speedTestCanceled)
-        assertEquals(SpeedTestMainButton.Start, switched.speedTestToolbar.mainButton)
-        assertEquals(1, client.cancelledPlaylistRequests.count { it == "https://l2.example/index.m3u8" })
-
-        // 切回已缓存源（缓存命中）：同样取消在途测速并清空结果
-        controller.startSpeedTest()
-        advanceTimeBy(100)
-        runCurrent()
-        assertTrue(controller.state.value.lineSpeedResults[0] is LineSpeedState.Success)
-        assertTrue(controller.state.value.lineSpeedResults[1] is LineSpeedState.Testing)
-        controller.selectSource(sourceA, "a1")
-        val cachedSwitch = controller.state.value
-        assertEquals(sourceA, cachedSwitch.selectedSource)
-        assertFalse(cachedSwitch.speedTestActive)
-        assertTrue(cachedSwitch.lineSpeedResults.isEmpty())
-        assertFalse(cachedSwitch.speedTestCanceled)
-        assertEquals(SpeedTestMainButton.Start, cachedSwitch.speedTestToolbar.mainButton)
-        assertEquals(1, client.cancelledPlaylistRequests.count { it == "https://l4.example/index.m3u8" })
-        assertEquals(1, api.fetchedUrls.count { it == "${sourceA.api}?ac=videolist&ids=a1" })
-
-        advanceTimeBy(20_000)
-        runCurrent()
-        assertTrue(controller.state.value.lineSpeedResults.isEmpty())
-    }
-
-    @Test
-    fun retryCancelsInFlightAndClearsResultsWhileKeepingCachedDetail() = runTest {
-        val api = baseApi()
-        val client = FakeSpeedProbeClient(
-            playlists = mapOf(
-                media("https://l1.example/index.m3u8", "s0.ts"),
-                media("https://l2.example/index.m3u8", "s0.ts"),
-            ),
-            probes = mapOf(
-                "https://l1.example/s0.ts" to SegmentProbeResult.Success(200, 2_000_000, 524_288),
-                "https://l2.example/s0.ts" to SegmentProbeResult.Success(200, 2_000_000, 524_288),
-            ),
-            playlistDelays = mapOf(
-                "https://l1.example/index.m3u8" to 100L,
-                "https://l2.example/index.m3u8" to 10_000L,
-            ),
-        )
-        val controller = controller(api, client, CoroutineScope(UnconfinedTestDispatcher(testScheduler)))
-        controller.open(sourceA, "a1")
-        controller.selectLine(1)
-        controller.startSpeedTest()
-        advanceTimeBy(100)
-        runCurrent()
-        assertTrue(controller.state.value.lineSpeedResults[0] is LineSpeedState.Success)
-        assertTrue(controller.state.value.lineSpeedResults[1] is LineSpeedState.Testing)
-
-        controller.retry()
-
-        val afterRetry = controller.state.value
-        assertFalse(afterRetry.speedTestActive)
-        assertTrue(afterRetry.lineSpeedResults.isEmpty())
-        assertFalse(afterRetry.speedTestCanceled)
-        assertFalse(afterRetry.error)
-        assertEquals(SpeedTestMainButton.Start, afterRetry.speedTestToolbar.mainButton)
-        assertEquals(0, afterRetry.selectedLineIndex)
-        assertEquals("a1", afterRetry.selectedVodId)
-        assertEquals(2, api.fetchedUrls.count { it == "${sourceA.api}?ac=videolist&ids=a1" })
-        assertEquals(1, client.cancelledPlaylistRequests.count { it == "https://l2.example/index.m3u8" })
-
-        advanceTimeBy(20_000)
-        runCurrent()
-        assertTrue(controller.state.value.lineSpeedResults.isEmpty())
-    }
-
-    @Test
-    fun retryWithoutCachedDetailKeepsSpeedResultsCleared() = runTest {
-        val api = ScriptedSourceApi(responses = emptyMap())
-        val controller = controller(
-            api,
-            FakeSpeedProbeClient(),
-            CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
-        )
-        controller.open(sourceA, "a1")
-        assertTrue(controller.state.value.error)
-
-        controller.retry()
-
-        val state = controller.state.value
-        assertTrue(state.error)
-        assertNull(state.detail)
-        assertTrue(state.lineSpeedResults.isEmpty())
-        assertFalse(state.speedTestActive)
-        assertFalse(state.speedTestCanceled)
-        assertEquals(SpeedTestMainButton.Start, state.speedTestToolbar.mainButton)
-    }
-
-    @Test
-    fun selectLineAndEpisodeDuringActiveSpeedTestKeepResultsAndDoNotRetest() = runTest {
+    fun selectLineAndEpisodeKeepResultsAndDoNotRetest() = runTest {
         val api = ScriptedSourceApi(
             responses = mapOf(
                 "${sourceA.api}?ac=videolist&ids=a1" to detailJson(
@@ -953,8 +282,8 @@ class DetailControllerSpeedTest {
         advanceTimeBy(100)
         runCurrent()
         val before = controller.state.value.lineSpeedResults
-        assertTrue(before[0] is LineSpeedState.Success)
-        assertTrue(before[1] is LineSpeedState.Testing)
+        assertTrue(before["https://l1.example/ep0.m3u8"] is LineSpeedState.Success)
+        assertTrue(before["https://l2.example/ep0.m3u8"] is LineSpeedState.Testing)
         val requestsBefore = client.playlistRequests.toList()
 
         controller.selectLine(1)
@@ -972,70 +301,174 @@ class DetailControllerSpeedTest {
         val done = controller.state.value
         assertEquals(1, done.selectedLineIndex)
         assertEquals(1, done.selectedEpisodeIndex)
-        assertTrue(done.lineSpeedResults[0] is LineSpeedState.Success)
-        assertTrue(done.lineSpeedResults[1] is LineSpeedState.Success)
+        assertTrue(done.lineSpeedResults.values.all { it is LineSpeedState.Success })
         assertFalse(done.speedTestActive)
         assertEquals(requestsBefore, client.playlistRequests)
+        // 测速固定测第 0 集，与当前选集无关
+        assertEquals(
+            setOf("https://l1.example/ep0.m3u8", "https://l2.example/ep0.m3u8"),
+            client.playlistRequests.toSet(),
+        )
     }
 
     @Test
-    fun speedTestAlwaysMeasuresEpisodeZeroRegardlessOfSelectedLineOrEpisode() = runTest {
+    fun duplicateResolvedUrlsShareOneProbeAndOneResult() = runTest {
+        // gsyun (/play/<id>) 与 gsm3u8 (/play/<id>/index.m3u8) resolve 后同址，只测一次。
         val api = ScriptedSourceApi(
             responses = mapOf(
                 "${sourceA.api}?ac=videolist&ids=a1" to detailJson(
                     lines = listOf(
-                        "线路一" to listOf(
-                            "https://l1.example/ep0.m3u8",
-                            "https://l1.example/ep1.m3u8",
-                        ),
-                        "线路二" to listOf(
-                            "https://l2.example/ep0.m3u8",
-                            "https://l2.example/ep1.m3u8",
-                        ),
+                        "gsyun" to listOf("https://v.example/play/abc"),
+                        "gsm3u8" to listOf("https://v.example/play/abc/index.m3u8"),
                     ),
                 ),
             ),
         )
         val client = FakeSpeedProbeClient(
             playlists = mapOf(
-                media("https://l1.example/ep0.m3u8", "s0.ts"),
-                media("https://l2.example/ep0.m3u8", "s0.ts"),
+                media("https://v.example/play/abc/index.m3u8", "s0.ts"),
             ),
             probes = mapOf(
-                "https://l1.example/s0.ts" to SegmentProbeResult.Success(200, 2_000_000, 524_288),
-                "https://l2.example/s0.ts" to SegmentProbeResult.Success(200, 2_000_000, 524_288),
+                "https://v.example/play/abc/s0.ts" to SegmentProbeResult.Success(200, 2_000_000, 524_288),
             ),
         )
         val controller = controller(api, client, CoroutineScope(UnconfinedTestDispatcher(testScheduler)))
         controller.open(sourceA, "a1")
-        controller.selectLine(1)
-        controller.selectEpisode(1)
+
+        val state = controller.state.value
+        assertEquals(2, state.playableLines.size)
+        assertEquals(listOf("https://v.example/play/abc/index.m3u8"), state.speedTestUrls)
 
         controller.startSpeedTest()
         advanceTimeBy(100)
         runCurrent()
 
+        assertEquals(1, client.playlistRequests.size)
         val done = controller.state.value
-        assertEquals(1, done.selectedLineIndex)
-        assertEquals(1, done.selectedEpisodeIndex)
-        assertTrue(done.lineSpeedResults.values.all { it is LineSpeedState.Success })
-        assertEquals(
-            setOf("https://l1.example/ep0.m3u8", "https://l2.example/ep0.m3u8"),
-            client.playlistRequests.toSet(),
-        )
-        assertEquals(2, client.playlistRequests.size)
-        assertTrue(client.playlistRequests.none { it.contains("ep1") })
-
-        // 测完后再切换选集/线路：保留结果且不重测
-        val results = done.lineSpeedResults
-        controller.selectEpisode(0)
-        controller.selectLine(0)
-        assertEquals(results, controller.state.value.lineSpeedResults)
-        assertEquals(2, client.playlistRequests.size)
+        assertEquals(1, done.speedTestToolbar.total)
+        assertEquals(1, done.speedTestToolbar.completed)
+        assertTrue(done.lineSpeedResults["https://v.example/play/abc/index.m3u8"] is LineSpeedState.Success)
+        // 两行都映射到同一 URL，共享同一个结果
+        assertTrue(done.playableLines.all { it.resolvedUrl == "https://v.example/play/abc/index.m3u8" })
     }
 
     @Test
-    fun retestWhileActiveCancelsOldRoundAndStartsFreshRound() = runTest {
+    fun speedTestMeasuresAllPlayableLinesAcrossSources() = runTest {
+        val api = ScriptedSourceApi(
+            responses = mapOf(
+                "${sourceA.api}?ac=videolist&ids=a1" to detailJson(
+                    lines = listOf("A线路一" to listOf("https://l1.example/index.m3u8")),
+                ),
+                "${sourceB.api}?ac=videolist&ids=b1" to detailJson(
+                    vodId = "b1",
+                    name = "源B影片",
+                    lines = listOf(
+                        "B线路一" to listOf("https://l3.example/index.m3u8"),
+                        "B线路二" to listOf("https://l4.example/index.m3u8"),
+                    ),
+                ),
+            ),
+        )
+        val client = FakeSpeedProbeClient(
+            playlists = mapOf(
+                media("https://l1.example/index.m3u8", "s0.ts"),
+                media("https://l3.example/index.m3u8", "s0.ts"),
+                media("https://l4.example/index.m3u8", "s0.ts"),
+            ),
+            probes = mapOf(
+                "https://l1.example/s0.ts" to SegmentProbeResult.Success(200, 2_000_000, 524_288),
+                "https://l3.example/s0.ts" to SegmentProbeResult.Success(200, 1_000_000, 524_288),
+                "https://l4.example/s0.ts" to SegmentProbeResult.Success(200, 500_000, 524_288),
+            ),
+        )
+        val controller = controller(api, client, CoroutineScope(UnconfinedTestDispatcher(testScheduler)))
+        controller.open(sourceA, "a1", candidates = listOf(candidateB()))
+
+        val opened = controller.state.value
+        assertEquals(3, opened.playableLines.size)
+        assertEquals(listOf("源A · A线路一", "源B · B线路一", "源B · B线路二"), opened.playableLines.map { it.displayName })
+        assertEquals(3, opened.speedTestUrls.size)
+
+        controller.startSpeedTest()
+        advanceTimeBy(100)
+        runCurrent()
+
+        assertEquals(3, client.playlistRequests.size)
+        val done = controller.state.value
+        assertEquals(3, done.speedTestToolbar.completed)
+        assertTrue(done.lineSpeedResults.values.all { it is LineSpeedState.Success })
+        assertEquals("https://l1.example/index.m3u8", done.speedTestToolbar.fastestUrl)
+
+        // 点击平铺线路行切到源B并选中对应线路（不重测、不丢结果）
+        val bLine = done.playableLines.first { it.option.source == sourceB && it.lineIndex == 1 }
+        controller.selectLine(bLine.option, bLine.lineIndex)
+        val switched = controller.state.value
+        assertEquals(sourceB, switched.selectedSource)
+        assertEquals("b1", switched.selectedVodId)
+        assertEquals(1, switched.selectedLineIndex)
+        assertEquals(done.lineSpeedResults, switched.lineSpeedResults)
+        assertEquals(3, client.playlistRequests.size)
+    }
+
+    @Test
+    fun openingDetailLoadsAllCandidateSourceDetailsAndFailedSourceCanBeRetried() = runTest {
+        val responses = mutableMapOf(
+            "${sourceA.api}?ac=videolist&ids=a1" to detailJson(
+                lines = listOf("A线路一" to listOf("https://l1.example/index.m3u8")),
+            ),
+        )
+        val api = object : com.github.shirorikka.takanashi.data.source.SourceApi {
+            override suspend fun fetch(url: String): String =
+                responses[url] ?: throw IllegalStateException("No scripted response for URL: $url")
+        }
+        val controller = DetailController(
+            repository = DetailRepository(api),
+            speedTestRunner = LineSpeedTestRunner(FakeSpeedProbeClient()),
+            scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
+        )
+        controller.open(sourceA, "a1", candidates = listOf(candidateB()))
+
+        val state = controller.state.value
+        assertEquals(1, state.playableLines.size)
+        val optionB = state.sources.first { it.source == sourceB }
+        assertTrue(state.sourceState(optionB) is SourceDetailState.Failed)
+        assertFalse(state.error) // 当前选中（主源）已加载，不因候选源失败而整页报错
+
+        // 点击失败源 chip：选中并重试（仍失败保持 Failed）
+        controller.selectSource(sourceB, "b1")
+        val afterSelect = controller.state.value
+        assertEquals(sourceB, afterSelect.selectedSource)
+        assertTrue(afterSelect.error)
+
+        // 让源B成功后再点击重试
+        responses["${sourceB.api}?ac=videolist&ids=b1"] = detailJson(
+            vodId = "b1",
+            name = "源B影片",
+            lines = listOf("B线路一" to listOf("https://l3.example/index.m3u8")),
+        )
+        controller.retry()
+
+        val recovered = controller.state.value
+        assertFalse(recovered.error)
+        assertEquals("源B影片", recovered.detail?.title)
+        assertEquals(2, recovered.playableLines.size)
+        assertEquals(listOf("源A · A线路一", "源B · B线路一"), recovered.playableLines.map { it.displayName })
+    }
+
+    @Test
+    fun switchingSourceAndRetryKeepSpeedResults() = runTest {
+        val api = ScriptedSourceApi(
+            responses = mapOf(
+                "${sourceA.api}?ac=videolist&ids=a1" to detailJson(
+                    lines = listOf("线路一" to listOf("https://l1.example/index.m3u8")),
+                ),
+                "${sourceB.api}?ac=videolist&ids=b1" to detailJson(
+                    vodId = "b1",
+                    name = "源B影片",
+                    lines = listOf("线路一" to listOf("https://l2.example/index.m3u8")),
+                ),
+            ),
+        )
         val client = FakeSpeedProbeClient(
             playlists = mapOf(
                 media("https://l1.example/index.m3u8", "s0.ts"),
@@ -1045,39 +478,118 @@ class DetailControllerSpeedTest {
                 "https://l1.example/s0.ts" to SegmentProbeResult.Success(200, 2_000_000, 524_288),
                 "https://l2.example/s0.ts" to SegmentProbeResult.Success(200, 2_000_000, 524_288),
             ),
-            playlistDelays = mapOf(
-                "https://l1.example/index.m3u8" to 100L,
-                "https://l2.example/index.m3u8" to 2_000L,
-            ),
         )
-        val controller = controller(baseApi(), client, CoroutineScope(UnconfinedTestDispatcher(testScheduler)))
-        controller.open(sourceA, "a1")
+        val controller = controller(api, client, CoroutineScope(UnconfinedTestDispatcher(testScheduler)))
+        controller.open(sourceA, "a1", candidates = listOf(candidateB()))
         controller.startSpeedTest()
-        advanceTimeBy(100)
+        advanceTimeBy(1_000)
         runCurrent()
-        assertTrue(controller.state.value.lineSpeedResults[0] is LineSpeedState.Success)
-        assertTrue(controller.state.value.lineSpeedResults[1] is LineSpeedState.Testing)
+        val results = controller.state.value.lineSpeedResults
+        assertTrue(results.isNotEmpty())
 
-        controller.retestSpeedTest()
+        controller.selectSource(sourceB, "b1")
+        val switched = controller.state.value
+        assertEquals(sourceB, switched.selectedSource)
+        assertEquals(results, switched.lineSpeedResults)
 
-        val restarted = controller.state.value
-        assertTrue(restarted.speedTestActive)
-        assertFalse(restarted.speedTestCanceled)
-        assertEquals(LineSpeedState.Testing(SpeedTestPhase.Preflight), restarted.lineSpeedResults[0])
-        assertEquals(LineSpeedState.Testing(SpeedTestPhase.Preflight), restarted.lineSpeedResults[1])
-        assertEquals(1, client.cancelledPlaylistRequests.count { it == "https://l2.example/index.m3u8" })
-
-        advanceTimeBy(2_500)
+        controller.retry()
+        advanceTimeBy(1_000)
         runCurrent()
-        val done = controller.state.value
-        assertFalse(done.speedTestActive)
-        assertTrue(done.lineSpeedResults.values.all { it is LineSpeedState.Success })
-        assertEquals(2, client.playlistRequests.count { it == "https://l1.example/index.m3u8" })
-        assertEquals(2, client.playlistRequests.count { it == "https://l2.example/index.m3u8" })
+        assertEquals(results, controller.state.value.lineSpeedResults)
     }
 
     @Test
-    fun afterLeaveOpeningAnotherMovieOrReopeningClearsKeptResults() = runTest {
+    fun shareLinesAreUnplayableFoldedAndNotTested() = runTest {
+        val api = ScriptedSourceApi(
+            responses = mapOf(
+                "${sourceA.api}?ac=videolist&ids=a1" to detailJson(
+                    lines = listOf(
+                        "dytt" to listOf("https://x.example/share/abc"),
+                        "线路二" to listOf("https://l1.example/index.m3u8"),
+                    ),
+                ),
+            ),
+        )
+        val client = FakeSpeedProbeClient(
+            playlists = mapOf(media("https://l1.example/index.m3u8", "s0.ts")),
+            probes = mapOf(
+                "https://l1.example/s0.ts" to SegmentProbeResult.Success(200, 2_000_000, 524_288),
+            ),
+        )
+        val controller = controller(api, client, CoroutineScope(UnconfinedTestDispatcher(testScheduler)))
+        controller.open(sourceA, "a1")
+
+        val state = controller.state.value
+        assertEquals(1, state.selectedLineIndex) // 默认线路跳过无法播放线路
+        assertEquals(listOf("线路二"), state.playableLines.map { it.line.name })
+        assertEquals(listOf("dytt"), state.unplayableLines.map { it.line.name })
+
+        controller.startSpeedTest()
+        advanceTimeBy(100)
+        runCurrent()
+
+        assertEquals(listOf("https://l1.example/index.m3u8"), client.playlistRequests)
+        assertTrue(client.playlistRequests.none { it.contains("/share/") })
+        assertEquals(setOf("https://l1.example/index.m3u8"), controller.state.value.lineSpeedResults.keys)
+    }
+
+    @Test
+    fun detailWithOnlyShareLinesHasNoPlayableLineOrDefaultSelection() = runTest {
+        val api = ScriptedSourceApi(
+            responses = mapOf(
+                "${sourceA.api}?ac=videolist&ids=a1" to detailJson(
+                    lines = listOf("云播线路" to listOf("https://x.example/share/abc")),
+                ),
+            ),
+        )
+        val controller = controller(api, FakeSpeedProbeClient(), CoroutineScope(UnconfinedTestDispatcher(testScheduler)))
+        controller.open(sourceA, "a1")
+
+        val state = controller.state.value
+        assertFalse(state.loading)
+        assertTrue(state.playableLines.isEmpty())
+        assertEquals(1, state.unplayableLines.size)
+        assertNull(state.selectedLine)
+        assertNull(state.selectedEpisodeIndex)
+        assertTrue(state.speedTestUrls.isEmpty())
+
+        controller.startSpeedTest()
+        assertFalse(controller.state.value.speedTestActive)
+        assertTrue(controller.state.value.lineSpeedResults.isEmpty())
+    }
+
+    @Test
+    fun directMediaLineIsProbedOnceWithRangeAndScored() = runTest {
+        val api = ScriptedSourceApi(
+            responses = mapOf(
+                "${sourceA.api}?ac=videolist&ids=a1" to detailJson(
+                    lines = listOf("直链" to listOf("https://cdn.example/video.mp4")),
+                ),
+            ),
+        )
+        val client = FakeSpeedProbeClient(
+            probes = mapOf(
+                "https://cdn.example/video.mp4" to SegmentProbeResult.Success(250, 3_000_000, 524_288),
+            ),
+        )
+        val controller = controller(api, client, CoroutineScope(UnconfinedTestDispatcher(testScheduler)))
+        controller.open(sourceA, "a1")
+
+        controller.startSpeedTest()
+        advanceTimeBy(100)
+        runCurrent()
+
+        assertEquals(0, client.playlistRequests.size)
+        assertEquals(1, client.probeRequests.size)
+        assertEquals("https://cdn.example/video.mp4", client.probeRequests.single().first)
+        val success = controller.state.value.lineSpeedResults["https://cdn.example/video.mp4"] as LineSpeedState.Success
+        assertEquals(250, success.startupMs)
+        assertEquals(3_000_000, success.throughputBps)
+        assertNull(success.bandwidthBps)
+    }
+
+    @Test
+    fun leaveDetailCancelsInFlightKeepsCompletedAndReopenClears() = runTest {
         val api = ScriptedSourceApi(
             responses = mapOf(
                 "${sourceA.api}?ac=videolist&ids=a1" to detailJson(
@@ -1097,58 +609,49 @@ class DetailControllerSpeedTest {
             playlists = mapOf(
                 media("https://l1.example/index.m3u8", "s0.ts"),
                 media("https://l2.example/index.m3u8", "s0.ts"),
+                media("https://l3.example/index.m3u8", "s0.ts"),
             ),
             probes = mapOf(
                 "https://l1.example/s0.ts" to SegmentProbeResult.Success(200, 2_000_000, 524_288),
-                "https://l2.example/s0.ts" to SegmentProbeResult.Success(200, 1_048_576, 524_288),
+                "https://l2.example/s0.ts" to SegmentProbeResult.Success(200, 2_000_000, 524_288),
+                "https://l3.example/s0.ts" to SegmentProbeResult.Success(200, 2_000_000, 524_288),
             ),
+            playlistDelays = mapOf("https://l2.example/index.m3u8" to 10_000L),
         )
         val controller = controller(api, client, CoroutineScope(UnconfinedTestDispatcher(testScheduler)))
         controller.open(sourceA, "a1")
         controller.startSpeedTest()
         advanceTimeBy(100)
         runCurrent()
-        val finished = controller.state.value.lineSpeedResults
-        assertTrue(finished.isNotEmpty())
+        assertTrue(controller.state.value.lineSpeedResults["https://l1.example/index.m3u8"] is LineSpeedState.Success)
+        assertTrue(controller.state.value.lineSpeedResults["https://l2.example/index.m3u8"] is LineSpeedState.Testing)
 
-        // 完成一轮后离开并返回同一影片：结果保留、主按钮为重新测速
         controller.cancelSpeedTestOnLeave()
-        assertEquals(finished, controller.state.value.lineSpeedResults)
-        assertEquals(SpeedTestMainButton.Retest, controller.state.value.speedTestToolbar.mainButton)
 
-        // 打开另一部影片：清空结果
+        val left = controller.state.value
+        assertFalse(left.speedTestActive)
+        assertTrue(left.lineSpeedResults["https://l1.example/index.m3u8"] is LineSpeedState.Success)
+        assertEquals(LineSpeedState.Idle, left.lineSpeedResults["https://l2.example/index.m3u8"])
+        assertNull(left.speedTestToolbar.fastestUrl)
+        assertEquals(SpeedTestMainButton.Retest, left.speedTestToolbar.mainButton)
+        val kept = left.lineSpeedResults
+
+        // 返回同一影片：已完成结果保留（不重新拉详情）
+        controller.cancelSpeedTestOnLeave()
+        assertEquals(kept, controller.state.value.lineSpeedResults)
+
+        // 打开另一部影片：清空测速结果并重新开始
         controller.open(sourceA, "a2")
         val other = controller.state.value
         assertTrue(other.lineSpeedResults.isEmpty())
         assertFalse(other.speedTestActive)
         assertFalse(other.speedTestCanceled)
         assertEquals(SpeedTestMainButton.Start, other.speedTestToolbar.mainButton)
-
-        // 重开同一影片详情：同样清空，不恢复上次结果
-        controller.open(sourceA, "a1")
-        controller.startSpeedTest()
-        advanceTimeBy(100)
-        runCurrent()
-        assertTrue(controller.state.value.lineSpeedResults.isNotEmpty())
-        controller.cancelSpeedTestOnLeave()
-        controller.open(sourceA, "a1")
-        assertTrue(controller.state.value.lineSpeedResults.isEmpty())
-        assertFalse(controller.state.value.speedTestActive)
-        assertFalse(controller.state.value.speedTestCanceled)
-        assertEquals(SpeedTestMainButton.Start, controller.state.value.speedTestToolbar.mainButton)
+        assertTrue(other.playableLines.all { it.option.vodId == "a2" })
     }
 
     @Test
-    fun speedTestFailureAndUnsupportedKeepDefaultLineDetailCacheFavoritesAndPlaybackRecords() = runTest {
-        val candidateB = MovieSourceCandidate(
-            source = sourceB,
-            vodId = "b1",
-            episodeCount = 1,
-            title = "测试影片",
-            posterUrl = null,
-            year = null,
-            remarks = null,
-        )
+    fun speedTestFailureAndUnsupportedKeepDetailFavoritesAndPlaybackRecords() = runTest {
         val api = ScriptedSourceApi(
             responses = mapOf(
                 "${sourceA.api}?ac=videolist&ids=a1" to detailJson(
@@ -1157,17 +660,10 @@ class DetailControllerSpeedTest {
                         "线路二" to listOf("https://l1.example/index.m3u8"),
                     ),
                 ),
-                "${sourceB.api}?ac=videolist&ids=b1" to detailJson(
-                    vodId = "b1",
-                    name = "源B影片",
-                    lines = listOf("线路一" to listOf("https://l3.example/index.m3u8")),
-                ),
             ),
         )
         val client = FakeSpeedProbeClient(
-            playlists = mapOf(
-                "https://l1.example/index.m3u8" to PlaylistFetchResult.Unreachable,
-            ),
+            playlists = mapOf("https://l1.example/index.m3u8" to PlaylistFetchResult.Unreachable),
         )
         val favorite = Favorite(ruleId = sourceA.ruleId, vodId = "a1", title = "测试影片", savedAtMillis = 10L)
         val record = PlayRecord(
@@ -1196,7 +692,7 @@ class DetailControllerSpeedTest {
         )
         historyController.start()
         val controller = controller(api, client, CoroutineScope(UnconfinedTestDispatcher(testScheduler)))
-        controller.open(sourceA, "a1", candidates = listOf(candidateB))
+        controller.open(sourceA, "a1")
         val before = controller.state.value
         assertEquals(1, before.selectedLineIndex)
         assertEquals(0, before.selectedEpisodeIndex)
@@ -1206,33 +702,31 @@ class DetailControllerSpeedTest {
         runCurrent()
 
         val after = controller.state.value
-        assertEquals(LineSpeedState.Unsupported, after.lineSpeedResults[0])
-        assertEquals(LineSpeedState.Failed(SpeedTestFailure.Unreachable), after.lineSpeedResults[1])
+        assertEquals(
+            LineSpeedState.Failed(SpeedTestFailure.Unreachable),
+            after.lineSpeedResults["https://l1.example/index.m3u8"],
+        )
         assertTrue(client.playlistRequests.none { it.contains("/share/") })
         assertFalse(after.error)
         assertFalse(after.loading)
         assertEquals(before.detail, after.detail)
         assertEquals(before.selectedLineIndex, after.selectedLineIndex)
         assertEquals(before.selectedEpisodeIndex, after.selectedEpisodeIndex)
-        assertNull(after.speedTestToolbar.fastestIndex)
+        assertNull(after.speedTestToolbar.fastestUrl)
         assertEquals(listOf(favorite), favoritesController.favorites.value)
         assertEquals(listOf(record), historyController.records.value)
         assertEquals(beforeUserData, store.read())
-
-        // 详情缓存未受影响：切到候选源再切回主源走缓存命中，不重新拉取主源详情
-        controller.selectSource(sourceB, "b1")
-        controller.selectSource(sourceA, "a1")
-        assertEquals(1, api.fetchedUrls.count { it == "${sourceA.api}?ac=videolist&ids=a1" })
-        assertEquals(before.detail, controller.state.value.detail)
-        assertEquals(1, controller.state.value.selectedLineIndex)
     }
 
     @Test
-    fun probeSegmentExceptionFailsLineAndFinishesRound() = runTest {
+    fun probeExceptionFailsLineAndFinishesRound() = runTest {
         val client = FakeSpeedProbeClient(
             playlists = mapOf(
-                media("https://l1.example/index.m3u8", "s0.ts", "s1.ts"),
-                media("https://l2.example/index.m3u8", "s0.ts", "s1.ts"),
+                media("https://l1.example/index.m3u8", "s0.ts"),
+                media("https://l2.example/index.m3u8", "s0.ts"),
+            ),
+            probes = mapOf(
+                "https://l2.example/s0.ts" to SegmentProbeResult.Success(200, 2_000_000, 524_288),
             ),
             probeFailures = mapOf("https://l1.example/s0.ts" to IllegalStateException("probe exploded")),
         )
@@ -1244,14 +738,17 @@ class DetailControllerSpeedTest {
 
         val state = controller.state.value
         assertFalse(state.speedTestActive)
-        assertEquals(LineSpeedState.Failed(SpeedTestFailure.Unreachable), state.lineSpeedResults[0])
-        assertEquals(LineSpeedState.Failed(SpeedTestFailure.Unreachable), state.lineSpeedResults[1])
+        assertEquals(
+            LineSpeedState.Failed(SpeedTestFailure.Unreachable),
+            state.lineSpeedResults["https://l1.example/index.m3u8"],
+        )
+        assertTrue(state.lineSpeedResults["https://l2.example/index.m3u8"] is LineSpeedState.Success)
         assertFalse(state.lineSpeedResults.values.any { it is LineSpeedState.Testing })
         assertEquals(SpeedTestMainButton.Retest, state.speedTestToolbar.mainButton)
     }
 
     @Test
-    fun unexpectedRunnerFailureEndsRoundAndFailsTestingLines() = runTest {
+    fun unexpectedRunnerFailureEndsRoundAndFailsTestingUrls() = runTest {
         val throwingRunner = object : LineSpeedTestRunner(FakeSpeedProbeClient()) {
             override suspend fun run(
                 urls: List<String>,
@@ -1273,8 +770,11 @@ class DetailControllerSpeedTest {
 
         val state = controller.state.value
         assertFalse(state.speedTestActive)
-        assertEquals(LineSpeedState.Failed(SpeedTestFailure.Unreachable), state.lineSpeedResults[0])
-        assertEquals(LineSpeedState.Idle, state.lineSpeedResults[1])
+        assertEquals(
+            LineSpeedState.Failed(SpeedTestFailure.Unreachable),
+            state.lineSpeedResults["https://l1.example/index.m3u8"],
+        )
+        assertEquals(LineSpeedState.Idle, state.lineSpeedResults["https://l2.example/index.m3u8"])
         assertFalse(state.lineSpeedResults.values.any { it is LineSpeedState.Testing })
     }
 }

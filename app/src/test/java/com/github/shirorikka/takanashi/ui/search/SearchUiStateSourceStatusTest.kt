@@ -18,6 +18,7 @@ class SearchUiStateSourceStatusTest {
     private val emptySource = PlaySource(ruleId = "https://empty.example/api.php/provide/vod", name = "空源", api = "https://empty.example/api.php/provide/vod")
     private val suspiciousSource = PlaySource(ruleId = "https://sus.example/api.php/provide/vod", name = "疑似源", api = "https://sus.example/api.php/provide/vod")
     private val failedSource = PlaySource(ruleId = "https://fail.example/api.php/provide/vod", name = "失败源", api = "https://fail.example/api.php/provide/vod")
+    private val unplayableSource = PlaySource(ruleId = "https://share.example/api.php/provide/vod", name = "无法播放源", api = "https://share.example/api.php/provide/vod")
 
     private fun movie(title: String) = SearchMovie(title = title, posterUrl = null, episodeCount = 1)
 
@@ -69,6 +70,37 @@ class SearchUiStateSourceStatusTest {
             listOf(suspiciousSource),
             fullWidth.suspectedSearchUnavailableSources.map { it.source },
         )
+    }
+
+    @Test
+    fun unplayableSourcesAreNonFailedGroupsWithOnlyUnplayableMovies() {
+        val state = SearchUiState(
+            keyword = "凡人",
+            aggregate = SearchAggregate(
+                groups = listOf(
+                    SourceSearchResult(okSource, listOf(movie("凡人修仙传"))),
+                    SourceSearchResult(
+                        unplayableSource,
+                        listOf(
+                            SearchMovie(
+                                title = "凡人修仙传",
+                                posterUrl = null,
+                                episodeCount = 0,
+                                hasPlayableLines = false,
+                            ),
+                        ),
+                    ),
+                    SourceSearchResult.failed(failedSource, SourceFailureReason.Timeout),
+                ),
+                completed = 3,
+                total = 3,
+            ),
+        )
+
+        assertEquals(listOf(unplayableSource), state.unplayableSources.map { it.source })
+        // 含无法播放条目的源不算空结果源，也不进入聚合卡片
+        assertEquals(emptyList<PlaySource>(), state.emptyResultSources.map { it.source })
+        assertEquals(listOf(okSource), state.aggregatedMovies.flatMap { card -> card.sources.map { it.source } })
     }
 
     @Test

@@ -397,15 +397,16 @@ class DetailControllerTest {
 
         controller.open(sourceA, "a1", candidates())
         val urlA = videolistUrl(sourceA, "a1")
-        assertEquals(listOf(urlA), api.requestedUrls)
+        val urlB = videolistUrl(sourceB, "b1")
+        // 进入详情即并发拉取主源与全部候选源详情
+        assertEquals(setOf(urlA, urlB), api.requestedUrls.toSet())
         assertTrue(controller.state.value.loading)
 
         controller.selectSource(sourceB, "b1")
-        val urlB = videolistUrl(sourceB, "b1")
         api.respond(urlB, detailJson(vodId = "b1", name = "源B影片"))
         assertEquals("源B影片", controller.state.value.detail?.title)
 
-        // 被替换的旧请求在取消之后（非协作实现）仍迟到返回：不得覆盖新选择
+        // 未选中的旧源请求迟到返回：只更新该源状态，不得覆盖当前选择
         api.respond(urlA, detailJson(vodId = "a1", name = "源A影片"))
         runCurrent()
 
@@ -481,10 +482,11 @@ class DetailControllerTest {
         assertEquals("第二部影片", reopened.detail?.title)
         assertEquals(0, reopened.selectedLineIndex)
 
-        // 缓存随新影片清空：再切到候选源要重新拉取，不复用上一部影片的详情
+        // 缓存随新影片清空；新影片 open 时已重新拉取全部候选源详情（含源B）
         val fetchesOfB = api.fetchedUrls.count { it == videolistUrl(sourceB, "b1") }
+        assertEquals(2, fetchesOfB)
         controller.selectSource(sourceB, "b1")
-        assertEquals(fetchesOfB + 1, api.fetchedUrls.count { it == videolistUrl(sourceB, "b1") })
+        assertEquals(fetchesOfB, api.fetchedUrls.count { it == videolistUrl(sourceB, "b1") })
         assertEquals("源B影片", controller.state.value.detail?.title)
     }
 }

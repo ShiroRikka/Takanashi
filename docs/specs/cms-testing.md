@@ -128,3 +128,12 @@
 - 测试文件跟被测类命名 `XxxTest.kt`；仓储既有拆分延续（`SearchRepositoryTest` / `SearchRepositoryPagingAndCacheTest`），独立超时新开 `SearchRepositoryTimeoutTest.kt`，新增 `CmsTextDecoderTest.kt`、`CmsDirtyFixtureRegressionTest.kt`；测试助手不成 `*Test`（`CmsFixtures.kt`）。
 - 夹具命名与脱敏约定见 §2；夹具不参与生产包，不进 APK。
 - 生产代码的唯一测试缝变化：`SearchRepository` 新增构造参数 `cacheCapacity: Int = 500`（与既有 `timeoutMillis` / `cacheTtlMillis` / `nowMillis` / `maxPages` 一致）。
+
+
+## 2026-12-23 修订：线路形态分类、无法播放源/线路、全源平铺与线路测速
+
+- `PlayLines.kt`：`PlayLine.isUnplayable()`（含任一 `/share/` 集即整条无法播放）；`defaultLineIndex` 返回第一条可播放线路，无则 0。
+- `SearchMovie.hasPlayableLines`；`SearchRepository.parseMovie` 有线路但全部为 `/share/` 时保留条目、`episodeCount=0`、`hasPlayableLines=false`；聚合与 `openEntry`/`openTarget` 排除不可播放条目；`SearchUiState.unplayableSources` 与 `SearchScreen` 标注「无法播放的源」。
+- `LineSpeedTestRunner`：直链媒体（mp4/flv/…）走单次 `Range` 512KB 探测，不再判不支持测速；`/share/` 仍不支持且不发请求；OTHER 走预检。评分与徽标格式不变。
+- `DetailController`：`open` 并发加载全部候选源详情（每源 `Loading/Loaded/Failed`，并发上限 6，单源失败可重试）；平铺线路列表与无法播放线路折叠派生；测速按 resolve 后 URL 去重并共享结果；切源/选线/选集保留测速；移除 `selectFastestLine`。
+- 测试文件同步：`LineSpeedTestTest`、`LineSpeedTestRunnerTest`、`DetailControllerTest`、`DetailControllerSpeedTest`、`DetailScreenStateTest`、`SearchMovieParsingTest`、`SearchController*Test`、`PlayUrlParserTest`、`DetailRepositoryTest`。
