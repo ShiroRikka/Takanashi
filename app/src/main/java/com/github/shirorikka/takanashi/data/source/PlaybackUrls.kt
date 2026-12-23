@@ -1,4 +1,4 @@
-package com.github.shirorikka.takanashi.ui.player
+package com.github.shirorikka.takanashi.data.source
 
 /**
  * 播放地址规整兜底（采集站实测，issue #9 / #24）：部分播放源（如金鹰点播

@@ -1,7 +1,7 @@
 package com.github.shirorikka.takanashi.data.speed
 
+import com.github.shirorikka.takanashi.data.source.PlaybackUrls
 import com.github.shirorikka.takanashi.data.source.PlayUrlShape
-import com.github.shirorikka.takanashi.ui.player.PlaybackUrls
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.util.Locale
