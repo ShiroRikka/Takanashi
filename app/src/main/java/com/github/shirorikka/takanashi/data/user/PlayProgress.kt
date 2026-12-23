@@ -9,8 +9,8 @@ package com.github.shirorikka.takanashi.data.user
  * @param posterUrl 封面地址；无封面为 null。
  * @param year 上映年份；缺失为 null。
  * @param remarks 备注；缺失为 null。
- * @param lineIndex 当前线路下标。
- * @param lineName 当前线路名。
+ * @param lineIndex 当前线路下标（合并后线路列表的下标）。
+ * @param lineName 当前线路展示名（合并线路的别名按源内顺序用 `|` 连接）。
  * @param episodeIndex 当前集下标。
  * @param episodeName 当前集名。
  */

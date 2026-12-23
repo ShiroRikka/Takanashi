@@ -533,6 +533,36 @@ class PlayerControllerPlaybackRecordTest {
     // ---- 暂停 / 退出 / 周期保存 ----
 
     @Test
+    fun playbackRecordSavesMergedLineDisplayNameAndLineIndex() = runTest {
+        val mergedLine = PlayLine(
+            aliases = listOf("hhyun", "hhm3u8"),
+            episodes = listOf(
+                Episode("第01集", "https://v/play/1"),
+                Episode("第02集", "https://v/play/2"),
+            ),
+        )
+        val clock = FakeClock(21_000L)
+        val store = CountingStore()
+        val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
+        val controller = controller(store, scope, clock)
+        val fake = FakePlayer(durationMs = 1_000_000L)
+
+        controller.start(listOf(mergedLine, line2), 0, 1, movie)
+        controller.attach(fake.player)
+        fake.emitPlaybackState(Player.STATE_READY)
+        fake.emitIsPlaying(true)
+        clock.advance(2_000L)
+        fake.positionMs = 15_000L
+        controller.togglePlayPause()
+
+        val saved = store.record()
+        assertEquals(0, saved.lineIndex)
+        assertEquals("hhyun|hhm3u8", saved.lineName)
+        assertEquals(1, saved.episodeIndex)
+        assertEquals("第02集", saved.episodeName)
+    }
+
+    @Test
     fun pausingSavesCurrentMovieLineEpisodeAndPosition() = runTest {
         val clock = FakeClock(20_000L)
         val store = CountingStore()

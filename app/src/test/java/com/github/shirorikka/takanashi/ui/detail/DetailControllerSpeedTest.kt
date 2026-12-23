@@ -312,15 +312,17 @@ class DetailControllerSpeedTest {
     }
 
     @Test
-    fun duplicateResolvedUrlsShareOneProbeAndOneResult() = runTest {
-        // gsyun (/play/<id>) 与 gsm3u8 (/play/<id>/index.m3u8) resolve 后同址，只测一次。
+    fun duplicateResolvedUrlsAcrossSourcesShareOneProbeAndOneResult() = runTest {
+        // 不同播放源的同址线路不合并成一行，但测速仍按 resolve 后 URL 去重、共享结果与最快标记。
         val api = ScriptedSourceApi(
             responses = mapOf(
                 "${sourceA.api}?ac=videolist&ids=a1" to detailJson(
-                    lines = listOf(
-                        "gsyun" to listOf("https://v.example/play/abc"),
-                        "gsm3u8" to listOf("https://v.example/play/abc/index.m3u8"),
-                    ),
+                    lines = listOf("gsyun" to listOf("https://v.example/play/abc")),
+                ),
+                "${sourceB.api}?ac=videolist&ids=b1" to detailJson(
+                    vodId = "b1",
+                    name = "源B影片",
+                    lines = listOf("gsm3u8" to listOf("https://v.example/play/abc/index.m3u8")),
                 ),
             ),
         )
@@ -333,10 +335,10 @@ class DetailControllerSpeedTest {
             ),
         )
         val controller = controller(api, client, CoroutineScope(UnconfinedTestDispatcher(testScheduler)))
-        controller.open(sourceA, "a1")
+        controller.open(sourceA, "a1", candidates = listOf(candidateB()))
 
         val state = controller.state.value
-        assertEquals(2, state.playableLines.size)
+        assertEquals(listOf("源A · gsyun", "源B · gsm3u8"), state.playableLines.map { it.displayName })
         assertEquals(listOf("https://v.example/play/abc/index.m3u8"), state.speedTestUrls)
 
         controller.startSpeedTest()
@@ -350,6 +352,109 @@ class DetailControllerSpeedTest {
         assertTrue(done.lineSpeedResults["https://v.example/play/abc/index.m3u8"] is LineSpeedState.Success)
         // 两行都映射到同一 URL，共享同一个结果
         assertTrue(done.playableLines.all { it.resolvedUrl == "https://v.example/play/abc/index.m3u8" })
+    }
+
+    @Test
+    fun mergedSameSourceLineIsProbedOnceAndReceivesSharedFastestBadge() = runTest {
+        val api = ScriptedSourceApi(
+            responses = mapOf(
+                "${sourceA.api}?ac=videolist&ids=a1" to detailJson(
+                    lines = listOf(
+                        "hhyun" to listOf("https://v.example/play/abc"),
+                        "hhm3u8" to listOf("https://v.example/play/abc/index.m3u8"),
+                        "other" to listOf("https://slow.example/1.m3u8"),
+                    ),
+                ),
+            ),
+        )
+        val client = FakeSpeedProbeClient(
+            playlists = mapOf(
+                media("https://v.example/play/abc/index.m3u8", "s0.ts"),
+                media("https://slow.example/1.m3u8", "s0.ts"),
+            ),
+            probes = mapOf(
+                "https://v.example/play/abc/s0.ts" to SegmentProbeResult.Success(200, 9_000_000, 524_288),
+                "https://slow.example/s0.ts" to SegmentProbeResult.Success(900, 1_000_000, 524_288),
+            ),
+        )
+        val controller = controller(api, client, CoroutineScope(UnconfinedTestDispatcher(testScheduler)))
+        controller.open(sourceA, "a1")
+
+        val state = controller.state.value
+        assertEquals(
+            listOf("源A · hhyun|hhm3u8", "源A · other"),
+            state.playableLines.map { it.displayName },
+        )
+        assertEquals(
+            listOf("https://v.example/play/abc/index.m3u8", "https://slow.example/1.m3u8"),
+            state.speedTestUrls,
+        )
+
+        controller.startSpeedTest()
+        advanceTimeBy(1_000)
+        runCurrent()
+
+        assertEquals(2, client.playlistRequests.size)
+        val done = controller.state.value
+        val mergedRow = done.playableLines.first()
+        assertEquals("https://v.example/play/abc/index.m3u8", mergedRow.resolvedUrl)
+        assertEquals(mergedRow.resolvedUrl, done.speedTestToolbar.fastestUrl)
+        assertTrue(done.lineSpeedResults[mergedRow.resolvedUrl] is LineSpeedState.Success)
+    }
+
+    @Test
+    fun crossSourceSameUrlLinesStayIndependentButShareResultsAndFastestBadge() = runTest {
+        val api = ScriptedSourceApi(
+            responses = mapOf(
+                "${sourceA.api}?ac=videolist&ids=a1" to detailJson(
+                    lines = listOf(
+                        "hhyun" to listOf("https://v.example/play/abc"),
+                        "other" to listOf("https://slow.example/1.m3u8"),
+                    ),
+                ),
+                "${sourceB.api}?ac=videolist&ids=b1" to detailJson(
+                    vodId = "b1",
+                    name = "源B影片",
+                    lines = listOf("hhm3u8" to listOf("https://v.example/play/abc/index.m3u8")),
+                ),
+            ),
+        )
+        val client = FakeSpeedProbeClient(
+            playlists = mapOf(
+                media("https://v.example/play/abc/index.m3u8", "s0.ts"),
+                media("https://slow.example/1.m3u8", "s0.ts"),
+            ),
+            probes = mapOf(
+                "https://v.example/play/abc/s0.ts" to SegmentProbeResult.Success(200, 9_000_000, 524_288),
+                "https://slow.example/s0.ts" to SegmentProbeResult.Success(900, 1_000_000, 524_288),
+            ),
+        )
+        val controller = controller(api, client, CoroutineScope(UnconfinedTestDispatcher(testScheduler)))
+        controller.open(sourceA, "a1", candidates = listOf(candidateB()))
+
+        val opened = controller.state.value
+        assertEquals(
+            listOf("源A · hhyun", "源A · other", "源B · hhm3u8"),
+            opened.playableLines.map { it.displayName },
+        )
+        assertEquals(
+            listOf("https://v.example/play/abc/index.m3u8", "https://slow.example/1.m3u8"),
+            opened.speedTestUrls,
+        )
+
+        controller.startSpeedTest()
+        advanceTimeBy(1_000)
+        runCurrent()
+
+        assertEquals(2, client.playlistRequests.size)
+        val done = controller.state.value
+        assertEquals("https://v.example/play/abc/index.m3u8", done.speedTestToolbar.fastestUrl)
+        val shared = done.playableLines.filter {
+            it.option.source == sourceA || it.option.source == sourceB
+        }.filter { it.resolvedUrl == "https://v.example/play/abc/index.m3u8" }
+        assertEquals(2, shared.size)
+        assertTrue(shared.all { it.resolvedUrl == done.speedTestToolbar.fastestUrl })
+        assertTrue(done.lineSpeedResults[done.speedTestToolbar.fastestUrl] is LineSpeedState.Success)
     }
 
     @Test

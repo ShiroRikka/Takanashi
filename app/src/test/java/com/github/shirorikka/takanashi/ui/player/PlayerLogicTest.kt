@@ -2,6 +2,7 @@ package com.github.shirorikka.takanashi.ui.player
 
 import com.github.shirorikka.takanashi.data.detail.Episode
 import com.github.shirorikka.takanashi.data.detail.PlayLine
+import com.github.shirorikka.takanashi.data.detail.parsePlayLines
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -44,6 +45,33 @@ class PlayerLogicTest {
         assertEquals("https://a/1.m3u8", state.currentEpisode?.url)
         assertTrue(state.canPlay)
         assertFalse(state.allLinesFailed)
+    }
+
+    @Test
+    fun mergedLineDisplayNameIsShownAndRetrySkipsSameLineAliases() {
+        val lines = parsePlayLines(
+            playFrom = "hhyun${'$'}${'$'}${'$'}hhm3u8${'$'}${'$'}${'$'}other",
+            playUrl = "第01集${'$'}https://v.example/play/a1" +
+                "${'$'}${'$'}${'$'}第01集${'$'}https://v.example/play/a1/index.m3u8" +
+                "${'$'}${'$'}${'$'}第01集${'$'}https://other.example/1.m3u8",
+        )
+        assertEquals(2, lines.size)
+        val state = PlayerUiState.from(lines)
+        assertEquals("hhyun|hhm3u8", state.currentLineName)
+
+        val failed = PlayerLogic.markCurrentLineFailed(state)
+        assertTrue(failed.showError)
+        assertFalse(failed.allLinesFailed)
+
+        val switched = PlayerLogic.retryAndSwitchLine(failed)
+        assertEquals(1, switched.lineIndex)
+        assertEquals("other", switched.currentLineName)
+        assertFalse(switched.showError)
+        assertFalse(switched.allLinesFailed)
+
+        val allFailed = PlayerLogic.markCurrentLineFailed(switched)
+        assertTrue(allFailed.allLinesFailed)
+        assertFalse(allFailed.showError)
     }
 
     @Test

@@ -4,6 +4,7 @@ import com.github.shirorikka.takanashi.data.config.PlaySource
 import com.github.shirorikka.takanashi.data.detail.Episode
 import com.github.shirorikka.takanashi.data.detail.MovieDetail
 import com.github.shirorikka.takanashi.data.detail.PlayLine
+import com.github.shirorikka.takanashi.data.detail.parsePlayLines
 import com.github.shirorikka.takanashi.data.user.PlayRecord
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
@@ -103,6 +104,47 @@ class PlaybackResumeControllerTest {
             ),
             actual.movie,
         )
+    }
+
+    @Test
+    fun resumeUsesMergedLinesAndMergedLineIndex() = runTest {
+        val mergedLines = parsePlayLines(
+            playFrom = "hhyun${'$'}${'$'}${'$'}hhm3u8${'$'}${'$'}${'$'}other",
+            playUrl = "第01集${'$'}https://v.example/play/a1#第02集${'$'}https://v.example/play/a2" +
+                "${'$'}${'$'}${'$'}第1集${'$'}https://v.example/play/a1/index.m3u8#第2集${'$'}https://v.example/play/a2/index.m3u8" +
+                "${'$'}${'$'}${'$'}第01集${'$'}https://other.example/1.m3u8",
+        )
+        assertEquals(2, mergedLines.size)
+        val controller = PlaybackResumeController { _, _ -> detail.copy(lines = mergedLines) }
+        var started: Started? = null
+
+        val outcome = controller.resume(
+            record(lineIndex = 0, lineName = "hhyun|hhm3u8", episodeIndex = 1, episodeName = "第02集"),
+            listOf(sourceA),
+            setOf(apiA),
+        ) { lines, lineIndex, episodeIndex, movie ->
+            started = Started(lines, lineIndex, episodeIndex, movie)
+        }
+
+        assertEquals(ResumeResult.Success, outcome)
+        val actual = started!!
+        assertEquals(mergedLines, actual.lines)
+        assertEquals(0, actual.lineIndex)
+        assertEquals(1, actual.episodeIndex)
+        assertEquals("hhyun|hhm3u8", actual.lines[actual.lineIndex].displayName)
+
+        var startedOnSecond: Started? = null
+        val secondOutcome = controller.resume(
+            record(lineIndex = 1, lineName = "other", episodeIndex = 0, episodeName = "第01集"),
+            listOf(sourceA),
+            setOf(apiA),
+        ) { lines, lineIndex, episodeIndex, movie ->
+            startedOnSecond = Started(lines, lineIndex, episodeIndex, movie)
+        }
+
+        assertEquals(ResumeResult.Success, secondOutcome)
+        assertEquals(1, startedOnSecond!!.lineIndex)
+        assertEquals("other", startedOnSecond!!.lines[1].displayName)
     }
 
     @Test
