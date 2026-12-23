@@ -15,8 +15,8 @@ android {
         applicationId = "com.github.shirorikka.takanashi"
         minSdk = 31
         targetSdk = 37
-        versionCode = 6
-        versionName = "1.0.4"
+        versionCode = 7
+        versionName = "1.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
