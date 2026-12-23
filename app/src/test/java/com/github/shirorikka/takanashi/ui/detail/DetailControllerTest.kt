@@ -45,11 +45,11 @@ class DetailControllerTest {
         lines: List<Pair<String, Int>> = listOf("m3u8" to 1),
     ): String {
         val from = lines.joinToString("\$\$\$") { it.first }
-        val playUrl = lines.joinToString("\$\$\$") { (_, count) ->
+        val playUrl = lines.mapIndexed { lineIndex, (_, count) ->
             (1..count).joinToString("#") { ep ->
-                "第0${ep}集\$https://cdn.example/$vodId/$ep.m3u8"
+                "第0${ep}集\$https://cdn.example/$vodId/line${lineIndex + 1}/$ep.m3u8"
             }
-        }
+        }.joinToString("\$\$\$")
         return """{"code":1,"list":[{"vod_id":"$vodId","vod_name":"$name","vod_play_from":"$from","vod_play_url":"$playUrl"}]}"""
     }
 

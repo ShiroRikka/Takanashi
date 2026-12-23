@@ -497,7 +497,7 @@ private fun EpisodePanelContent(
             ) {
                 lines.forEachIndexed { index, line ->
                     PanelLineChip(
-                        name = line.name,
+                        name = line.displayName,
                         selected = index == state.lineIndex,
                         enabled = line.episodes.isNotEmpty(),
                         onClick = { onSelectLine(index) },

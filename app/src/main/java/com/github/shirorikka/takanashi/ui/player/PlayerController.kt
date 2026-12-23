@@ -838,7 +838,7 @@ class PlayerController(
             year = movie.year,
             remarks = movie.remarks,
             lineIndex = lineIndex,
-            lineName = line.name,
+            lineName = line.displayName,
             episodeIndex = episodeIndex,
             episodeName = episode.name,
         )
