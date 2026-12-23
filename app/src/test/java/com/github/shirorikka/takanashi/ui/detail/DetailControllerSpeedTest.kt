@@ -626,8 +626,8 @@ class DetailControllerSpeedTest {
 
         val state = controller.state.value
         assertEquals(1, state.selectedLineIndex) // 默认线路跳过无法播放线路
-        assertEquals(listOf("线路二"), state.playableLines.map { it.line.name })
-        assertEquals(listOf("dytt"), state.unplayableLines.map { it.line.name })
+        assertEquals(listOf("线路二"), state.playableLines.map { it.line.displayName })
+        assertEquals(listOf("dytt"), state.unplayableLines.map { it.line.displayName })
 
         controller.startSpeedTest()
         advanceTimeBy(100)

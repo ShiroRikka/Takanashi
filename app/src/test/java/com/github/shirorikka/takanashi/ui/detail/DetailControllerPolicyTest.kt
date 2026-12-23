@@ -47,7 +47,7 @@ class DetailControllerPolicyTest {
         val state = controller.state.value
         assertEquals(1, state.selectedLineIndex)
         assertEquals(0, state.selectedEpisodeIndex)
-        assertEquals("线路二", state.selectedLine?.name)
+        assertEquals("线路二", state.selectedLine?.displayName)
     }
 
     @Test

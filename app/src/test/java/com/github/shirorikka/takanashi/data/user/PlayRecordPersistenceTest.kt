@@ -293,7 +293,7 @@ class PlayRecordPersistenceTest {
         val prefs = FakeSharedPreferences(
             mapOf(
                 SharedPrefsUserDataStore.KEY_USER_DATA to
-                    """{"themeMode":"Dark","playRecords":null}""",
+                    """{"userDataVersion":$CURRENT_USER_DATA_VERSION,"themeMode":"Dark","playRecords":null}""",
             ),
         )
 

@@ -19,18 +19,11 @@ data class PlayLine(
     val aliases: List<String>,
     val episodes: List<Episode>,
 ) {
-    /** 兼容按单线路名构造：别名列表只含该名。 */
+    /** 兼容按单线路别名构造：别名列表只含该名。 */
     constructor(name: String, episodes: List<Episode>) : this(listOf(name), episodes)
-
-    /** 兼容按代表线路名 + 别名列表构造：展示名以别名列表为准。 */
-    constructor(name: String, episodes: List<Episode>, aliases: List<String>) :
-        this(aliases.ifEmpty { listOf(name) }, episodes)
 
     /** 线路展示名：别名按源内顺序用 `|` 连接，重复别名只保留一次；单别名保持原名。 */
     val displayName: String get() = aliases.distinct().joinToString(ALIAS_SEPARATOR)
-
-    /** 既有调用点使用的线路名，等同 [displayName]。 */
-    val name: String get() = displayName
 
     /** 按下标取集；越界返回 null。 */
     fun episodeAt(index: Int): Episode? = episodes.getOrNull(index)
@@ -54,10 +47,11 @@ data class PlayLine(
  *
  * 地址收紧为 http(s) 可播地址（忽略大小写、不含空白），不按扩展名过滤；
  * 集名 trim 并压缩内部连续空白，清洗后为空自动 `第N集`（该线路内已保留集序号）；
- * 线路名 trim，无名线路自动 `线路N`（单线路无名用「正片」）；无有效集的线路丢弃。
+ * 线路别名 trim，无名线路自动 `线路N`（单线路无名用「正片」）；无有效集的线路丢弃。
  *
  * 同一播放源内集数相同且逐集经 [PlaybackUrls.resolve] 后地址严格相等（集名不参与）的线路
- * 合并为一条：代表线路取源内顺序最前的一条并沿用其集名，其余线路名按源内顺序保留为别名。
+ * 合并为一条：代表线路取源内顺序最前的一条并沿用其集名，其余 **线路别名** 按源内顺序
+ * 保留在该线路的别名列表中。
  */
 fun parsePlayLines(playFrom: String, playUrl: String): List<PlayLine> =
     mergeSameResolvedUrlLines(parseRawPlayLines(playFrom, playUrl))
@@ -122,7 +116,7 @@ private fun parseRawPlayLines(playFrom: String, playUrl: String): List<PlayLine>
 
 /**
  * 同一播放源内合并逐集最终地址严格相等的线路：代表线路取源内顺序最前的一条（沿用其集名与
- * 原始地址），后续同址线路名按源内顺序并入代表线路的别名列表；重复别名只保留一次。
+ * 原始地址），其余 **线路别名** 按源内顺序并入代表线路的别名列表；重复别名只保留一次。
  */
 private fun mergeSameResolvedUrlLines(lines: List<PlayLine>): List<PlayLine> {
     if (lines.size < 2) return lines

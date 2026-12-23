@@ -36,7 +36,7 @@ class PlayLinesPolicyTest {
             playFrom = " 正片 ",
             playUrl = "  第1集   \$https://x.example/1.m3u8#   \$https://x.example/2.m3u8#第  三   集\$https://x.example/3.m3u8",
         )
-        assertEquals("正片", lines.single().name)
+        assertEquals("正片", lines.single().displayName)
         assertEquals(
             listOf("第1集", "第2集", "第 三 集"),
             lines.single().episodes.map { it.name },
@@ -53,7 +53,7 @@ class PlayLinesPolicyTest {
             playFrom = "",
             playUrl = "https://x.example/a#bad#   \$https://x.example/b##\$https://x.example/c",
         )
-        assertEquals(listOf("正片"), lines.map { it.name })
+        assertEquals(listOf("正片"), lines.map { it.displayName })
         assertEquals(listOf("第1集", "第2集", "第3集"), lines.single().episodes.map { it.name })
     }
 
@@ -94,6 +94,6 @@ class PlayLinesPolicyTest {
             playFrom = "",
             playUrl = "坏\$ftp://x.example/1###https://a.example/a###https://b.example/b",
         )
-        assertEquals(listOf("线路2", "线路3"), lines.map { it.name })
+        assertEquals(listOf("线路2", "线路3"), lines.map { it.displayName })
     }
 }
