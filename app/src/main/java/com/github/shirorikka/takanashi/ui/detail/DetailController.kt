@@ -6,12 +6,12 @@ import com.github.shirorikka.takanashi.data.detail.MovieDetail
 import com.github.shirorikka.takanashi.data.detail.PlayLine
 import com.github.shirorikka.takanashi.data.detail.defaultLineIndex
 import com.github.shirorikka.takanashi.data.search.MovieSourceCandidate
+import com.github.shirorikka.takanashi.data.source.PlaybackUrls
 import com.github.shirorikka.takanashi.data.speed.LineSpeedState
 import com.github.shirorikka.takanashi.data.speed.LineSpeedTestRunner
 import com.github.shirorikka.takanashi.data.speed.SpeedTestFailure
 import com.github.shirorikka.takanashi.data.speed.SpeedTestToolbarState
 import com.github.shirorikka.takanashi.data.speed.speedTestToolbarState
-import com.github.shirorikka.takanashi.ui.player.PlaybackUrls
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers

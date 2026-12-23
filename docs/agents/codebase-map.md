@@ -14,7 +14,7 @@
 | 区域 | 入口与关键文件 |
 | --- | --- |
 | 播放页 UI | `ui/screens/PlayerScreen.kt`（组合根/ExoPlayer 创建/计时器）、`ui/screens/player/PlayerPanels.kt`（设置/选集/投屏 Sheet/更多 Popup）、`PlayerChrome.kt`（顶/底栏与投屏状态 chip）、`PlayerOverlays.kt`（覆盖层与轻提示胶囊）、`ui/player/PlayerIcons.kt`（图标枚举与落位） |
-| 本机播放 | `ui/player/PlayerController.kt`（媒体源下发、播放记录、提示、投屏共存）、`AdFilterMediaSourceFactory.kt`（media3 HLS 解析适配）、`ui/player/PlaybackUrls.kt` |
+| 本机播放 | `ui/player/PlayerController.kt`（媒体源下发、播放记录、提示、投屏共存）、`AdFilterMediaSourceFactory.kt`（media3 HLS 解析适配）、`data/source/PlaybackUrls.kt`（`/play/<单段>` 补全 `/index.m3u8`） |
 | 广告过滤 | `data/hls/HlsAdFilter.kt`（共享纯函数）、`data/user/AdFilterPreference.kt`（进程单例真源）、`data/cast/RelayAdFiltering.kt`（中转代理过滤与会话上报门） |
 | 投屏 | `ui/cast/CastLogic.kt` + `CastController.kt`、`data/cast/RelayProxy.kt` / `LocalRelayProxy.kt`（本机 HTTP 代理、播放列表改写、白名单）、`JupnpDlnaCastApi.kt`（直投控制点）、`RelayCastService.kt` |
 | 用户数据 | `data/user/UserData.kt`、`SharedPrefsUserDataStore.kt`、`AdFilterPreference.kt`、`PlayProgress.kt`、`Favorite.kt`、`PlayRecord.kt` |

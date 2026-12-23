@@ -1,6 +1,6 @@
 package com.github.shirorikka.takanashi.data.speed
 
-import com.github.shirorikka.takanashi.ui.player.PlaybackUrls
+import com.github.shirorikka.takanashi.data.source.PlaybackUrls
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
