@@ -29,7 +29,7 @@ class SearchHistoryPersistenceTest {
         store.update { it.copy(themeMode = ThemeMode.Dark) }
 
         assertEquals(
-            """{"themeMode":"Dark"}""",
+            """{"themeMode":"Dark","userDataVersion":1}""",
             prefs.getString(SharedPrefsUserDataStore.KEY_USER_DATA, null),
         )
         assertEquals(emptyList<SearchHistoryEntry>(), SharedPrefsUserDataStore(prefs).read().searchHistory)
@@ -56,7 +56,7 @@ class SearchHistoryPersistenceTest {
         SharedPrefsUserDataStore(prefs).update { it.copy(searchHistory = emptyList()) }
 
         val raw = prefs.getString(SharedPrefsUserDataStore.KEY_USER_DATA, null)
-        assertEquals("""{"themeMode":"System"}""", raw)
+        assertEquals("""{"themeMode":"System","userDataVersion":1}""", raw)
         assertEquals(emptyList<SearchHistoryEntry>(), bindStore(prefs).read().searchHistory)
     }
 

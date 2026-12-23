@@ -27,7 +27,10 @@ class SharedPrefsUserDataStoreTest : UserDataStoreContractTest() {
 
         store.update { it.copy(themeMode = ThemeMode.Dark) }
 
-        assertEquals("""{"themeMode":"Dark"}""", prefs.getString(SharedPrefsUserDataStore.KEY_USER_DATA, null))
+        assertEquals(
+            """{"themeMode":"Dark","userDataVersion":1}""",
+            prefs.getString(SharedPrefsUserDataStore.KEY_USER_DATA, null),
+        )
         assertEquals(ThemeMode.Dark, reopenStore(store).read().themeMode)
     }
 
@@ -55,7 +58,10 @@ class SharedPrefsUserDataStoreTest : UserDataStoreContractTest() {
         val updated = store.update { it.copy(themeMode = ThemeMode.Light) }
 
         assertEquals(ThemeMode.Light, updated.themeMode)
-        assertEquals("""{"themeMode":"Light"}""", prefs.getString(SharedPrefsUserDataStore.KEY_USER_DATA, null))
+        assertEquals(
+            """{"themeMode":"Light","userDataVersion":1}""",
+            prefs.getString(SharedPrefsUserDataStore.KEY_USER_DATA, null),
+        )
         assertEquals(ThemeMode.Light, reopenStore(store).read().themeMode)
     }
 
