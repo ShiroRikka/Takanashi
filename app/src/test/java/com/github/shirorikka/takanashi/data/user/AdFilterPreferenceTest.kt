@@ -37,7 +37,7 @@ class AdFilterPreferenceTest {
         store.update { it.copy(themeMode = ThemeMode.Dark) }
 
         assertEquals(
-            """{"themeMode":"Dark"}""",
+            """{"themeMode":"Dark","userDataVersion":1}""",
             prefs.getString(SharedPrefsUserDataStore.KEY_USER_DATA, null),
         )
         assertTrue(SharedPrefsUserDataStore(prefs).read().adFilterEnabled)
@@ -65,7 +65,7 @@ class AdFilterPreferenceTest {
         store.update { it.copy(adFilterEnabled = true) }
 
         val raw = prefs.getString(SharedPrefsUserDataStore.KEY_USER_DATA, null)
-        assertEquals("""{"themeMode":"System"}""", raw)
+        assertEquals("""{"themeMode":"System","userDataVersion":1}""", raw)
         assertTrue(SharedPrefsUserDataStore(prefs).read().adFilterEnabled)
     }
 

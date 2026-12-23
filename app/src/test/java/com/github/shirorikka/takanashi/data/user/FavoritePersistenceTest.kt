@@ -42,7 +42,7 @@ class FavoritePersistenceTest {
         store.update { it.copy(themeMode = ThemeMode.Dark) }
 
         assertEquals(
-            """{"themeMode":"Dark"}""",
+            """{"themeMode":"Dark","userDataVersion":1}""",
             prefs.getString(SharedPrefsUserDataStore.KEY_USER_DATA, null),
         )
         assertTrue(SharedPrefsUserDataStore(prefs).read().favorites.isEmpty())
