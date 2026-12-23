@@ -26,5 +26,8 @@ Single-context: one `GLOSSARY.md` at the repo root plus `docs/adr/`. See `docs/a
 ## Conventions
 
 - Build with `./gradlew`. Run unit tests with `./gradlew test`.
+- New worktrees need gitignored `local.properties`: run `scripts/setup-worktree.sh <worktree-path>`.
 - Keep `local.properties` and any credentials out of source control; they are already gitignored.
 - Prefer the package/module layout already in place rather than introducing new top-level modules.
+- Navigation: `docs/agents/codebase-map.md` (pure logic vs controllers, test fakes, resources); research notes in `docs/research/`.
+- Review standards: `CODING_STANDARDS.md`; quick mechanical style check: `bash scripts/ci/check-style.sh`.

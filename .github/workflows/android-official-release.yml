@@ -110,6 +110,9 @@ jobs:
           RELEASE_KEYSTORE_FILE: ${{ runner.temp }}/release-signing/release.keystore
         run: bash scripts/ci/prepare-release-signing.sh
 
+      - name: Check repo style
+        run: bash scripts/ci/check-style.sh
+
       - name: Run unit tests
         run: ./gradlew test --console=plain
 

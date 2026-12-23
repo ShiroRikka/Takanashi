@@ -55,6 +55,9 @@ jobs:
         id: version
         run: bash scripts/ci/read-app-version.sh app/build.gradle.kts
 
+      - name: Check repo style
+        run: bash scripts/ci/check-style.sh
+
       - name: Run unit tests
         run: ./gradlew test --console=plain
 

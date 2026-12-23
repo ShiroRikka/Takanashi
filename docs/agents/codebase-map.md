@@ -1,0 +1,37 @@
+# Codebase Map
+
+单模块 Android 应用（`:app`，包 `com.github.shirorikka.takanashi`）。先读 `GLOSSARY.md` 与相关 `docs/adr/`；本文件只做导航，不重复领域定义。
+
+## 分层约定
+
+- **纯逻辑**：`ui/player/PlayerLogic.kt`（播放状态机/进度/自动下一集）、`ui/player/PlayerChromePolicy.kt`（显隐谓词/断点）、`ui/cast/CastLogic.kt`（投屏状态与方式说明）、`data/user/PlayProgress.kt`、`data/speed/LineSpeedTest.kt`。无 Android 依赖，JVM 单测直接覆盖。
+- **控制器**：`ui/player/PlayerController.kt`、`ui/cast/CastController.kt`、`ui/settings/SettingsController.kt`、`ui/detail/DetailController.kt` 等持有 `StateFlow`，通过构造参数注入协程作用域、时钟、存储与协议接缝（`DlnaCastApi`、`RelayProxy`、`SourceApi`、`UserDataStore`）。
+- **组合根**：`MainActivity.kt` 创建 `UserDataStore`、共享偏好真源（如 `AdFilterPreference`）、控制器与 `LocalRelayProxy`，显式注入；Activity 旋转重建会重新创建它们。
+- **存储**：`data/user/UserData.kt` 是 `@Serializable` 快照，默认字段用 `@EncodeDefault(NEVER)`（默认值不落 JSON）；`SharedPrefsUserDataStore` 负责读写，`InMemoryUserDataStore` 供测试。
+
+## 按功能找文件
+
+| 区域 | 入口与关键文件 |
+| --- | --- |
+| 播放页 UI | `ui/screens/PlayerScreen.kt`（组合根/ExoPlayer 创建/计时器）、`ui/screens/player/PlayerPanels.kt`（设置/选集/投屏 Sheet/更多 Popup）、`PlayerChrome.kt`（顶/底栏与投屏状态 chip）、`PlayerOverlays.kt`（覆盖层与轻提示胶囊）、`ui/player/PlayerIcons.kt`（图标枚举与落位） |
+| 本机播放 | `ui/player/PlayerController.kt`（媒体源下发、播放记录、提示、投屏共存）、`AdFilterMediaSourceFactory.kt`（media3 HLS 解析适配）、`ui/player/PlaybackUrls.kt` |
+| 广告过滤 | `data/hls/HlsAdFilter.kt`（共享纯函数）、`data/user/AdFilterPreference.kt`（进程单例真源）、`data/cast/RelayAdFiltering.kt`（中转代理过滤与会话上报门） |
+| 投屏 | `ui/cast/CastLogic.kt` + `CastController.kt`、`data/cast/RelayProxy.kt` / `LocalRelayProxy.kt`（本机 HTTP 代理、播放列表改写、白名单）、`JupnpDlnaCastApi.kt`（直投控制点）、`RelayCastService.kt` |
+| 用户数据 | `data/user/UserData.kt`、`SharedPrefsUserDataStore.kt`、`AdFilterPreference.kt`、`PlayProgress.kt`、`Favorite.kt`、`PlayRecord.kt` |
+| 详情/线路测速 | `ui/detail/DetailController.kt`、`data/detail/DetailRepository.kt`、`data/speed/LineSpeedTest.kt`（纯解析/评分/徽标）、`LineSpeedTestRunner.kt`、`OkHttpSpeedProbeClient.kt` |
+| 搜索 | `data/search/SearchRepository.kt`、`SearchAggregation.kt`、`SearchRelevance.kt`、`ui/search/SearchController.kt` |
+| 规则/更新 | `data/rule/*`、`ui/rules/*`、`data/update/*`、`ui/update/*` |
+
+## 资源与文案
+
+- 用户可见字符串集中在 `app/src/main/res/values/strings.xml`；格式串用 `%1$d` 等并配 `stringResource(id, arg)`。
+- 图标来自 `com.composables:icons-material-symbols-rounded-filled-cmp`，经 `ui/player/PlayerIcons.kt` 的 `PlayerIconKind`/`PlayerIconSlot` 映射；`PlayerIconsTest` 锁定矢量数与落位数。播放页图标不新建 `res/drawable` 副本。
+- 研究笔记在 `docs/research/`（如 `media3-ad-filter.md` 记录 media3 1.11.1 解析器接入点事实），改对应链路前先读。
+
+## 测试与构建
+
+- 单测在 `app/src/test/java/...`，JUnit4 + `kotlinx-coroutines-test`（`runTest`、`UnconfinedTestDispatcher`）；无 Turbine/MockWebServer。假体按目录放置（`ScriptedRelayProxy`、`FakePlayer`、`InMemoryUserDataStore`、`FakeSharedPreferences`）。
+- `app/build.gradle.kts` 开启 `unitTests.isReturnDefaultValues = true`，media3 `MediaItem` 可在 JVM 构造；依赖 `android.net.Uri` 的 media3 解析器与 Compose UI 不做 JVM 单测。
+- 命令：`./gradlew test`（全量）、`./gradlew test --tests "com.github.shirorikka.takanashi.data.hls.HlsAdFilterTest"`（单类）。
+- 新建 worktree 后先跑 `scripts/setup-worktree.sh <worktree-path>` 复制 gitignored 的 `local.properties`。
+- 评审判断规则见 `CODING_STANDARDS.md`；机械风格检查：`bash scripts/ci/check-style.sh`。
