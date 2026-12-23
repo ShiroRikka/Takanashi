@@ -24,7 +24,7 @@ class PlayerSpeedPreferenceTest {
         store.update { it.copy(themeMode = ThemeMode.Dark) }
 
         assertEquals(
-            """{"themeMode":"Dark"}""",
+            """{"themeMode":"Dark","userDataVersion":1}""",
             prefs.getString(SharedPrefsUserDataStore.KEY_USER_DATA, null),
         )
         assertEquals(1.0f, SharedPrefsUserDataStore(prefs).read().playerSpeed)
@@ -121,7 +121,7 @@ class PlayerSpeedPreferenceTest {
         assertEquals(1.0f, saved.playerSpeed)
         assertEquals(1.0f, SharedPrefsUserDataStore(prefs).read().playerSpeed)
         assertEquals(
-            """{"themeMode":"System"}""",
+            """{"themeMode":"System","userDataVersion":1}""",
             prefs.getString(SharedPrefsUserDataStore.KEY_USER_DATA, null),
         )
     }

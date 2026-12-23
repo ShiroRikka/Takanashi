@@ -7,6 +7,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 
 /**
  * [UserDataStore] 的生产实现：SharedPreferences 里保存一份 JSON 文档。
@@ -14,7 +15,8 @@ import kotlinx.serialization.json.Json
  * - 读写都切到 [ioDispatcher]（默认 IO 线程），不阻塞主线程；
  * - 读-改-写由 [Mutex] 串行化，不同功能并发更新不会互相覆盖；
  * - 数据缺失、JSON 损坏或字段非法（如未知主题枚举值）时宽容回退默认值，不抛异常；
- *   损坏后下一次 [update] 会写回合法 JSON 覆盖坏数据。
+ *   损坏后下一次 [update] 会写回合法 JSON 覆盖坏数据；
+ * - 旧版本 JSON 缺少版本标记时一次性清空 `playRecords` 并写回带当前版本标记的快照。
  */
 class SharedPrefsUserDataStore(
     private val prefs: SharedPreferences,
@@ -30,32 +32,63 @@ class SharedPrefsUserDataStore(
         encodeDefaults = true
     }
 
-    override suspend fun read(): UserData = withContext(ioDispatcher) {
-        decode(prefs.getString(KEY_USER_DATA, null))
+    override suspend fun read(): UserData = mutex.withLock {
+        withContext(ioDispatcher) {
+            val decoded = decode(prefs.getString(KEY_USER_DATA, null))
+            if (decoded.migrated) {
+                persist(decoded.data)
+            }
+            decoded.data
+        }
     }
 
     override suspend fun update(transform: (UserData) -> UserData): UserData = mutex.withLock {
         withContext(ioDispatcher) {
-            val current = decode(prefs.getString(KEY_USER_DATA, null))
+            val current = decode(prefs.getString(KEY_USER_DATA, null)).data
             val updated = transform(current).sanitized()
-            val encoded = json.encodeToString(UserData.serializer(), updated)
-            prefs.edit().putString(KEY_USER_DATA, encoded).commit()
+            persist(updated)
             updated
         }
     }
 
-    private fun decode(raw: String?): UserData {
-        if (raw.isNullOrBlank()) return UserData()
+    private fun persist(data: UserData) {
+        val encoded = json.encodeToString(UserData.serializer(), data)
+        prefs.edit().putString(KEY_USER_DATA, encoded).commit()
+    }
+
+    private fun decode(raw: String?): DecodedUserData {
+        if (raw.isNullOrBlank()) return DecodedUserData(UserData(), migrated = false)
         return try {
-            json.decodeFromString(UserData.serializer(), raw).sanitized()
+            val hasVersionMarker = (json.parseToJsonElement(raw) as? JsonObject)
+                ?.containsKey(KEY_USER_DATA_VERSION) == true
+            val parsed = json.decodeFromString(UserData.serializer(), raw)
+            val candidate = if (hasVersionMarker) {
+                parsed
+            } else {
+                parsed.copy(userDataVersion = LEGACY_USER_DATA_VERSION)
+            }
+            val clean = candidate.sanitized()
+            DecodedUserData(
+                data = clean,
+                // 无版本标记的旧 JSON 按 LEGACY 处理；低于当前版本即需写回迁移后的快照
+                migrated = candidate.userDataVersion < CURRENT_USER_DATA_VERSION,
+            )
         } catch (cause: Exception) {
             // 损坏的数据宽容回退默认；下一次 update 会用合法 JSON 覆盖
-            UserData()
+            DecodedUserData(UserData(), migrated = false)
         }
     }
+
+    private data class DecodedUserData(
+        val data: UserData,
+        val migrated: Boolean,
+    )
 
     companion object {
         /** SharedPreferences 中保存用户数据 JSON 的键；改名会丢失已保存的用户偏好。 */
         const val KEY_USER_DATA = "user_data_json"
+
+        /** 用户数据快照中的版本标记字段名；旧 JSON 缺该键视为旧版本。 */
+        const val KEY_USER_DATA_VERSION = "userDataVersion"
     }
 }

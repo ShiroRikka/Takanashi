@@ -64,7 +64,7 @@ class CmsDirtyFixtureRegressionTest {
         assertEquals("演示影片", detail.title)
         assertTrue(detail.playable)
         assertEquals(2, detail.lines.size)
-        assertEquals("线路甲", detail.lines[0].name)
+        assertEquals("线路甲", detail.lines[0].displayName)
         assertEquals("https://a.example.test/share/1", detail.lines[0].episodes.single().url)
         assertEquals("简介\n第二行", detail.synopsis?.replace("  ", " "))
         assertEquals("导演甲,导演乙", detail.director)

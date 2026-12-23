@@ -20,7 +20,7 @@ import kotlinx.serialization.json.JsonPrimitive
  * @param title 片名。
  * @param posterUrl 封面地址（按 [CoverUrl] 规整，与搜索共用同一规则）；缺失或不可用时为 null。
  * @param synopsis 简介；缺失或为空串时为 null。
- * @param lines 全部有效播放线路（每条至少一集），按采集站给出的顺序。
+ * @param lines 全部有效播放线路（每条至少一集），按采集站给出的顺序；同播放源内逐集最终地址相同的线路已合并并保留线路别名。
  * @param year 上映年份（CMS `vod_year`）；缺失或空白为 null。
  * @param category 分类（CMS `type_name`，如"国产动漫"）；缺失或空白为 null。
  * @param remarks 备注（CMS `vod_remarks`，如"更新至204集"）；缺失或空白为 null。

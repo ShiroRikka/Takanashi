@@ -72,8 +72,8 @@ data class PlayerUiState(
 
     val currentEpisode: Episode? get() = currentLine?.episodeAt(episodeIndex ?: -1)
 
-    /** 当前线路名，用于 UI 展示。 */
-    val currentLineName: String? get() = currentLine?.name
+    /** 当前线路展示名（合并线路的别名按源内顺序用 `|` 连接），用于 UI 展示。 */
+    val currentLineName: String? get() = currentLine?.displayName
 
     val canPlay: Boolean get() = currentEpisode != null
 

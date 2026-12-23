@@ -45,11 +45,11 @@ class DetailControllerTest {
         lines: List<Pair<String, Int>> = listOf("m3u8" to 1),
     ): String {
         val from = lines.joinToString("\$\$\$") { it.first }
-        val playUrl = lines.joinToString("\$\$\$") { (_, count) ->
+        val playUrl = lines.mapIndexed { lineIndex, (_, count) ->
             (1..count).joinToString("#") { ep ->
-                "第0${ep}集\$https://cdn.example/$vodId/$ep.m3u8"
+                "第0${ep}集\$https://cdn.example/$vodId/line${lineIndex + 1}/$ep.m3u8"
             }
-        }
+        }.joinToString("\$\$\$")
         return """{"code":1,"list":[{"vod_id":"$vodId","vod_name":"$name","vod_play_from":"$from","vod_play_url":"$playUrl"}]}"""
     }
 
@@ -200,10 +200,10 @@ class DetailControllerTest {
         assertEquals("b1", state.selectedVodId)
         assertEquals(sourceB, state.selectedSourceOption?.source)
         assertEquals("源B影片", state.detail?.title)
-        assertEquals(listOf("B线路1", "B线路2"), state.detail?.lines?.map { it.name })
+        assertEquals(listOf("B线路1", "B线路2"), state.detail?.lines?.map { it.displayName })
         assertEquals(0, state.selectedLineIndex)
         assertEquals(0, state.selectedEpisodeIndex)
-        assertEquals("B线路1", state.selectedLine?.name)
+        assertEquals("B线路1", state.selectedLine?.displayName)
         assertEquals(candidates(), state.candidates)
         assertEquals(listOf(sourceA, sourceB), state.sources.map { it.source })
         assertEquals(videolistUrl(sourceB, "b1"), api.fetchedUrls.last())

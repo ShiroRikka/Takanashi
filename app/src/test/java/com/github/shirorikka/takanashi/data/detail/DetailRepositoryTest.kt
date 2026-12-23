@@ -94,7 +94,7 @@ class DetailRepositoryTest {
         assertEquals("测试影片", detail.title)
         assertEquals("https://pic.example/p.jpg", detail.posterUrl)
         assertEquals("剧情简介", detail.synopsis)
-        assertEquals(listOf("线路1", "线路2"), detail.lines.map { it.name })
+        assertEquals(listOf("线路1", "线路2"), detail.lines.map { it.displayName })
         assertEquals(
             listOf(
                 Episode("第01集", "https://a/1.m3u8"),
@@ -448,7 +448,7 @@ class DetailRepositoryTest {
         val detail = DetailRepository(api).fetchDetail(source, movieId)
 
         assertTrue(detail.playable)
-        assertEquals(listOf("ukyun", "ukm3u8"), detail.lines.map { it.name })
+        assertEquals(listOf("ukyun", "ukm3u8"), detail.lines.map { it.displayName })
         assertEquals(
             listOf(
                 Episode("第1集", "https://uk.example/share/1"),
@@ -464,8 +464,8 @@ class DetailRepositoryTest {
             detail.lines[1].episodes,
         )
         // 云播 /share/ 线路为无法播放线路；/play/ 线路可播放
-        assertEquals(listOf("ukyun"), detail.unplayableLines.map { it.name })
-        assertEquals(listOf("ukm3u8"), detail.playableLines.map { it.name })
+        assertEquals(listOf("ukyun"), detail.unplayableLines.map { it.displayName })
+        assertEquals(listOf("ukm3u8"), detail.playableLines.map { it.displayName })
     }
 
     @Test

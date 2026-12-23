@@ -25,7 +25,7 @@ class PlayUrlParserTest {
                 "${'$'}${'$'}${'$'}第01集${'$'}https://b/1.m3u8#第02集${'$'}https://b/2.m3u8",
         )
 
-        assertEquals(listOf("线路1", "线路2"), lines.map { it.name })
+        assertEquals(listOf("线路1", "线路2"), lines.map { it.displayName })
         assertEquals(
             listOf(
                 Episode("第01集", "https://a/1.m3u8"),
@@ -50,7 +50,7 @@ class PlayUrlParserTest {
             playUrl = "第01集${'$'}https://a/1.m3u8###第01集${'$'}https://b/1.m3u8",
         )
 
-        assertEquals(listOf("线路1", "线路2"), lines.map { it.name })
+        assertEquals(listOf("线路1", "线路2"), lines.map { it.displayName })
         assertEquals("https://a/1.m3u8", lines[0].episodes.single().url)
         assertEquals("https://b/1.m3u8", lines[1].episodes.single().url)
     }
@@ -71,13 +71,160 @@ class PlayUrlParserTest {
     }
 
     @Test
+    fun mergesLinesWithSameEpisodesResolvedToSameUrlsAndJoinsAliasesInSourceOrder() {
+        val lines = parse(
+            playFrom = "hhyun${'$'}${'$'}${'$'}hhm3u8",
+            playUrl = "第01集${'$'}https://hd.example/play/a1#第02集${'$'}https://hd.example/play/a2" +
+                "${'$'}${'$'}${'$'}" +
+                "第01集${'$'}https://hd.example/play/a1/index.m3u8#第02集${'$'}https://hd.example/play/a2/index.m3u8",
+        )
+
+        assertEquals(1, lines.size)
+        assertEquals("hhyun|hhm3u8", lines.single().displayName)
+        assertEquals(listOf("hhyun", "hhm3u8"), lines.single().aliases)
+        assertEquals(
+            listOf(
+                Episode("第01集", "https://hd.example/play/a1"),
+                Episode("第02集", "https://hd.example/play/a2"),
+            ),
+            lines.single().episodes,
+        )
+    }
+
+    @Test
+    fun mergesThreeOrMoreAliasesInSourceOrderAndDeduplicatesRepeatedAliases() {
+        val lines = parse(
+            playFrom = "a${'$'}${'$'}${'$'}b${'$'}${'$'}${'$'}c${'$'}${'$'}${'$'}a",
+            playUrl = "第01集${'$'}https://a.example/1.m3u8" +
+                "${'$'}${'$'}${'$'}第01集${'$'}https://a.example/1.m3u8" +
+                "${'$'}${'$'}${'$'}第01集${'$'}https://a.example/1.m3u8" +
+                "${'$'}${'$'}${'$'}第01集${'$'}https://a.example/1.m3u8",
+        )
+
+        assertEquals(1, lines.size)
+        assertEquals("a|b|c", lines.single().displayName)
+        assertEquals(listOf("a", "b", "c"), lines.single().aliases)
+    }
+
+    @Test
+    fun singleAliasKeepsOriginalNameWithoutSeparator() {
+        val lines = parse(
+            playFrom = "only",
+            playUrl = "第01集${'$'}https://a.example/1.m3u8",
+        )
+
+        assertEquals("only", lines.single().displayName)
+        assertEquals(listOf("only"), lines.single().aliases)
+    }
+
+    @Test
+    fun linesWithDifferentEpisodeCountOrAnyDifferentResolvedUrlAreNotMerged() {
+        val differentCount = parse(
+            playFrom = "one${'$'}${'$'}${'$'}two",
+            playUrl = "第01集${'$'}https://a.example/1.m3u8" +
+                "${'$'}${'$'}${'$'}第01集${'$'}https://a.example/1.m3u8#第02集${'$'}https://a.example/2.m3u8",
+        )
+        assertEquals(listOf("one", "two"), differentCount.map { it.displayName })
+
+        val differentLaterEpisode = parse(
+            playFrom = "one${'$'}${'$'}${'$'}two",
+            playUrl = "第01集${'$'}https://a.example/1.m3u8#第02集${'$'}https://a.example/2.m3u8" +
+                "${'$'}${'$'}${'$'}第01集${'$'}https://a.example/1.m3u8#第02集${'$'}https://a.example/OTHER.m3u8",
+        )
+        assertEquals(listOf("one", "two"), differentLaterEpisode.map { it.displayName })
+
+        val sameFirstOnly = parse(
+            playFrom = "one${'$'}${'$'}${'$'}two",
+            playUrl = "第01集${'$'}https://a.example/1.m3u8#第02集${'$'}https://a.example/2.m3u8" +
+                "${'$'}${'$'}${'$'}第01集${'$'}https://a.example/1.m3u8",
+        )
+        assertEquals(listOf("one", "two"), sameFirstOnly.map { it.displayName })
+    }
+
+    @Test
+    fun resolvedUrlComparisonIsStrictOnSchemeQueryAndTrailingSlash() {
+        val schemeDiff = parse(
+            playFrom = "http${'$'}${'$'}${'$'}https",
+            playUrl = "第01集${'$'}http://a.example/1.m3u8${'$'}${'$'}${'$'}第01集${'$'}https://a.example/1.m3u8",
+        )
+        assertEquals(listOf("http", "https"), schemeDiff.map { it.displayName })
+
+        val queryDiff = parse(
+            playFrom = "q1${'$'}${'$'}${'$'}q2",
+            playUrl = "第01集${'$'}https://a.example/play/1?token=one${'$'}${'$'}${'$'}" +
+                "第01集${'$'}https://a.example/play/1/index.m3u8?token=two",
+        )
+        // 严格比较不做 query 归一：同路径但 query 不同不合并
+        assertEquals(2, queryDiff.size)
+        assertEquals(listOf("q1", "q2"), queryDiff.map { it.displayName })
+
+        val queryOrderDiff = parse(
+            playFrom = "q1${'$'}${'$'}${'$'}q2",
+            playUrl = "第01集${'$'}https://a.example/1.m3u8?a=1&b=2${'$'}${'$'}${'$'}" +
+                "第01集${'$'}https://a.example/1.m3u8?b=2&a=1",
+        )
+        assertEquals(listOf("q1", "q2"), queryOrderDiff.map { it.displayName })
+
+        val trailingSlashDiff = parse(
+            playFrom = "s1${'$'}${'$'}${'$'}s2",
+            playUrl = "第01集${'$'}https://a.example/1.m3u8${'$'}${'$'}${'$'}第01集${'$'}https://a.example/1.m3u8/",
+        )
+        assertEquals(listOf("s1", "s2"), trailingSlashDiff.map { it.displayName })
+    }
+
+    @Test
+    fun linesWithDifferentEpisodeNamesButSameResolvedUrlsMergeKeepingRepresentativeNames() {
+        val lines = parse(
+            playFrom = "first${'$'}${'$'}${'$'}second",
+            playUrl = "第01集${'$'}https://a.example/play/1#第02集${'$'}https://a.example/play/2" +
+                "${'$'}${'$'}${'$'}" +
+                "第1集${'$'}https://a.example/play/1/index.m3u8#第2集${'$'}https://a.example/play/2/index.m3u8",
+        )
+
+        assertEquals(1, lines.size)
+        assertEquals("first|second", lines.single().displayName)
+        assertEquals(listOf("第01集", "第02集"), lines.single().episodes.map { it.name })
+        assertEquals(
+            listOf("https://a.example/play/1", "https://a.example/play/2"),
+            lines.single().episodes.map { it.url },
+        )
+    }
+
+    @Test
+    fun unplayableLinesMergeByTheSameResolvedUrlRule() {
+        val lines = parse(
+            playFrom = "share1${'$'}${'$'}${'$'}share2",
+            playUrl = "第01集${'$'}https://a.example/share/1#第02集${'$'}https://a.example/share/2" +
+                "${'$'}${'$'}${'$'}" +
+                "第1集${'$'}https://a.example/share/1#第2集${'$'}https://a.example/share/2",
+        )
+
+        assertEquals(1, lines.size)
+        assertEquals("share1|share2", lines.single().displayName)
+        assertEquals(true, lines.single().unplayable)
+    }
+
+    @Test
+    fun nonAdjacentSameUrlLinesMergeAndKeepEarliestAsRepresentative() {
+        val lines = parse(
+            playFrom = "a${'$'}${'$'}${'$'}b${'$'}${'$'}${'$'}c",
+            playUrl = "第01集${'$'}https://a.example/1.m3u8" +
+                "${'$'}${'$'}${'$'}第01集${'$'}https://b.example/1.m3u8" +
+                "${'$'}${'$'}${'$'}第01集${'$'}https://a.example/1.m3u8",
+        )
+
+        assertEquals(listOf("a|c", "b"), lines.map { it.displayName })
+        assertEquals("https://a.example/1.m3u8", lines[0].episodes.single().url)
+    }
+
+    @Test
     fun singleBareStreamWithNoLineNamesIsOneLine() {
         // 真实数据的"单集电影"：vod_play_from 为空，vod_play_url 只有一条地址。
         // 若不支持，可播放的影片会被误判为"没有可播放线路"。
         val lines = parse(playFrom = "", playUrl = "https://cdn.example/movie.m3u8")
 
         assertEquals(1, lines.size)
-        assertEquals("正片", lines.single().name)
+        assertEquals("正片", lines.single().displayName)
         assertEquals(
             listOf(Episode("正片", "https://cdn.example/movie.m3u8")),
             lines.single().episodes,
@@ -91,7 +238,7 @@ class PlayUrlParserTest {
             playUrl = "线路1${'$'}第01集${'$'}https://a/1.m3u8###线路2${'$'}第01集${'$'}https://b/1.m3u8",
         )
 
-        assertEquals(listOf("线路1", "线路2"), lines.map { it.name })
+        assertEquals(listOf("线路1", "线路2"), lines.map { it.displayName })
         assertEquals("https://a/1.m3u8", lines[0].episodes.single().url)
         assertEquals("https://b/1.m3u8", lines[1].episodes.single().url)
     }
@@ -163,7 +310,7 @@ class PlayUrlParserTest {
         assertEquals(emptyList<PlayLine>(), parse("线路1${'$'}坏段#也坏段"))
         assertEquals(
             listOf("线路2"),
-            parse("线路1${'$'}坏段###线路2${'$'}第01集${'$'}https://b/1.m3u8").map { it.name },
+            parse("线路1${'$'}坏段###线路2${'$'}第01集${'$'}https://b/1.m3u8").map { it.displayName },
         )
     }
 
@@ -174,14 +321,14 @@ class PlayUrlParserTest {
             playUrl = "第01集${'$'}https://a/1.m3u8",
         )
 
-        assertEquals(listOf("线路1"), lines.map { it.name })
+        assertEquals(listOf("线路1"), lines.map { it.displayName })
     }
 
     @Test
     fun namesAndUrlsAreTrimmed() {
         val lines = parse(" 线路1 ${'$'} 第01集 ${'$'} https://a/1.m3u8 ")
 
-        assertEquals("线路1", lines[0].name)
+        assertEquals("线路1", lines[0].displayName)
         assertEquals(listOf(Episode("第01集", "https://a/1.m3u8")), lines[0].episodes)
     }
 
@@ -207,7 +354,7 @@ class PlayUrlParserTest {
                 "https://b.example/play/3#https://b.example/play/4",
         )
 
-        assertEquals(listOf("线路1", "线路2"), lines.map { it.name })
+        assertEquals(listOf("线路1", "线路2"), lines.map { it.displayName })
         assertEquals(
             listOf(
                 Episode("第1集", "https://a.example/share/1"),
@@ -229,7 +376,7 @@ class PlayUrlParserTest {
         val lines = parse(playUrl = "https://a.example/play/1#https://a.example/play/2")
 
         assertEquals(1, lines.size)
-        assertEquals("正片", lines.single().name)
+        assertEquals("正片", lines.single().displayName)
         assertEquals(
             listOf(
                 Episode("第1集", "https://a.example/play/1"),
@@ -272,7 +419,7 @@ class PlayUrlParserTest {
                 "线路2${'$'}https://b.example/play/1",
         )
 
-        assertEquals(listOf("线路1", "线路2"), lines.map { it.name })
+        assertEquals(listOf("线路1", "线路2"), lines.map { it.displayName })
         assertEquals(
             listOf(
                 Episode("第1集", "https://a.example/play/1"),
@@ -328,7 +475,7 @@ class PlayUrlParserTest {
         val lines = parse(playUrl = "https://a.example/1.m3u8?token=a${'$'}b")
 
         assertEquals(1, lines.size)
-        assertEquals("正片", lines.single().name)
+        assertEquals("正片", lines.single().displayName)
         assertEquals("https://a.example/1.m3u8?token=a${'$'}b", lines.single().episodes.single().url)
     }
 

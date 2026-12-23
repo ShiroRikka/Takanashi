@@ -45,4 +45,15 @@ abstract class UserDataStoreContractTest {
         assertEquals(UserData(themeMode = ThemeMode.Dark), updated)
         assertEquals(ThemeMode.Dark, reopenStore(store).read().themeMode)
     }
+
+    @Test
+    fun snapshotsCarryCurrentUserDataVersion() = runTest {
+        val store = openFreshStore()
+
+        assertEquals(CURRENT_USER_DATA_VERSION, store.read().userDataVersion)
+        val updated = store.update { it.copy(themeMode = ThemeMode.Dark) }
+
+        assertEquals(CURRENT_USER_DATA_VERSION, updated.userDataVersion)
+        assertEquals(CURRENT_USER_DATA_VERSION, reopenStore(store).read().userDataVersion)
+    }
 }

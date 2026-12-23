@@ -6,12 +6,12 @@ import com.github.shirorikka.takanashi.data.detail.MovieDetail
 import com.github.shirorikka.takanashi.data.detail.PlayLine
 import com.github.shirorikka.takanashi.data.detail.defaultLineIndex
 import com.github.shirorikka.takanashi.data.search.MovieSourceCandidate
+import com.github.shirorikka.takanashi.data.source.PlaybackUrls
 import com.github.shirorikka.takanashi.data.speed.LineSpeedState
 import com.github.shirorikka.takanashi.data.speed.LineSpeedTestRunner
 import com.github.shirorikka.takanashi.data.speed.SpeedTestFailure
 import com.github.shirorikka.takanashi.data.speed.SpeedTestToolbarState
 import com.github.shirorikka.takanashi.data.speed.speedTestToolbarState
-import com.github.shirorikka.takanashi.ui.player.PlaybackUrls
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -53,8 +53,8 @@ data class DetailLineItem(
     /** 稳定键：规则标识 + vodId + 线路下标。 */
     val key: String get() = "${option.key}\u0000$lineIndex"
 
-    /** 列表展示名：`源名 · 线路名`。 */
-    val displayName: String get() = "${option.source.name} · ${line.name}"
+    /** 列表展示名：`源名 · 线路展示名`（合并线路的展示名按源内顺序用 `|` 连接别名）。 */
+    val displayName: String get() = "${option.source.name} · ${line.displayName}"
 
     /** 可播放线路（不含任何 `/share/` 播放页地址）。 */
     val playable: Boolean get() = line.playable

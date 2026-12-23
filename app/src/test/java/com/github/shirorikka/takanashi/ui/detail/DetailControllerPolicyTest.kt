@@ -47,7 +47,52 @@ class DetailControllerPolicyTest {
         val state = controller.state.value
         assertEquals(1, state.selectedLineIndex)
         assertEquals(0, state.selectedEpisodeIndex)
-        assertEquals("线路二", state.selectedLine?.name)
+        assertEquals("线路二", state.selectedLine?.displayName)
+    }
+
+    @Test
+    fun mergedSameUrlLinesDisplayAliasesSelectRepresentativeAndCountUnplayableAfterMerge() = runTest {
+        val url = "${source.api}?ac=videolist&ids=42"
+        val repo = DetailRepository(
+            ScriptedSourceApi(
+                mapOf(
+                    url to detailJson(
+                        lines = "hhyun\$\$\$hhm3u8\$\$\$other\$\$\$shareA\$\$\$shareB",
+                        playUrl = "第1集\$https://v.example/play/a1#第2集\$https://v.example/play/a2" +
+                            "\$\$\$第1集\$https://v.example/play/a1/index.m3u8#第2集\$https://v.example/play/a2/index.m3u8" +
+                            "\$\$\$第1集\$https://o.example/1.m3u8" +
+                            "\$\$\$第1集\$https://s.example/share/1#第2集\$https://s.example/share/2" +
+                            "\$\$\$第1集\$https://s.example/share/1#第2集\$https://s.example/share/2",
+                    ),
+                ),
+            ),
+        )
+        val controller = DetailController(
+            repository = repo,
+            speedTestRunner = noopSpeedTestRunner,
+            scope = CoroutineScope(UnconfinedTestDispatcher()),
+        )
+        controller.open(source, "42")
+
+        val state = controller.state.value
+        assertEquals(listOf("hhyun|hhm3u8", "other"), state.playableLines.map { it.line.displayName })
+        assertEquals(listOf("shareA|shareB"), state.unplayableLines.map { it.line.displayName })
+        assertEquals("源A · hhyun|hhm3u8", state.playableLines.first().displayName)
+        assertEquals(0, state.selectedLineIndex)
+        assertEquals("hhyun|hhm3u8", state.selectedLine?.displayName)
+        assertEquals(listOf("第1集", "第2集"), state.selectedLine?.episodes?.map { it.name })
+        assertEquals(
+            listOf("https://v.example/play/a1", "https://v.example/play/a2"),
+            state.selectedLine?.episodes?.map { it.url },
+        )
+
+        // 点选另一条线路后再点选合并行：选中代表线路下标与代表线路集列表
+        controller.selectLine(1)
+        assertEquals("other", controller.state.value.selectedLine?.displayName)
+        controller.selectLine(state.sources.single(), 0)
+        assertEquals(0, controller.state.value.selectedLineIndex)
+        assertEquals("hhyun|hhm3u8", controller.state.value.selectedLine?.displayName)
+        assertEquals(listOf("第1集", "第2集"), controller.state.value.selectedLine?.episodes?.map { it.name })
     }
 
     @Test

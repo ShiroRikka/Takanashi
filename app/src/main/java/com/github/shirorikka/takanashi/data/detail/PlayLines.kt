@@ -1,5 +1,6 @@
 package com.github.shirorikka.takanashi.data.detail
 
+import com.github.shirorikka.takanashi.data.source.PlaybackUrls
 import com.github.shirorikka.takanashi.data.source.PlayUrlShape
 
 /** 一集中的某一条可播放地址：集名（如"第01集"）绑定一个播放地址。 */
@@ -9,12 +10,21 @@ data class Episode(
 )
 
 /**
- * 一条播放线路（见 GLOSSARY.md「线路」）：线路名 + 该线路下的全部集。
+ * 一条播放线路（见 GLOSSARY.md「线路」）：线路别名列表 + 该线路下的全部集。
+ *
+ * 同一条线路的多个 **线路别名** 按源内顺序保存；[displayName] 用 `|` 连接并按序去重，
+ * 单别名保持原名。
  */
 data class PlayLine(
-    val name: String,
+    val aliases: List<String>,
     val episodes: List<Episode>,
 ) {
+    /** 兼容按单线路别名构造：别名列表只含该名。 */
+    constructor(name: String, episodes: List<Episode>) : this(listOf(name), episodes)
+
+    /** 线路展示名：别名按源内顺序用 `|` 连接，重复别名只保留一次；单别名保持原名。 */
+    val displayName: String get() = aliases.distinct().joinToString(ALIAS_SEPARATOR)
+
     /** 按下标取集；越界返回 null。 */
     fun episodeAt(index: Int): Episode? = episodes.getOrNull(index)
 
@@ -26,6 +36,10 @@ data class PlayLine(
 
     /** 可播放线路（不含任何 `/share/` 播放页地址，可用于本机播放、投屏与测速）。 */
     val playable: Boolean get() = !unplayable
+
+    private companion object {
+        const val ALIAS_SEPARATOR = "|"
+    }
 }
 
 /**
@@ -33,9 +47,16 @@ data class PlayLine(
  *
  * 地址收紧为 http(s) 可播地址（忽略大小写、不含空白），不按扩展名过滤；
  * 集名 trim 并压缩内部连续空白，清洗后为空自动 `第N集`（该线路内已保留集序号）；
- * 线路名 trim，无名线路自动 `线路N`（单线路无名用「正片」）；无有效集的线路丢弃。
+ * 线路别名 trim，无名线路自动 `线路N`（单线路无名用「正片」）；无有效集的线路丢弃。
+ *
+ * 同一播放源内集数相同且逐集经 [PlaybackUrls.resolve] 后地址严格相等（集名不参与）的线路
+ * 合并为一条：代表线路取源内顺序最前的一条并沿用其集名，其余 **线路别名** 按源内顺序
+ * 保留在该线路的别名列表中。
  */
-fun parsePlayLines(playFrom: String, playUrl: String): List<PlayLine> {
+fun parsePlayLines(playFrom: String, playUrl: String): List<PlayLine> =
+    mergeSameResolvedUrlLines(parseRawPlayLines(playFrom, playUrl))
+
+private fun parseRawPlayLines(playFrom: String, playUrl: String): List<PlayLine> {
     val trimmedUrl = playUrl.trim()
     if (trimmedUrl.isEmpty()) return emptyList()
 
@@ -55,7 +76,7 @@ fun parsePlayLines(playFrom: String, playUrl: String): List<PlayLine> {
         } else {
             bareUrls.mapIndexed { index, url -> Episode(autoEpisodeName(index + 1), url) }
         }
-        return listOf(PlayLine(name = lineName, episodes = episodes))
+        return listOf(PlayLine(aliases = listOf(lineName), episodes = episodes))
     }
 
     val bodies = splitLineBodies(trimmedUrl)
@@ -65,7 +86,7 @@ fun parsePlayLines(playFrom: String, playUrl: String): List<PlayLine> {
         return names.indices.mapNotNull { i ->
             val body = bodies.getOrNull(i) ?: return@mapNotNull null
             val episodes = parseLineEpisodes(body)
-            if (episodes.isEmpty()) null else PlayLine(name = names[i], episodes = episodes)
+            if (episodes.isEmpty()) null else PlayLine(aliases = listOf(names[i]), episodes = episodes)
         }
     }
 
@@ -76,7 +97,7 @@ fun parsePlayLines(playFrom: String, playUrl: String): List<PlayLine> {
         if (embedded != null) {
             val name = body.substring(0, embedded).trim()
             val episodes = parseLineEpisodes(body.substring(embedded + 1))
-            if (episodes.isEmpty() || name.isEmpty()) null else PlayLine(name = name, episodes = episodes)
+            if (episodes.isEmpty() || name.isEmpty()) null else PlayLine(aliases = listOf(name), episodes = episodes)
         } else {
             val episodes = parseLineEpisodes(body)
             if (episodes.isEmpty()) {
@@ -87,10 +108,34 @@ fun parsePlayLines(playFrom: String, playUrl: String): List<PlayLine> {
                 } else {
                     autoLineName(index + 1)
                 }
-                PlayLine(name = name, episodes = episodes)
+                PlayLine(aliases = listOf(name), episodes = episodes)
             }
         }
     }
+}
+
+/**
+ * 同一播放源内合并逐集最终地址严格相等的线路：代表线路取源内顺序最前的一条（沿用其集名与
+ * 原始地址），其余 **线路别名** 按源内顺序并入代表线路的别名列表；重复别名只保留一次。
+ */
+private fun mergeSameResolvedUrlLines(lines: List<PlayLine>): List<PlayLine> {
+    if (lines.size < 2) return lines
+    val merged = mutableListOf<PlayLine>()
+    val indexByResolvedUrls = HashMap<List<String>, Int>()
+    for (line in lines) {
+        val key = line.episodes.map { PlaybackUrls.resolve(it.url) }
+        val existingIndex = indexByResolvedUrls[key]
+        if (existingIndex == null) {
+            indexByResolvedUrls[key] = merged.size
+            merged += line.copy(aliases = line.aliases.distinct())
+        } else {
+            val existing = merged[existingIndex]
+            merged[existingIndex] = existing.copy(
+                aliases = (existing.aliases + line.aliases).distinct(),
+            )
+        }
+    }
+    return merged
 }
 
 /**

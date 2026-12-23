@@ -54,6 +54,10 @@ data class UserData(
     @OptIn(ExperimentalSerializationApi::class)
     @EncodeDefault(EncodeDefault.Mode.NEVER)
     val onboardingCompleted: Boolean = false,
+    /** 持久化数据版本标记；低于 [CURRENT_USER_DATA_VERSION] 的旧数据读取时一次性清空旧播放记录。 */
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.ALWAYS)
+    val userDataVersion: Int = CURRENT_USER_DATA_VERSION,
 ) {
     val normalizedPlayerSpeed: Float
         get() = normalizePlayerSpeed(playerSpeed)
@@ -62,14 +66,17 @@ data class UserData(
         get() = SeedPreset.fromId(seedPresetId)
 
     fun sanitized(): UserData {
+        val needsPlayRecordsReset = userDataVersion < CURRENT_USER_DATA_VERSION
+        val cleanVersion = if (needsPlayRecordsReset) CURRENT_USER_DATA_VERSION else userDataVersion
         val cleanSpeed = normalizedPlayerSpeed
         val cleanFavorites = sanitizeFavorites(favorites)
         val cleanEnabled = enabledBySourceApi.filterKeys { it.isNotBlank() }
         val cleanOrder = sourceOrder.filter { it.isNotBlank() }.distinct()
         val cleanHistory = sanitizeSearchHistory(searchHistory)
-        val cleanRecords = sanitizePlayRecords(playRecords)
+        val cleanRecords = if (needsPlayRecordsReset) emptyList() else sanitizePlayRecords(playRecords)
         val cleanPreset = seedPreset.id
         return if (
+            userDataVersion == cleanVersion &&
             playerSpeed == cleanSpeed &&
             cleanFavorites === favorites &&
             cleanEnabled == enabledBySourceApi &&
@@ -88,6 +95,7 @@ data class UserData(
                 searchHistory = cleanHistory,
                 playRecords = cleanRecords,
                 seedPresetId = cleanPreset,
+                userDataVersion = cleanVersion,
             )
         }
     }
@@ -108,6 +116,12 @@ data class UserData(
             if (speed in PLAYER_SPEED_OPTIONS) speed else DEFAULT_PLAYER_SPEED
     }
 }
+
+/** 旧版本用户数据没有版本标记，按 0 处理。 */
+const val LEGACY_USER_DATA_VERSION: Int = 0
+
+/** 当前用户数据版本；首次读取旧版本数据时一次性清空旧播放记录并写入该标记。 */
+const val CURRENT_USER_DATA_VERSION: Int = 1
 
 private fun sanitizeFavorites(favorites: List<Favorite>): List<Favorite> {
     val deduped = LinkedHashMap<FavoriteKey, Favorite>(favorites.size)

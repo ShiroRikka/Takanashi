@@ -11,6 +11,8 @@ import org.junit.Test
  * - 唯一键（源 api + vodId）：单影片只保留一条记录，写入新记录替换旧记录；
  * - 记录随其他用户偏好一起读写、互不覆盖，重启（重新打开存储）后仍在；
  * - 默认空列表不写进 JSON（兼容旧数据与既有精确 JSON 断言）；
+ * - 旧版本 JSON 首次读取时一次性清空旧播放记录并写入当前版本标记，收藏/搜索历史/设置保留，
+ *   之后新保存的播放记录正常持久化且重启后仍在；
  * - 损坏 JSON / 非法字段值宽容回退默认；缺键/负值/重复键/超量记录被清洗。
  */
 class PlayRecordPersistenceTest {
@@ -151,7 +153,7 @@ class PlayRecordPersistenceTest {
         store.update { it.copy(themeMode = ThemeMode.Dark) }
 
         assertEquals(
-            """{"themeMode":"Dark"}""",
+            """{"themeMode":"Dark","userDataVersion":1}""",
             prefs.getString(SharedPrefsUserDataStore.KEY_USER_DATA, null),
         )
         assertTrue(SharedPrefsUserDataStore(prefs).read().playRecords.isEmpty())
@@ -173,6 +175,92 @@ class PlayRecordPersistenceTest {
         assertEquals(1.5f, data.playerSpeed)
         assertFalse(data.exactMatchEnabled)
         assertFalse(data.autoNextEpisode)
+    }
+
+    @Test
+    fun legacyJsonWithoutVersionMarkerClearsPlayRecordsButKeepsFavoritesHistoryAndSettings() = runTest {
+        val prefs = FakeSharedPreferences(
+            mapOf(
+                SharedPrefsUserDataStore.KEY_USER_DATA to
+                    """{"themeMode":"Dark","playerSpeed":1.5,"exactMatchEnabled":false,"autoNextEpisode":false,"adFilterEnabled":false,"favorites":[{"sourceApi":"api-a","vodId":"1","title":"收藏影片","year":"2024","savedAtMillis":100}],"searchHistory":[{"keyword":"凡人修仙传","searchedAtMillis":200}],"playRecords":[{"sourceApi":"api-a","vodId":"1","title":"旧记录","lineIndex":1,"lineName":"线路2","episodeIndex":2,"episodeName":"第03集","positionMs":120000,"durationMs":3600000,"completed":false,"updatedAtMillis":300}]}""",
+            ),
+        )
+
+        val data = SharedPrefsUserDataStore(prefs).read()
+
+        assertTrue(data.playRecords.isEmpty())
+        assertEquals(ThemeMode.Dark, data.themeMode)
+        assertEquals(1.5f, data.playerSpeed)
+        assertFalse(data.exactMatchEnabled)
+        assertFalse(data.autoNextEpisode)
+        assertFalse(data.adFilterEnabled)
+        assertEquals(
+            listOf(Favorite(ruleId = "api-a", vodId = "1", title = "收藏影片", year = "2024", savedAtMillis = 100L)),
+            data.favorites,
+        )
+        assertEquals(listOf(SearchHistoryEntry("凡人修仙传", 200L)), data.searchHistory)
+    }
+
+    @Test
+    fun legacyDataIsClearedOnceAndLaterPlayRecordsSurviveRepeatedReopening() = runTest {
+        val legacyJson =
+            """{"themeMode":"Dark","favorites":[{"sourceApi":"api-a","vodId":"1","title":"收藏影片","savedAtMillis":100}],"searchHistory":[{"keyword":"凡人修仙传","searchedAtMillis":200}],"playRecords":[{"sourceApi":"api-a","vodId":"1","title":"旧记录","positionMs":120000,"updatedAtMillis":300}]}"""
+        val prefs = FakeSharedPreferences(
+            mapOf(SharedPrefsUserDataStore.KEY_USER_DATA to legacyJson),
+        )
+
+        val migrated = SharedPrefsUserDataStore(prefs).read()
+
+        assertTrue(migrated.playRecords.isEmpty())
+        assertEquals(CURRENT_USER_DATA_VERSION, migrated.userDataVersion)
+        val rawAfterMigration = prefs.getString(SharedPrefsUserDataStore.KEY_USER_DATA, null)
+        assertTrue(
+            "raw=$rawAfterMigration",
+            rawAfterMigration != null &&
+                rawAfterMigration.contains("\"userDataVersion\":$CURRENT_USER_DATA_VERSION") &&
+                !rawAfterMigration.contains("playRecords"),
+        )
+
+        // 任意一次更新写回的数据都携带新版本标记，其他数据保留
+        val store = SharedPrefsUserDataStore(prefs)
+        val afterUnrelatedUpdate = store.update { it.copy(themeMode = ThemeMode.Light) }
+        assertEquals(CURRENT_USER_DATA_VERSION, afterUnrelatedUpdate.userDataVersion)
+        assertEquals(ThemeMode.Light, afterUnrelatedUpdate.themeMode)
+        assertEquals(1, afterUnrelatedUpdate.favorites.size)
+        assertEquals(1, afterUnrelatedUpdate.searchHistory.size)
+
+        val fresh = record(ruleId = "api-a", vodId = "2", title = "新记录", updatedAtMillis = 400L)
+        store.update { it.copy(playRecords = listOf(fresh)) }
+
+        val firstReopen = SharedPrefsUserDataStore(prefs)
+        assertEquals(listOf(fresh), firstReopen.read().playRecords)
+        val secondReopen = SharedPrefsUserDataStore(prefs)
+        assertEquals(listOf(fresh), secondReopen.read().playRecords)
+        assertEquals(CURRENT_USER_DATA_VERSION, secondReopen.read().userDataVersion)
+    }
+
+    @Test
+    fun updateOnLegacyJsonDropsOldRecordsReplacesWithNewRecordAndPreservesOtherData() = runTest {
+        val prefs = FakeSharedPreferences(
+            mapOf(
+                SharedPrefsUserDataStore.KEY_USER_DATA to
+                    """{"themeMode":"Dark","favorites":[{"sourceApi":"api-a","vodId":"1","title":"收藏影片","savedAtMillis":100}],"searchHistory":[{"keyword":"凡人修仙传","searchedAtMillis":200}],"playRecords":[{"sourceApi":"api-a","vodId":"1","title":"旧记录","positionMs":120000,"updatedAtMillis":300}]}""",
+            ),
+        )
+        val store = SharedPrefsUserDataStore(prefs)
+        val fresh = record(ruleId = "api-b", vodId = "2", title = "新记录", updatedAtMillis = 400L)
+
+        val updated = store.update {
+            it.copy(playRecords = PlayProgress.withRecord(it.playRecords, fresh))
+        }
+
+        assertEquals(listOf(fresh), updated.playRecords)
+        assertEquals(ThemeMode.Dark, updated.themeMode)
+        assertEquals(1, updated.favorites.size)
+        assertEquals(1, updated.searchHistory.size)
+        assertEquals(CURRENT_USER_DATA_VERSION, updated.userDataVersion)
+        assertEquals(listOf(fresh), SharedPrefsUserDataStore(prefs).read().playRecords)
+        assertEquals(CURRENT_USER_DATA_VERSION, SharedPrefsUserDataStore(prefs).read().userDataVersion)
     }
 
     // ---- 损坏/非法数据回退 ----
@@ -205,7 +293,7 @@ class PlayRecordPersistenceTest {
         val prefs = FakeSharedPreferences(
             mapOf(
                 SharedPrefsUserDataStore.KEY_USER_DATA to
-                    """{"themeMode":"Dark","playRecords":null}""",
+                    """{"userDataVersion":$CURRENT_USER_DATA_VERSION,"themeMode":"Dark","playRecords":null}""",
             ),
         )
 
@@ -220,7 +308,7 @@ class PlayRecordPersistenceTest {
         val prefs = FakeSharedPreferences(
             mapOf(
                 SharedPrefsUserDataStore.KEY_USER_DATA to
-                    """{"playRecords":[{"sourceApi":"api-a","vodId":"1","positionMs":5000,"futureField":true}]}""",
+                    """{"userDataVersion":$CURRENT_USER_DATA_VERSION,"playRecords":[{"sourceApi":"api-a","vodId":"1","positionMs":5000,"futureField":true}]}""",
             ),
         )
 
