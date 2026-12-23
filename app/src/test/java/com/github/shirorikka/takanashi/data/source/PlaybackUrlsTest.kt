@@ -1,4 +1,4 @@
-package com.github.shirorikka.takanashi.ui.player
+package com.github.shirorikka.takanashi.data.source
 
 import org.junit.Assert.assertEquals
 import org.junit.Test
