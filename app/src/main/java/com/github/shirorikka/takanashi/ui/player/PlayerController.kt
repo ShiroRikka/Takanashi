@@ -17,6 +17,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -63,8 +64,11 @@ import kotlinx.coroutines.launch
  * [release] 观察其事件并下发命令，因此可以在 JVM 上单测状态机与播放器委托。
  *
  * @param userDataStore 倍速、自动下一集偏好与播放记录持久化；默认纯内存实现便于测试。
- * @param scope 读取/写入偏好的协程作用域；生产由 Activity 注入主线程作用域，
- *   确保对播放器的调用发生在 ExoPlayer 的 applicaton 线程上。
+ * @param scope 读取偏好、收集广告过滤/投屏事件与派发一次性用户数据写入的协程作用域；生产由 MainActivity
+ *   注入从 Activity 父作用域派生的主线程作用域，确保对播放器的调用发生在 ExoPlayer 的
+ *   application 线程上；Activity 销毁取消父作用域后旧收集器与后台任务停止，但播放记录
+ *   最终保存与偏好写入等一次性用户数据写入脱离已取消的父 Job 运行至完成，避免退出
+ *   瞬间丢失落盘。
  * @param nowMillis 当前时间（毫秒），用于记录更新时间与周期保存节流；测试可注入假时钟。
  * @param adFilterPreference 广告过滤全局开关的单一真源（须由调用方显式注入，避免绕过共享实例）；
  *   状态同步观察其 `enabled` 流，本机解析器经 [adFilterEnabled] 实时读取开关；
@@ -469,7 +473,7 @@ class PlayerController(
         speedChosenByUser = true
         _state.update { PlayerLogic.setSpeed(it, normalized) }
         applySpeed(normalized)
-        scope.launch {
+        launchUserDataWrite {
             try {
                 userDataStore.update { it.copy(playerSpeed = normalized) }
             } catch (cause: CancellationException) {
@@ -488,7 +492,7 @@ class PlayerController(
     fun setAutoNextEpisode(enabled: Boolean) {
         autoNextChosenByUser = true
         _state.update { PlayerLogic.setAutoNext(it, enabled) }
-        scope.launch {
+        launchUserDataWrite {
             try {
                 userDataStore.update { it.copy(autoNextEpisode = enabled) }
             } catch (cause: CancellationException) {
@@ -916,7 +920,9 @@ class PlayerController(
         val optimistic = recordFor(previous)
         if (previous != null && optimistic.sameContentAs(previous)) return
         lastPersistedRecord = optimistic
-        scope.launch {
+        // 退出时 Activity 父作用域可能先于 Compose 的 release() 被取消：最终保存（含已在途的
+        // 周期保存）必须脱离已取消的父 Job 完成，否则本次写盘会被跳过或半途取消。
+        launchUserDataWrite {
             try {
                 val updated = userDataStore.update { data ->
                     val record = recordFor(
@@ -935,6 +941,15 @@ class PlayerController(
                 if (lastPersistedRecord === optimistic) lastPersistedRecord = previous
             }
         }
+    }
+
+    /**
+     * 一次性用户数据写入脱离 Activity 父 Job 运行至完成：`onDestroy()` 取消父作用域可能
+     * 早于 Compose 对 `release()` 的调用，最终播放记录与偏好落盘不能因作用域已取消而丢弃；
+     * 持续收集器（广告过滤/投屏事件）仍留在 [scope] 上随 Activity 销毁停止。
+     */
+    private fun launchUserDataWrite(block: suspend () -> Unit) {
+        scope.launch(NonCancellable) { block() }
     }
 
     /** 读取持久化倍速并应用；用户已手动选择过则不被迟到的旧值覆盖。 */

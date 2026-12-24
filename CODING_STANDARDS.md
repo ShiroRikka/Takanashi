@@ -8,9 +8,11 @@
 
 ## 单一真源与显式注入
 
-- 应用级共享偏好/单例（如 `AdFilterPreference`）在 `MainActivity` 创建并 `start()`，**显式注入** `SettingsController`、`PlayerController` 与中转代理 provider；controller/settings 构造函数不留“悄悄新建一份私有实例”的默认参数。
+- 应用级共享状态/单例（`UserDataStore`、`RuleStore`、`AdFilterPreference`、`CastController` 等）由 `TakanashiApplication` 创建并持有；`AdFilterPreference` 在 Application 启动时只 `start()` 一次，中转代理的广告过滤开关 provider 也只接线一次。它们**显式注入** `SettingsController`、`PlayerController` 与中转代理 provider；controller/settings 构造函数不留“悄悄新建一份私有实例”的默认参数。
 - 多个 UI 入口读同一个状态：同一界面不要同时复制 `StateFlow.collectAsState()` 与 `UiState` 字段两份开关值；选一层作为 UI 真源（现有偏好状态已镜像进 `PlayerUiState` 时，界面统一读 `state.*`）。
 - 同值不触发副作用：切换开关前比较当前值；持久化失败不撤销本次会话已生效的值。
+- 页面与功能控制器按 Activity 生命周期创建，但由 `MainActivity` 的同一个父 `SupervisorJob` 派生的作用域显式注入：后台控制器用 `Dispatchers.Default`，需要主线程回调的控制器用 `Dispatchers.Main.immediate`，不把所有控制器统一挪到主线程。`MainActivity.onDestroy()` 统一取消父作用域，不新增每个控制器的 `close()` 或仅包装作用域取消的浅模块。
+- 退出应用（`isFinishing`）时先在 `MainActivity.onDestroy()` 调用进程级 `CastController.stop()` 统一取消设备发现、停止中转代理、通知并停止控制点、复位投屏状态（含面板、设备列表、发现中与提示等瞬态 UI 状态），再取消 Activity 父作用域；非 `isFinishing` 的配置变化重建不停止投屏。`MainActivity` 不持有中转代理字段，退出清理由投屏控制器负责。取消父作用域会停止持续收集器与后台任务；播放记录最终保存与设置/播放偏好等一次性用户数据写入须脱离已取消的父 Job 运行至完成，避免退出瞬间丢失最终落盘。
 
 ## 纯逻辑与副作用分层
 
