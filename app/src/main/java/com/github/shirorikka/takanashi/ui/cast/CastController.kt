@@ -26,13 +26,17 @@ import kotlin.coroutines.coroutineContext
  * 投屏状态持有者：持有 [CastUiState]，把"打开面板 / 选择设备 / 切换模式 /
  * 停止投屏"翻译成 [CastLogic] 的状态变化并调用 [DlnaCastApi] 与 [RelayProxy]。
  *
+ * 生产接线在 `TakanashiApplication` 中以进程级作用域构造并持有，装配进程级
+ * [DlnaCastApi]（jUPnP 控制点）与 [RelayProxy] 单例；Activity 旋转/重建不重建控制器，
+ * 投屏状态不丢失。
+ *
  * 播放页通过 [onMediaChanged] 把当前线路的地址喂进来；本类不读播放器状态，
  * 与 [com.github.shirorikka.takanashi.ui.player.PlayerController] 各管一件事。
  */
 class CastController(
     private val castApi: DlnaCastApi,
     private val relayProxy: RelayProxy,
-    // 投屏请求不该随离开播放页而中断，因此与控制器同生命周期；测试可注入
+    // 投屏请求不该随离开播放页而中断：生产由 TakanashiApplication 注入进程级作用域；测试可注入
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
     private val discoveryTimeoutMillis: Long = DISCOVERY_TIMEOUT_MILLIS,
 ) {

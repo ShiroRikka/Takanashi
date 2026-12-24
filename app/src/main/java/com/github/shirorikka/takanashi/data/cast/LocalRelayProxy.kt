@@ -60,8 +60,9 @@ class LocalRelayProxy(context: Context) : RelayProxy {
     /**
      * 广告过滤开关的实时读取源（进程级单一真源的 provider lambda）：
      * 每次处理播放列表请求时读取，不在建 server / retarget 时快照。
-     * [shared] 是进程级单例，MainActivity 每次 `onCreate` 都要通过
-     * [setAdFilterEnabledProvider] 重设，旋转重建后仍指向当前偏好实例。
+     * [shared] 是进程级单例，由 [com.github.shirorikka.takanashi.TakanashiApplication]
+     * 在应用启动时通过 [setAdFilterEnabledProvider] 一次性接线到其持有的偏好实例，
+     * Activity 旋转/重建不再重设。
      */
     @Volatile
     private var adFilterEnabledProvider: () -> Boolean = { true }
@@ -94,7 +95,7 @@ class LocalRelayProxy(context: Context) : RelayProxy {
                     return@withContext null
                 }
                 try {
-                    // 开关 provider 每次请求读取：闭包读 LocalRelayProxy 的当前字段（可被 MainActivity 重设）
+                    // 开关 provider 每次请求读取：闭包读 LocalRelayProxy 的当前字段（由 Application 启动时接线一次）
                     val started = RelayServer(host, client) { adFilterEnabledProvider() }
                     started.start()
                     server = started
@@ -167,7 +168,8 @@ class LocalRelayProxy(context: Context) : RelayProxy {
 
         /**
          * 进程内共享的单例：Activity 因旋转重建时，代理与前台服务必须继续存活，
-         * 否则电视上的中转流会被打断；退出应用时由 MainActivity 调用 [stop]。
+         * 否则电视上的中转流会被打断；作为进程级状态由 TakanashiApplication 持有，
+         * 广告过滤开关 provider 在那里启动时一次性接线。退出应用时由 MainActivity 触发 [stop]。
          */
         fun shared(context: Context): LocalRelayProxy = synchronized(this) {
             instance ?: LocalRelayProxy(context.applicationContext).also { instance = it }

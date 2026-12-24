@@ -8,7 +8,7 @@
 
 ## 单一真源与显式注入
 
-- 应用级共享偏好/单例（如 `AdFilterPreference`）在 `MainActivity` 创建并 `start()`，**显式注入** `SettingsController`、`PlayerController` 与中转代理 provider；controller/settings 构造函数不留“悄悄新建一份私有实例”的默认参数。
+- 应用级共享状态/单例（`UserDataStore`、`RuleStore`、`AdFilterPreference`、`CastController` 等）由 `TakanashiApplication` 创建并持有；`AdFilterPreference` 在 Application 启动时只 `start()` 一次，中转代理的广告过滤开关 provider 也只接线一次。它们**显式注入** `SettingsController`、`PlayerController` 与中转代理 provider；controller/settings 构造函数不留“悄悄新建一份私有实例”的默认参数。
 - 多个 UI 入口读同一个状态：同一界面不要同时复制 `StateFlow.collectAsState()` 与 `UiState` 字段两份开关值；选一层作为 UI 真源（现有偏好状态已镜像进 `PlayerUiState` 时，界面统一读 `state.*`）。
 - 同值不触发副作用：切换开关前比较当前值；持久化失败不撤销本次会话已生效的值。
 
