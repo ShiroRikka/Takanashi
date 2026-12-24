@@ -30,10 +30,6 @@ class SharedPrefsRuleStore(
 ) : RuleStore {
 
     private val mutex = Mutex()
-    private val json = Json {
-        ignoreUnknownKeys = true
-        encodeDefaults = true
-    }
 
     override suspend fun loadRules(): List<InstalledRule> = withContext(ioDispatcher) {
         decodeRules(prefs.getString(KEY_RULES, null))
@@ -41,7 +37,7 @@ class SharedPrefsRuleStore(
 
     override suspend fun saveRules(rules: List<InstalledRule>) = mutex.withLock {
         withContext(ioDispatcher) {
-            val encoded = json.encodeToString(ListSerializer(InstalledRule.serializer()), rules)
+            val encoded = RULE_JSON.encodeToString(ListSerializer(InstalledRule.serializer()), rules)
             prefs.edit().putString(KEY_RULES, encoded).commit()
             Unit
         }
@@ -60,19 +56,34 @@ class SharedPrefsRuleStore(
         }
     }
 
-    private fun decodeRules(raw: String?): List<InstalledRule> {
-        if (raw.isNullOrBlank()) return emptyList()
-        return try {
-            json.decodeFromString(ListSerializer(InstalledRule.serializer()), raw)
-                .filter { it.id.isNotBlank() && it.name.isNotBlank() && it.api.isNotBlank() }
-        } catch (_: Exception) {
-            emptyList()
-        }
-    }
-
     companion object {
+        /** SharedPreferences 文件名；改名会丢失已安装规则与自定义仓库地址。 */
+        internal const val PREFS_NAME = "takanashi_rules"
         const val KEY_RULES = "installed_rules_json"
         const val KEY_CUSTOM_REPOSITORY_URL = "custom_repository_url"
+
+        /**
+         * 同步读取有效已安装规则数量（供进程级更新控制器的冷启动判断使用）：
+         * 与 [loadRules] 共用同一份宽容解码与有效性过滤，缺失或损坏数据均返回 0。
+         */
+        internal fun installedCount(prefs: SharedPreferences): Int =
+            decodeRules(prefs.getString(KEY_RULES, null)).size
+    }
+}
+
+private val RULE_JSON = Json {
+    ignoreUnknownKeys = true
+    coerceInputValues = true
+    encodeDefaults = true
+}
+
+private fun decodeRules(raw: String?): List<InstalledRule> {
+    if (raw.isNullOrBlank()) return emptyList()
+    return try {
+        RULE_JSON.decodeFromString(ListSerializer(InstalledRule.serializer()), raw)
+            .filter { it.id.isNotBlank() && it.name.isNotBlank() && it.api.isNotBlank() }
+    } catch (_: Exception) {
+        emptyList()
     }
 }
 

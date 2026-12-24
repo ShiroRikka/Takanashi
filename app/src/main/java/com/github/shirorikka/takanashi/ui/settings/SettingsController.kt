@@ -8,6 +8,7 @@ import com.github.shirorikka.takanashi.data.user.UserDataStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -32,7 +33,8 @@ data class AppearanceUiState(
 /**
  * 外观设置、广告过滤开关、全局主题与缓存清理状态持有者。每个设置项立即生效并异步持久化到 [UserDataStore]；
  * 广告过滤开关委托注入的 [AdFilterPreference] 单一真源（与播放器、中转投屏共用同一实例）。
- * 生产由 MainActivity 注入从 Activity 父作用域派生的主线程作用域，Activity 销毁时随之取消。
+ * 生产由 MainActivity 注入从 Activity 父作用域派生的主线程作用域，Activity 销毁时随之取消；
+ * 但一次性设置持久化写入脱离已取消的父 Job 运行至完成，避免退出瞬间的最后一次切换丢失。
  */
 class SettingsController(
     private val userDataStore: UserDataStore,
@@ -116,7 +118,9 @@ class SettingsController(
     }
 
     private fun persist(transform: (UserData) -> UserData) {
-        scope.launch {
+        // 一次性持久化脱离 Activity 父 Job 运行至完成：退出瞬间的最后一次设置切换也不能因
+        // 作用域已取消而丢失；持续任务（start 读取、缓存清理）仍随 scope 取消停止。
+        scope.launch(NonCancellable) {
             try {
                 userDataStore.update(transform)
             } catch (cause: CancellationException) {

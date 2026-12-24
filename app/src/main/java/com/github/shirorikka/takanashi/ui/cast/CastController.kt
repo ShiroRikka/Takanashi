@@ -98,6 +98,7 @@ class CastController(
     /** 收起面板：已投出的电视继续播放；没有已投出的电视时释放协议栈进入空闲。 */
     fun close() {
         discoverJob?.cancel()
+        discoverJob = null
         _state.update { CastLogic.close(it) }
         // 刚 stop() 过的设备已无投出，等 stop 通知完成后由空闲任务释放协议栈
         if (!_state.value.castConnected) idleProtocolStack(after = stopJob)
@@ -199,13 +200,18 @@ class CastController(
     }
 
     /**
-     * 停止投屏：清空设备与地址，停掉中转代理，通知电视停止并释放协议栈进入空闲。
-     * 退出应用时由 `MainActivity` 在 `isFinishing` 下调用，统一完成中转代理停止、
-     * 通知并停止 DLNA 控制点与投屏状态复位；停止协程运行在进程级 [scope] 上，
-     * 不随 Activity 父作用域取消而中断。
+     * 停止投屏并复位投屏状态：取消设备发现与在途投屏任务（清空引用，避免旧发现任务
+     * 在退出后继续写入设备列表），清空已投出/投屏中状态及面板、设备列表、发现中与提示等
+     * 瞬态 UI 状态，停掉中转代理，通知电视停止并释放协议栈进入空闲；保留用户选过的模式
+     * 与当前媒体以便再次投屏。退出应用时由 `MainActivity` 在 `isFinishing` 下调用，
+     * 统一完成中转代理停止、通知并停止 DLNA 控制点与投屏状态复位；停止协程运行在进程级
+     * [scope] 上，不随 Activity 父作用域取消而中断。
      */
     fun stop() {
+        discoverJob?.cancel()
+        discoverJob = null
         castJob?.cancel()
+        castJob = null
         _state.update { CastLogic.stop(it) }
         relayProxy.stop()
         val previousStop = stopJob
