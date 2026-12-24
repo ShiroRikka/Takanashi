@@ -52,8 +52,9 @@ class LocalRelayProxy(context: Context) : RelayProxy {
     private var server: RelayServer? = null
 
     /**
-     * 每次 [stop] 递增的代数：投屏协程可能在 [stop] 之后才拿到锁（例如旋转
-     * 屏幕销毁 Activity 时投屏请求仍在启动代理），凭它识别并放弃过期启动。
+     * 每次 [stop] 递增的代数：投屏协程可能在 [stop] 之后才拿到锁（例如用户取消
+     * 投屏或退出应用时 `CastController.stop()` 已先调用本方法，而在途的
+     * `proxyUrlFor` 仍在等待锁 / 启动代理），凭它识别并放弃过期启动。
      */
     private var generation = 0
 

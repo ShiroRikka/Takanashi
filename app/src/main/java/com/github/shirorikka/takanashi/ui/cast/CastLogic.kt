@@ -241,8 +241,17 @@ object CastLogic {
         discovering = false,
     )
 
-    /** 停止投屏：清空已投出状态，播放页回到未投屏；保留用户选过的模式。 */
+    /**
+     * 停止投屏：清空已投出/投屏中状态，并复位面板、发现、设备列表与提示等瞬态 UI 状态；
+     * 保留用户选过的模式与当前媒体（[CastUiState.mediaUrl] / [CastUiState.title]），
+     * 便于用户再次发起投屏。退出应用时由控制器统一调用。
+     */
     fun stop(state: CastUiState): CastUiState = state.copy(
+        sheetVisible = false,
+        discovering = false,
+        devices = emptyList(),
+        noDevicesFound = false,
+        modeUnselectedHint = false,
         active = null,
         casting = false,
         castingTo = null,
