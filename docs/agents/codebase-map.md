@@ -6,7 +6,7 @@
 
 - **纯逻辑**：`ui/player/PlayerLogic.kt`（播放状态机/进度/自动下一集）、`ui/player/PlayerChromePolicy.kt`（显隐谓词/断点）、`ui/cast/CastLogic.kt`（投屏状态与方式说明）、`data/user/PlayProgress.kt`、`data/speed/LineSpeedTest.kt`。无 Android 依赖，JVM 单测直接覆盖。
 - **控制器**：`ui/player/PlayerController.kt`、`ui/cast/CastController.kt`、`ui/settings/SettingsController.kt`、`ui/detail/DetailController.kt` 等持有 `StateFlow`，通过构造参数注入协程作用域、时钟、存储与协议接缝（`DlnaCastApi`、`RelayProxy`、`SourceApi`、`UserDataStore`）。
-- **组合根**：`MainActivity.kt` 创建 `UserDataStore`、共享偏好真源（如 `AdFilterPreference`）、控制器与 `LocalRelayProxy`，显式注入；Activity 旋转重建会重新创建它们。
+- **组合根**：`TakanashiApplication.kt` 持有进程级状态（唯一的 `UserDataStore`、`RuleStore`、`AdFilterPreference`、装配进程级 `JupnpDlnaCastApi` 与 `LocalRelayProxy` 单例的 `CastController`，以及 `AppUpdateController`），启动时初始化广告过滤真源并一次性接线中转代理 provider；`MainActivity.kt` 从 Application 取用这些进程级依赖，并创建本次 Activity 的页面/功能控制器显式注入。Activity 旋转/重建不会重新创建进程级状态。
 - **存储**：`data/user/UserData.kt` 是 `@Serializable` 快照，默认字段用 `@EncodeDefault(NEVER)`（默认值不落 JSON）；`SharedPrefsUserDataStore` 负责读写，`InMemoryUserDataStore` 供测试。
 
 ## 按功能找文件
@@ -15,7 +15,7 @@
 | --- | --- |
 | 播放页 UI | `ui/screens/PlayerScreen.kt`（组合根/ExoPlayer 创建/计时器）、`ui/screens/player/PlayerPanels.kt`（设置/选集/投屏 Sheet/更多 Popup）、`PlayerChrome.kt`（顶/底栏与投屏状态 chip）、`PlayerOverlays.kt`（覆盖层与轻提示胶囊）、`ui/player/PlayerIcons.kt`（图标枚举与落位） |
 | 本机播放 | `ui/player/PlayerController.kt`（媒体源下发、播放记录、提示、投屏共存）、`AdFilterMediaSourceFactory.kt`（media3 HLS 解析适配）、`data/source/PlaybackUrls.kt`（`/play/<单段>` 补全 `/index.m3u8`） |
-| 广告过滤 | `data/hls/HlsAdFilter.kt`（共享纯函数）、`data/user/AdFilterPreference.kt`（进程单例真源）、`data/cast/RelayAdFiltering.kt`（中转代理过滤与会话上报门） |
+| 广告过滤 | `data/hls/HlsAdFilter.kt`（共享纯函数）、`data/user/AdFilterPreference.kt`（进程级单一真源，Application 持有并启动一次）、`data/cast/RelayAdFiltering.kt`（中转代理过滤与会话上报门） |
 | 投屏 | `ui/cast/CastLogic.kt` + `CastController.kt`、`data/cast/RelayProxy.kt` / `LocalRelayProxy.kt`（本机 HTTP 代理、播放列表改写、白名单）、`JupnpDlnaCastApi.kt`（直投控制点）、`RelayCastService.kt` |
 | 用户数据 | `data/user/UserData.kt`、`SharedPrefsUserDataStore.kt`、`AdFilterPreference.kt`、`PlayProgress.kt`、`Favorite.kt`、`PlayRecord.kt` |
 | 详情/线路测速 | `ui/detail/DetailController.kt`（多源详情并行加载、平铺/无法播放线路派生、URL 键测速结果）、`ui/screens/DetailScreen.kt`（平铺线路 + 无法播放折叠）、`data/detail/DetailRepository.kt`、`data/detail/PlayLines.kt`（`PlayLine.playable/unplayable`、`defaultLineIndex`）、`data/speed/LineSpeedTest.kt`（纯解析/评分/徽标）、`LineSpeedTestRunner.kt`（HLS 两阶段 + 直链单次 Range）、`OkHttpSpeedProbeClient.kt` |

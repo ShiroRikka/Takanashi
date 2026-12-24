@@ -7,18 +7,12 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import coil.imageLoader
-import com.github.shirorikka.takanashi.data.cast.LocalRelayProxy
-import com.github.shirorikka.takanashi.data.cast.JupnpDlnaCastApi
 import com.github.shirorikka.takanashi.data.detail.DetailRepository
 import com.github.shirorikka.takanashi.data.rule.RuleRepositoryClient
-import com.github.shirorikka.takanashi.data.rule.SharedPrefsRuleStore
 import com.github.shirorikka.takanashi.data.search.SearchRepository
 import com.github.shirorikka.takanashi.data.source.OkHttpSourceApi
 import com.github.shirorikka.takanashi.data.speed.LineSpeedTestRunner
 import com.github.shirorikka.takanashi.data.speed.OkHttpSpeedProbeClient
-import com.github.shirorikka.takanashi.data.user.AdFilterPreference
-import com.github.shirorikka.takanashi.data.user.SharedPrefsUserDataStore
-import com.github.shirorikka.takanashi.ui.cast.CastController
 import com.github.shirorikka.takanashi.ui.detail.DetailController
 import com.github.shirorikka.takanashi.ui.favorites.FavoritesController
 import com.github.shirorikka.takanashi.ui.history.ContinueWatchingController
@@ -38,23 +32,23 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 
+/**
+ * 主界面容器：从 [TakanashiApplication] 取用进程级状态（唯一的用户数据存储与规则存储、
+ * 广告过滤单一真源、投屏控制器与应用更新控制器），并创建本次 Activity 的页面/功能控制器
+ * 显式注入。Activity 旋转/重建不会重新创建进程级实例，广告过滤开关与投屏状态跨重建保持。
+ */
 class MainActivity : ComponentActivity() {
-
-    private var relayProxy: LocalRelayProxy? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
+        val app = application as TakanashiApplication
         val sourceApi = OkHttpSourceApi()
-        // 用户数据（偏好 / 收藏 / 播放记录 / 搜索历史）：takanashi_user
-        val userDataStore = SharedPrefsUserDataStore(
-            getSharedPreferences("takanashi_user", MODE_PRIVATE),
-        )
-        // 已安装规则与自定义仓库地址：takanashi_rules
-        val ruleStore = SharedPrefsRuleStore(
-            getSharedPreferences("takanashi_rules", MODE_PRIVATE),
-        )
+        // 用户数据（偏好 / 收藏 / 播放记录 / 搜索历史）：进程级单实例，共享同一把写锁
+        val userDataStore = app.userDataStore
+        // 已安装规则与自定义仓库地址：进程级单实例
+        val ruleStore = app.ruleStore
         val ruleRepositoryClient = RuleRepositoryClient(sourceApi = sourceApi, ruleStore = ruleStore)
         val searchRepository = SearchRepository(sourceApi)
         val ruleManagementController = RuleManagementController(
@@ -97,21 +91,12 @@ class MainActivity : ComponentActivity() {
             playHistoryController = playHistoryController,
             playbackResumeController = playbackResumeController,
         )
-        // 控制点是进程级单实例，Activity 旋转重建不重置；不在 Activity 里创建或关停
-        val castApi = JupnpDlnaCastApi.shared(applicationContext)
-        val relayProxy = LocalRelayProxy.shared(applicationContext)
-        this.relayProxy = relayProxy
-        val castController = CastController(castApi, relayProxy)
+        // 投屏控制器、DLNA 控制点与中转代理均为进程级单例（持有于 TakanashiApplication）：
+        // Activity 旋转重建不重置控制点，投屏状态不丢失
+        val castController = app.castController
 
-        // 广告过滤全局开关：进程内单一真源，设置页/播放器/中转投屏共用
-        val adFilterPreference = AdFilterPreference(
-            userDataStore = userDataStore,
-            scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
-        )
-        adFilterPreference.start()
-        // LocalRelayProxy 是进程级单例：每次 onCreate 都重设 provider（读当前偏好实例），
-        // 旋转重建后仍实时指向新创建的 AdFilterPreference
-        relayProxy.setAdFilterEnabledProvider { adFilterPreference.enabled.value }
+        // 广告过滤全局开关：进程级单一真源，设置页/播放器/中转投屏共用
+        val adFilterPreference = app.adFilterPreference
 
         val playerController = PlayerController(
             castController = castController,
@@ -130,7 +115,7 @@ class MainActivity : ComponentActivity() {
 
         // 应用更新控制器为进程级单例（持有于 TakanashiApplication）：Activity 旋转/重建不会
         // 重复构造控制器或重复订阅 WorkManager 下载事件流；start()/onColdStart() 均幂等。
-        val appUpdateController = (application as TakanashiApplication).appUpdateController
+        val appUpdateController = app.appUpdateController
         appUpdateController.start()
         appUpdateController.onColdStart()
 
@@ -164,8 +149,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        if (isFinishing) relayProxy?.stop()
-        relayProxy = null
+        if (isFinishing) (application as TakanashiApplication).relayProxy.stop()
         super.onDestroy()
     }
 }
