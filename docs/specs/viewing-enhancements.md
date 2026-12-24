@@ -131,6 +131,7 @@
   - `start()` 从 `UserDataStore` 读一次并更新流；用户已手动切换过则迟到的旧值不覆盖；
   - `setEnabled(enabled)` 立即更新流并异步 `userDataStore.update { it.copy(adFilterEnabled = enabled) }`，持久化失败不撤销本次会话已生效的开关；
   - 注入 `SettingsController`、`PlayerController` 与 `LocalRelayProxy`（经 provider lambda 实时读 `enabled.value`；由 `TakanashiApplication` 启动时一次性接线，Activity 旋转重建不再重设）。
+  - 页面/功能控制器由 `MainActivity` 用本次 Activity 的一个父 `SupervisorJob` 派生后台（`Dispatchers.Default`）与主线程（`Dispatchers.Main.immediate`）作用域显式注入；`onDestroy()` 统一取消父作用域，旧播放控制器收集器与搜索/详情/测速后台任务停止。`isFinishing` 时先调用进程级 `CastController.stop()` 停止中转代理、通知并停止控制点、复位投屏状态，再取消 Activity 父作用域；非 `isFinishing` 重建不停止投屏。
 
 ### 2.6 入口与交互
 
@@ -283,11 +284,11 @@
 | `ui/screens/player/PlayerPanels.kt` | `PlayerSettingsPanel` 增第 4 行广告过滤 Switch；`PlayerMorePopup` 末尾追加广告过滤行（带选中勾/`selected` 语义/`FilterAlt` 图标）；`PlayerCastSheet` 支持 `mode: CastMode?`（两胶囊均不选中、未选时说明区/横幅显示 `cast_mode_unselected_hint`、直投说明在开启过滤时追加 `cast_direct_no_filter_note`） |
 | `ui/screens/player/PlayerOverlays.kt` | 轻提示胶囊内容改为接收当前提示文案（停止投屏两种文案 / `ad_filter_applied_hint` 格式化），外观与动效不变 |
 | `ui/cast/CastLogic.kt` | `CastUiState.mode: CastMode? = null`；新增 `modeUnselectedHint: Boolean = false`；`open`/`selectMode` 清提示；未选方式点设备不投屏并置提示；`ActiveCast.mode` 保持非空 |
-| `ui/cast/CastController.kt` | `castTo` 在 `mode == null` 时不发起投屏、置提示；`selectMode` 清提示；`castRelay` 向 `proxyUrlFor` 传 `onAdFiltered` 回调并发出 `adFilteredEvents` |
+| `ui/cast/CastController.kt` | `castTo` 在 `mode == null` 时不发起投屏、置提示；`selectMode` 清提示；`castRelay` 向 `proxyUrlFor` 传 `onAdFiltered` 回调并发出 `adFilteredEvents`；进程级实例的 `stop()` 统一停止中转代理、通知并停止控制点、复位投屏状态（退出应用清理入口） |
 | `data/cast/RelayProxy.kt` | `proxyUrlFor(mediaUrl: String, onAdFiltered: ((Int) -> Unit)? = null): String?` |
-| `data/cast/LocalRelayProxy.kt` | 接收实时 `adFilterEnabled` provider（`TakanashiApplication` 启动时一次性接线）；`proxyToUpstream` 先 `HlsAdFilter.filterWithResult(body.string(), finalUrl, enabled)` 再 `rewritePlaylist(result.text, finalUrl)`；每次会话只上报首次 `count > 0` 给 `onAdFiltered`；`retarget` 重置会话上报状态 |
-| `TakanashiApplication.kt` | 进程级组合根：持有唯一 `UserDataStore` / `RuleStore`、`AdFilterPreference`（创建并启动一次）、进程级 `CastController`（装配 `JupnpDlnaCastApi.shared` 与 `LocalRelayProxy.shared`）与 `AppUpdateController`；启动时一次性设置 `LocalRelayProxy` 的 provider |
-| `MainActivity.kt` | 从 `TakanashiApplication` 取用进程级 `UserDataStore` / `RuleStore` / `AdFilterPreference` / `CastController` / `AppUpdateController`，不再创建这些实例或重设中转代理 provider；`SettingsController`、`PlayerController` 显式注入 `AdFilterPreference` |
+| `data/cast/LocalRelayProxy.kt` | 接收实时 `adFilterEnabled` provider（`TakanashiApplication` 启动时一次性接线）；`proxyToUpstream` 先 `HlsAdFilter.filterWithResult(body.string(), finalUrl, enabled)` 再 `rewritePlaylist(result.text, finalUrl)`；每次会话只上报首次 `count > 0` 给 `onAdFiltered`；`retarget` 重置会话上报状态；退出应用时由进程级 `CastController.stop()` 停止 |
+| `TakanashiApplication.kt` | 进程级组合根：持有唯一 `UserDataStore` / `RuleStore`、`AdFilterPreference`（创建并启动一次）、进程级 `CastController`（装配 `JupnpDlnaCastApi.shared` 与 `LocalRelayProxy.shared`）与 `AppUpdateController`；启动时一次性设置 `LocalRelayProxy` 的 provider；进程作用域不随 Activity 销毁取消 |
+| `MainActivity.kt` | 从 `TakanashiApplication` 取用进程级 `UserDataStore` / `RuleStore` / `AdFilterPreference` / `CastController` / `AppUpdateController`，不再创建这些实例或重设中转代理 provider，也不保存中转代理字段；用一个父 `SupervisorJob` 派生后台与主线程作用域显式注入创建的页面/功能控制器（`SettingsController`、`PlayerController` 显式注入 `AdFilterPreference`）；`onDestroy()` 统一取消 Activity 父作用域，`isFinishing` 时先调用进程级 `CastController.stop()` 再取消，非 `isFinishing` 重建不停止投屏 |
 | `ui/player/PlayerIcons.kt` | 新增 `FilterAlt("filter_alt")` 与「更多 Popup 广告过滤行」槽位（18dp 装饰，CD null）；矢量名 23 / 落位 25 |
 
 ### 4.3 `ui/screens/player` 与投屏面板（与 §4.2 重叠项见上）

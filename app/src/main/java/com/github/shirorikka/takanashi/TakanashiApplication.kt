@@ -41,6 +41,11 @@ import okhttp3.OkHttpClient
  * - 进程级 [appUpdateController]：Activity 重建不会重复构造控制器或重复订阅 WorkManager
  *   下载事件流；`MainActivity` 只负责触发 `start()` / `onColdStart()`。
  *
+ * 进程级状态由进程级作用域承载，不随 Activity 销毁取消：页面/功能控制器由 `MainActivity`
+ * 用 Activity 可取消的父作用域托管，退出应用时 `MainActivity` 在 `isFinishing` 下先调用
+ * [castController] 的 `stop()` 统一停止中转代理、通知并停止 DLNA 控制点与复位投屏状态，
+ * 再取消 Activity 父作用域；取消 Activity 作用域不会打断进程级作用域上的停止流程。
+ *
  * 同时配置进程级 Coil [ImageLoader]，让所有封面图片请求统一携带浏览器 UA，并对豆瓣图床
  * 附加 Referer（见 [ImageHeadersInterceptor]）。`MainActivity` 只从本类取用进程级依赖，
  * 不再自行构造它们。

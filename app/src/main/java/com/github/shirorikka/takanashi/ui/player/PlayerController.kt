@@ -63,8 +63,9 @@ import kotlinx.coroutines.launch
  * [release] 观察其事件并下发命令，因此可以在 JVM 上单测状态机与播放器委托。
  *
  * @param userDataStore 倍速、自动下一集偏好与播放记录持久化；默认纯内存实现便于测试。
- * @param scope 读取/写入偏好的协程作用域；生产由 Activity 注入主线程作用域，
- *   确保对播放器的调用发生在 ExoPlayer 的 applicaton 线程上。
+ * @param scope 读取/写入偏好与收集广告过滤/投屏事件的协程作用域；生产由 MainActivity
+ *   注入从 Activity 父作用域派生的主线程作用域，确保对播放器的调用发生在 ExoPlayer 的
+ *   application 线程上；Activity 销毁取消父作用域后旧收集器与后台任务停止。
  * @param nowMillis 当前时间（毫秒），用于记录更新时间与周期保存节流；测试可注入假时钟。
  * @param adFilterPreference 广告过滤全局开关的单一真源（须由调用方显式注入，避免绕过共享实例）；
  *   状态同步观察其 `enabled` 流，本机解析器经 [adFilterEnabled] 实时读取开关；

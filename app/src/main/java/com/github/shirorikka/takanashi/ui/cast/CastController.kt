@@ -198,7 +198,12 @@ class CastController(
         }
     }
 
-    /** 停止投屏：清空设备与地址，停掉中转代理，并通知电视停止。 */
+    /**
+     * 停止投屏：清空设备与地址，停掉中转代理，通知电视停止并释放协议栈进入空闲。
+     * 退出应用时由 `MainActivity` 在 `isFinishing` 下调用，统一完成中转代理停止、
+     * 通知并停止 DLNA 控制点与投屏状态复位；停止协程运行在进程级 [scope] 上，
+     * 不随 Activity 父作用域取消而中断。
+     */
     fun stop() {
         castJob?.cancel()
         _state.update { CastLogic.stop(it) }

@@ -169,7 +169,9 @@ class LocalRelayProxy(context: Context) : RelayProxy {
         /**
          * 进程内共享的单例：Activity 因旋转重建时，代理与前台服务必须继续存活，
          * 否则电视上的中转流会被打断；作为进程级状态由 TakanashiApplication 持有，
-         * 广告过滤开关 provider 在那里启动时一次性接线。退出应用时由 MainActivity 触发 [stop]。
+         * 广告过滤开关 provider 在那里启动时一次性接线。退出应用时由进程级 CastController.stop()
+         * 统一停止（MainActivity 在 isFinishing 时调用 CastController.stop()），Activity
+         * 因配置变化重建时不停止代理。
          */
         fun shared(context: Context): LocalRelayProxy = synchronized(this) {
             instance ?: LocalRelayProxy(context.applicationContext).also { instance = it }
