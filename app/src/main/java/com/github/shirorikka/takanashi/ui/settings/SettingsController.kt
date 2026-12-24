@@ -32,6 +32,7 @@ data class AppearanceUiState(
 /**
  * 外观设置、广告过滤开关、全局主题与缓存清理状态持有者。每个设置项立即生效并异步持久化到 [UserDataStore]；
  * 广告过滤开关委托注入的 [AdFilterPreference] 单一真源（与播放器、中转投屏共用同一实例）。
+ * 生产由 MainActivity 注入从 Activity 父作用域派生的主线程作用域，Activity 销毁时随之取消。
  */
 class SettingsController(
     private val userDataStore: UserDataStore,
