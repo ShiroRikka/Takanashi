@@ -11,7 +11,7 @@ import org.junit.Test
 class AppUpdateCheckerTest {
 
     private val api = AppUpdateChecker.RELEASES_LATEST_URL
-    private val proxyCom = "https://gh-proxy.com/$api"
+    private val tvvTw = "https://tvv.tw/$api"
     private val proxyOrg = "https://gh-proxy.org/$api"
     private val sha = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
     private val apkUrl = officialApkUrl("v1.0.0")
@@ -72,6 +72,17 @@ class AppUpdateCheckerTest {
     private fun checker(source: ScriptedSourceApi) = AppUpdateChecker(source)
 
     @Test
+    fun mirrorListIsGhProxyOrgThenTvvTwSharedByApiAndDownload() {
+        assertEquals(
+            listOf(
+                AppUpdateChecker.Mirror("gh-proxy.org", "https://gh-proxy.org/"),
+                AppUpdateChecker.Mirror("tvv.tw", "https://tvv.tw/"),
+            ),
+            AppUpdateChecker.MIRRORS,
+        )
+    }
+
+    @Test
     fun directSuccessDoesNotTryMirrorsAndReturnsUpdateAvailable() = runTest {
         val source = ScriptedSourceApi(
             responses = mapOf(api to releaseJson(), metadataUrl to metadataJson),
@@ -104,19 +115,19 @@ class AppUpdateCheckerTest {
     @Test
     fun mirrorWithUnparseableJsonFallsThroughToNextMirror() = runTest {
         val source = ScriptedSourceApi(
-            responses = mapOf(proxyCom to "not json", proxyOrg to releaseJson()),
+            responses = mapOf(proxyOrg to "not json", tvvTw to releaseJson()),
             failures = mapOf(api to IllegalStateException("direct down")),
         )
         val result = checker(source).check(currentVersionCode = 1L, currentVersionName = "0.9.0")
         val failure = result as AppUpdateCheckResult.Failure
         assertEquals(AppUpdateFailureReason.MirrorOnly, failure.reason)
-        assertEquals(listOf(api, proxyCom, proxyOrg), source.fetchedUrls)
+        assertEquals(listOf(api, proxyOrg, tvvTw), source.fetchedUrls)
     }
 
     @Test
     fun mirrorHigherVersionStillFailsAndDoesNotFetchBuildMetadata() = runTest {
         val source = ScriptedSourceApi(
-            responses = mapOf(proxyCom to releaseJson(tag = "v9.9.9")),
+            responses = mapOf(proxyOrg to releaseJson(tag = "v9.9.9")),
             failures = mapOf(api to IllegalStateException("direct down")),
         )
         val result = checker(source).check(currentVersionCode = 1L, currentVersionName = "0.9.0")
@@ -124,7 +135,7 @@ class AppUpdateCheckerTest {
         assertEquals(AppUpdateFailureReason.MirrorOnly, failure.reason)
         assertEquals("v9.9.9", failure.release?.tagName)
         assertNull(failure.release?.buildMetadata)
-        assertEquals(listOf(api, proxyCom), source.fetchedUrls)
+        assertEquals(listOf(api, proxyOrg), source.fetchedUrls)
     }
 
     @Test
@@ -142,7 +153,7 @@ class AppUpdateCheckerTest {
             ),
         )
         val source = ScriptedSourceApi(
-            responses = mapOf(proxyCom to wrongRepo),
+            responses = mapOf(proxyOrg to wrongRepo),
             failures = mapOf(api to IllegalStateException("direct down")),
         )
         val result = checker(source).check(currentVersionCode = 1L, currentVersionName = "0.9.0")
@@ -152,12 +163,12 @@ class AppUpdateCheckerTest {
     }
 
     @Test
-    fun directFailureFallsBackToGhProxyComThenOrgInOrder() = runTest {
+    fun directFailureFallsBackToGhProxyOrgThenTvvTwInOrder() = runTest {
         val source = ScriptedSourceApi(
-            responses = mapOf(proxyOrg to releaseJson()),
+            responses = mapOf(tvvTw to releaseJson()),
             failures = mapOf(
                 api to IllegalStateException("direct down"),
-                proxyCom to IllegalStateException("com down"),
+                proxyOrg to IllegalStateException("org down"),
             ),
         )
         val result = checker(source).check(currentVersionCode = 1L, currentVersionName = "0.9.0")
@@ -166,19 +177,19 @@ class AppUpdateCheckerTest {
         val failure = result as AppUpdateCheckResult.Failure
         assertEquals(AppUpdateFailureReason.MirrorOnly, failure.reason)
         assertEquals("v1.0.0", failure.release?.tagName)
-        assertEquals(listOf(api, proxyCom, proxyOrg), source.fetchedUrls)
+        assertEquals(listOf(api, proxyOrg, tvvTw), source.fetchedUrls)
     }
 
     @Test
     fun mirrorSuccessWithOfficialAssetLinksStillFailsBecauseDigestNotTrusted() = runTest {
         val source = ScriptedSourceApi(
-            responses = mapOf(proxyCom to releaseJson()),
+            responses = mapOf(proxyOrg to releaseJson()),
             failures = mapOf(api to IllegalStateException("direct down")),
         )
         val result = checker(source).check(currentVersionCode = 1L, currentVersionName = "0.9.0")
         val failure = result as AppUpdateCheckResult.Failure
         assertEquals(AppUpdateFailureReason.MirrorOnly, failure.reason)
-        assertEquals(listOf(api, proxyCom), source.fetchedUrls)
+        assertEquals(listOf(api, proxyOrg), source.fetchedUrls)
         // 镜像返回的 digest 不可信，必须清空；官方链接形态的资产保留
         val apk = failure.release!!.assets.first { it.isApk }
         assertEquals(apkUrl, apk.downloadUrl)
@@ -202,13 +213,13 @@ class AppUpdateCheckerTest {
             ),
         )
         val source = ScriptedSourceApi(
-            responses = mapOf(proxyCom to forged),
+            responses = mapOf(proxyOrg to forged),
             failures = mapOf(api to IllegalStateException("direct down")),
         )
         val result = checker(source).check(currentVersionCode = 1L, currentVersionName = "0.9.0")
         val failure = result as AppUpdateCheckResult.Failure
         assertEquals(AppUpdateFailureReason.MirrorOnly, failure.reason)
-        assertEquals(listOf(api, proxyCom), source.fetchedUrls)
+        assertEquals(listOf(api, proxyOrg), source.fetchedUrls)
         assertTrue(failure.release!!.assets.none { it.isApk })
         assertEquals(listOf("build-metadata.json"), failure.release!!.assets.map { it.name })
     }
@@ -303,14 +314,14 @@ class AppUpdateCheckerTest {
             responses = emptyMap(),
             failures = mapOf(
                 api to IllegalStateException("direct"),
-                proxyCom to IllegalStateException("com"),
                 proxyOrg to IllegalStateException("org"),
+                tvvTw to IllegalStateException("tvv"),
             ),
         )
         val result = checker(source).check(currentVersionCode = 1L, currentVersionName = "0.9.0")
         val failure = result as AppUpdateCheckResult.Failure
         assertEquals(AppUpdateFailureReason.Network, failure.reason)
-        assertEquals(listOf(api, proxyCom, proxyOrg, api), source.fetchedUrls)
+        assertEquals(listOf(api, proxyOrg, tvvTw, api), source.fetchedUrls)
     }
 
     @Test
@@ -320,8 +331,8 @@ class AppUpdateCheckerTest {
         val scripted = ScriptedSourceApi(
             responses = mapOf(api to releaseJson(), metadataUrl to metadataJson),
             failures = mapOf(
-                proxyCom to IllegalStateException("com"),
                 proxyOrg to IllegalStateException("org"),
+                tvvTw to IllegalStateException("tvv"),
             ),
         )
         val requested = mutableListOf<String>()
@@ -338,7 +349,7 @@ class AppUpdateCheckerTest {
         val available = result as AppUpdateCheckResult.UpdateAvailable
         assertEquals(sha, available.expectedSha256)
         assertEquals(
-            listOf(api, proxyCom, proxyOrg, api, metadataUrl),
+            listOf(api, proxyOrg, tvvTw, api, metadataUrl),
             requested,
         )
     }
@@ -349,13 +360,13 @@ class AppUpdateCheckerTest {
             responses = emptyMap(),
             failures = mapOf(
                 api to IllegalStateException("direct down"),
-                proxyCom to HttpStatusException(404, proxyCom),
                 proxyOrg to HttpStatusException(404, proxyOrg),
+                tvvTw to HttpStatusException(404, tvvTw),
             ),
         )
         val result = checker(source).check(currentVersionCode = 1L, currentVersionName = "0.9.0")
         assertTrue(result is AppUpdateCheckResult.Failure)
-        assertEquals(listOf(api, proxyCom, proxyOrg, api), source.fetchedUrls)
+        assertEquals(listOf(api, proxyOrg, tvvTw, api), source.fetchedUrls)
     }
 
     @Test

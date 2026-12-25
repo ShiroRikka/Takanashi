@@ -6,7 +6,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * [DownloadPlanner] 纯函数测试：镜像优先候选顺序（仅直连 digest 存在时）、
+ * [DownloadPlanner] 纯函数测试：官方直连优先候选顺序（仅直连 digest 存在时）、
  * 无 digest 不提供下载计划、资产文件名清洗。
  */
 class DownloadPlannerTest {
@@ -22,14 +22,14 @@ class DownloadPlannerTest {
     )
 
     @Test
-    fun planUsesMirrorFirstThenOfficialDirectWhenDigestExists() {
+    fun planUsesOfficialDirectFirstThenMirrorsWhenDigestExists() {
         val plan = DownloadPlanner.plan(asset, expectedSha256 = "sha256:${sha.uppercase()}")!!
 
         assertEquals(
             listOf(
-                "https://gh-proxy.com/${asset.downloadUrl}",
-                "https://gh-proxy.org/${asset.downloadUrl}",
                 asset.downloadUrl,
+                "https://gh-proxy.org/${asset.downloadUrl}",
+                "https://tvv.tw/${asset.downloadUrl}",
             ),
             plan.candidateUrls,
         )

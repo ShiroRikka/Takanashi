@@ -86,7 +86,7 @@ fun interface AppUpdateCheck {
  *
  * 通过现有网络接缝 [SourceApi] 请求 `ShiroRikka/Takanashi` 的 `releases/latest`：
  * - 直连优先；直连成功不再尝试镜像；
- * - 直连失败时按固定镜像链 `gh-proxy.com → gh-proxy.org → 直连` 顺序回退；
+ * - 直连失败时按固定镜像链 `gh-proxy.org → tvv.tw` 顺序回退，最后再重试一次直连；
  * - `releases/latest` 直连 404 视为「暂无正式版本，已是最新」，不当作错误；
  * - 只接受非 draft、非 prerelease 的 Release；
  * - 镜像返回的资产链接必须是官方
@@ -129,7 +129,8 @@ class AppUpdateChecker(
     private data class Candidate(val url: String, val direct: Boolean)
 
     /**
-     * 候选请求顺序：直连优先；直连失败后按固定镜像链 `gh-proxy.com → gh-proxy.org → 直连` 回退。
+     * 候选请求顺序：直连优先；直连失败后按固定镜像链 `gh-proxy.org → tvv.tw` 回退，
+     * 最后再重试一次直连。
      */
     private fun candidateUrls(): List<Candidate> = buildList {
         add(Candidate(RELEASES_LATEST_URL, direct = true))
@@ -247,10 +248,14 @@ class AppUpdateChecker(
 
         private val TAG_PATTERN = Regex("^[A-Za-z0-9][A-Za-z0-9._+-]*$")
 
-        /** 镜像链（仅传输加速，不参与信任）：直连失败后按此顺序回退。 */
+        /**
+         * 镜像链（仅传输加速，不参与信任）：直连失败后按此顺序回退。
+         * 检查更新 API 与下载共用同一列表：`gh-proxy.org` 与 `tvv.tw` 都能代理 API；
+         * `gh-proxy.com` 与 `gh-proxy.org` 同站已去重。
+         */
         val MIRRORS: List<Mirror> = listOf(
-            Mirror("gh-proxy.com", "https://gh-proxy.com/"),
             Mirror("gh-proxy.org", "https://gh-proxy.org/"),
+            Mirror("tvv.tw", "https://tvv.tw/"),
         )
     }
 

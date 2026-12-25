@@ -2,7 +2,7 @@
 
 应用此前没有任何自身更新能力。现在确定：**应用更新** 以 GitHub 正式 Release（`ShiroRikka/Takanashi` 的非预发布 Release）为唯一来源，稳定通道用 `releases/latest` 检查；版本判断优先比 Release 资产 `build-metadata.json` 中的 `versionCode`，缺失时回退到 `versionName` 的 `x.y.z` 数值比较。用户在更新弹窗点「下载更新」后，由 WorkManager 前台任务在后台下载 APK（HTTP Range 断点续传、SHA-256 校验），完成后经 FileProvider 拉起系统安装器；弹窗提供「跳过此版本」，自动检查遇到同一版本不再提示、更高版本重新提示、手动检查不受跳过约束。自动检查在冷启动约 2 秒后每进程执行一次、失败静默、首次启动的规则仓库引导期间不执行；「我的」页「关于」区提供手动检查与自动检查开关。
 
-镜像链 `gh-proxy.com → gh-proxy.org → 直连` 只做传输加速、不参与信任：**digest 只认直连 GitHub API 返回的值**，镜像 API 仅用于在直连失败时提示版本；拿不到直连 digest 时本次检查失败并静默，下次启动重试。仅当直连 digest 存在时才允许镜像下载（镜像失败回退直连）并在安装前校验 SHA-256；不存在时不提供任何下载入口。
+镜像链 `gh-proxy.org → tvv.tw` 只做传输加速、不参与信任：**digest 只认直连 GitHub API 返回的值**，镜像 API 仅用于在直连失败时提示版本；拿不到直连 digest 时本次检查失败并静默，下次启动重试。检查更新与下载共用同一镜像清单（两者都能代理 API）。下载候选按「官方直连优先 → 镜像链」排序：下载复用的 OkHttp 客户端连接 / 读 / 写超时统一 5s，直连 5s 内连不上、或下载失败 / 读超时 / 断流时按镜像链回退；已下载的 `.part` 保留并带 HTTP Range 跨候选续传；大小或 SHA-256 不匹配属永久失败，不切换候选。仅当直连 digest 存在时才允许下载并在安装前校验 SHA-256；不存在时不提供任何下载入口。
 
 发布侧：`x.y.z` 语义化版本与单调递增的 `versionCode` 由发版工作流计算并写回 `app/build.gradle.kts`（见 [ADR-0010](./0010-automated-version-bump.md)）；发布前仍校验标签等于 `v` + `versionName` 且 `versionCode` 大于上一正式 Release，用 release keystore 签名构建，产出 APK、`checksums.txt` 与 `build-metadata.json` 并创建正式 Release。现有滚动 `latest-build` 构建改用同一 release keystore 签名，不再作为更新源。
 
