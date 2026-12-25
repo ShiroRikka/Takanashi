@@ -23,7 +23,7 @@ class RelayCastService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_launcher_monochrome)
             .setContentTitle(getString(R.string.relay_service_title))
             .setContentText(getString(R.string.relay_service_text))
             .setPriority(NotificationCompat.PRIORITY_LOW)
