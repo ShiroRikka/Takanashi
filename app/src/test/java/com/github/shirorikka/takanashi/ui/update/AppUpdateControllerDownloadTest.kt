@@ -158,9 +158,9 @@ class AppUpdateControllerDownloadTest {
         assertEquals(1000L, request.expectedBytes)
         assertEquals(
             listOf(
-                "https://gh-proxy.com/${apkAsset.downloadUrl}",
-                "https://gh-proxy.org/${apkAsset.downloadUrl}",
                 apkAsset.downloadUrl,
+                "https://gh-proxy.org/${apkAsset.downloadUrl}",
+                "https://tvv.tw/${apkAsset.downloadUrl}",
             ),
             request.candidateUrls,
         )

@@ -139,11 +139,14 @@ class WorkManagerAppUpdateDownloader(
 
 /** 下载专用 OkHttp 客户端（独立于采集站 JSON 客户端，带下载超时）。 */
 internal object DownloadHttpClient {
+    /** 连接 / 读 / 写超时统一 5s：直连连不上时 5s 内回退镜像，读断流也尽快切换候选。 */
+    private const val TIMEOUT_SECONDS = 5L
+
     val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .connectTimeout(30, TimeUnit.SECONDS)
-            .readTimeout(60, TimeUnit.SECONDS)
-            .writeTimeout(30, TimeUnit.SECONDS)
+            .connectTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            .readTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            .writeTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
             .build()
@@ -151,7 +154,7 @@ internal object DownloadHttpClient {
 }
 
 /**
- * 后台下载 worker：镜像优先候选链（失败回退官方直连）、HTTP Range 断点续传
+ * 后台下载 worker：官方直连优先候选链（失败回退镜像）、HTTP Range 断点续传
  * （`.part` 临时文件）、大小上限校验与 SHA-256 完整性校验；通过 [setProgress]、
  * 前台通知与输出 [Data] 向控制器汇报。
  *

@@ -3,8 +3,7 @@ package com.github.shirorikka.takanashi.data.update
 /**
  * 应用更新下载计划（纯函数结果）：仅在直连 digest 存在时生成。
  *
- * @property candidateUrls 下载地址候选顺序：镜像优先（gh-proxy.com → gh-proxy.org），
- *   最后回退官方直连 [ReleaseAsset.downloadUrl]
+ * @property candidateUrls 下载地址候选顺序：官方直连优先，失败后回退镜像（gh-proxy.org → tvv.tw）
  * @property expectedSha256 下载完成后必须匹配的 SHA-256 小写十六进制
  * @property fileName 清洗后的本地 APK 文件名
  * @property expectedBytes 资产声明的大小（0 表示未知）
@@ -21,7 +20,7 @@ data class DownloadPlan(
  *
  * - 仅当存在合法直连 digest（传入的 `expectedSha256` 或资产自身 `digest`）时才生成计划，
  *   无 digest 时不提供任何下载入口；
- * - 下载地址镜像优先：`gh-proxy.com` → `gh-proxy.org` → 官方直连；
+ * - 下载地址官方直连优先：官方直连 → `gh-proxy.org` → `tvv.tw`；
  * - 文件名来自资产名，清洗掉路径分隔符、控制字符与非法字符，限定为安全的 `.apk` 文件名。
  */
 object DownloadPlanner {
@@ -51,12 +50,12 @@ object DownloadPlanner {
         )
     }
 
-    /** 下载候选地址顺序：镜像优先（gh-proxy.com → gh-proxy.org），最后回退官方直连。 */
+    /** 下载候选地址顺序：官方直连优先，失败后按镜像链（`gh-proxy.org` → `tvv.tw`）回退。 */
     fun candidateUrls(downloadUrl: String): List<String> {
         val official = downloadUrl.trim()
         return buildList {
-            AppUpdateChecker.MIRRORS.forEach { mirror -> add(mirror.prefix + official) }
             add(official)
+            AppUpdateChecker.MIRRORS.forEach { mirror -> add(mirror.prefix + official) }
         }
     }
 
