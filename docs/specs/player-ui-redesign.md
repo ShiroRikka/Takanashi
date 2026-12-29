@@ -18,8 +18,8 @@
 | 浮层 | 设置 / 选集换源 / 投屏三件套统一「竖屏底部 Sheet ≤70% 高 + 横屏右侧栏 `min(屏宽/2, 360dp)` 不遮罩」；倍速与「更多」走锚定 Popup；错误 / 全部失败 / 结束统一「黑 72% + 居中卡片」 |
 | 投屏 | 四行状态条收成单行**投屏状态 chip**（顶栏下左对齐、高 28dp、黑 60%）；投屏中隐藏中央键/底栏播放键/2dp 常驻条；停止投屏弹**轻提示胶囊**（3s、不可点） |
 | 手势 | 单层手势层 + 锁存归类；v1 无双击/长按；投屏中及任意浮层/覆盖层/锁定时全禁（投屏保留单击）；亮度/音量 HUD 为居中胶囊，seek 与进度条拖拽共用 `SeekBubble` |
-| 图标 | `com.composables:icons-material-symbols-rounded-filled-cmp:2.2.1`（Material Symbols Rounded · Filled，22 个矢量名 / 24 落位）；唯一出口 `ui/player/PlayerIcons.kt` |
-| 字符串 | 删 9、增 2（`player_retry_current` / `player_more`）、启用 1（`player_progress_desc`） |
+| 图标 | `com.composables:icons-material-symbols-rounded-filled-cmp:2.2.1`（Material Symbols Rounded · Filled，25 个矢量名 / 27 落位）；唯一出口 `ui/player/PlayerIcons.kt` |
+| 字符串 | 删 9、增 2（`player_retry_current` / `player_more`）、启用 1（`player_progress_desc`）；观影增强另增 5、相邻集键另增 2（见 §0.2） |
 | 测试 | 纯逻辑下沉 JVM 单测；UI 只列 Compose 验证点 + 手测验收清单（不引新测试依赖、不写仪器测试） |
 
 ### 0.1 与 BiliPai 的有意偏差（不声称照抄）
@@ -46,7 +46,7 @@
 **收口澄清（前票未直接定，由本规格明确）**
 
 1. **缓冲指示双形态**：中央键可见（暂停）时挂 20dp 角标；中央键隐藏（播放中）时画面中央出 32dp 白色 `CircularProgressIndicator`；两者门控 `shouldShowBuffering`（含首帧门控）。
-2. **「更多」溢出断点**：`resolveOverflow(screenWidthDp)` 以**屏宽**为入参（栏内边距已吸收进常数）：底栏 `< 350` 迁倍速、`< 330` 再迁选集；顶栏 `< 300` 迁投屏、`< 270` 再迁设置。
+2. **「更多」溢出断点**：`resolveOverflow(screenWidthDp)` 以**屏宽**为入参（栏内边距已吸收进常数）：底栏 `倍速` 与 `选集` **同进同出**，共用 `< 411`（相邻集键修订取代原 `< 350` / `< 330` 两段式）；顶栏 `< 300` 迁投屏、`< 270` 再迁设置。
 3. **字符串删除集合 = 9**（4 张票明确 + 5 个因重做而零引用），新增 2，启用 `player_progress_desc`。清单见 §8。
 4. **测试策略**：可自动化项全部下沉纯函数 JVM 单测；UI 层不新增 instrumented 依赖，规格给 Compose 验证点与手测验收清单。
 5. **文件拆分**：`ui/screens/player/`（`PlayerChrome.kt` / `PlayerPanels.kt` / `PlayerOverlays.kt`）+ `ui/player/PlayerIcons.kt` 图标出口，`PlayerScreen.kt` 只留编排与本地 UI 状态。
@@ -67,6 +67,17 @@
 - §2.2 图标：新增矢量 `filter_alt`（`FilterAlt`，更多 Popup 广告过滤行，18dp 装饰 CD null）——矢量名 23 / 落位 25。
 - §8 字符串：除原有新增 2 外，观影增强新增 5 个 key（`ad_filter_title`、`ad_filter_summary`、`ad_filter_applied_hint`、`cast_direct_no_filter_note`、`cast_mode_unselected_hint`）；元数据 6 个与测速 12 个属详情页，不列在本表。
 - §10 测试：`CastLogicTest` / `CastControllerTest` 默认 `Direct` 断言改为 `null` 并补未选方式不投、直投提示、`adFilteredEvents`；`PlayerIconsTest` 断言 23 矢量 / 25 落位；`PlayerChromePolicyTest` 补提示显隐谓词。
+
+**相邻集键修订（2026-12-29，票 #160）**
+
+- §1.4 底栏左组：播放/暂停键两侧各增一枚**相邻集键** —— `[上一集] [播放/暂停] [下一集] [时间]`（取代原「左组 = 播放/暂停键 + 时间文本」）。时间文本改为按钮行唯一的弹性项（`weight(1f)` + 单行省略），窄屏先压缩它；按钮组永不压缩、永不消失。
+- §1.4 / §0.2-2 溢出断点：底栏 `倍速` 与 `选集` **同进同出**，共用一个断点 `< 411`（取代原 `< 350` 迁倍速、`< 330` 再迁选集的两段式——只迁一项是零和：「更多」键自己也是 48dp）；顶栏 `< 300` / `< 270` 不变。相邻集键与全屏键同级，**永不迁出**（`PlayerOverflow` 仍 4 字段，不新增布尔）。
+- §1.4 相邻集键可见性：**不随 `castActive` 隐藏**（与底栏播放键 `!castActive` 才存在不同，投屏中两键仍保留）；首集「上一集」、末集「下一集」**禁用置灰**（保留 48dp 占位，图标白 38%，`clickable(enabled = false)`），不隐藏，三键位置恒定。
+- §2.2 图标：新增矢量 `skip_previous` / `skip_next`（底栏左，20dp，纯图标键）；表头与计数对齐为 **25 矢量 / 27 落位**，并补上原表缺失的 `filter_alt` 行。
+- §4 派生量：新增「相邻集键」行。
+- §5.4 「更多」Popup：行序不变；底栏两项同进同出。
+- §8 字符串：新增 `player_prev_episode` / `player_next_episode`。
+- §9.1 / §10：`PlayerUiState.hasPreviousEpisode`、`PlayerLogic.previousEpisode/nextEpisode`（越界原样返回）、`PlayerController.previousEpisode/nextEpisode`、`PlayerRoundIconButton(enabled)`；断点与测试断言同步。
 
 ## 1. 形态与布局数值
 
@@ -111,12 +122,14 @@
 
 ```
 [进度条槽 14dp]
-[播放/暂停 34dp 圆键] [12:34 / 45:00 tabular-nums]   ...右组...[倍速 chip][选集][更多?][全屏]
+[上一集] [播放/暂停 34dp 圆键] [下一集] [12:34 / 45:00 tabular-nums]   ...右组...[倍速 chip][选集][更多?][全屏]
 ```
 
-- 左组：播放/暂停键（20dp 图标，`play_arrow`/`pause`，`!castActive` 才存在，图标 200ms 透明度交叉切换）+ 时间文本（12sp、tabular-nums；投屏中保留本地位置）。
+- 左组：**相邻集键**（`skip_previous` / `skip_next`，20dp，CD `player_prev_episode` / `player_next_episode`，48dp 命中区；**永不迁出**；**投屏中保留**）+ 播放/暂停键（20dp 图标，`play_arrow`/`pause`，`!castActive` 才存在，图标 200ms 透明度交叉切换）+ 时间文本（12sp、tabular-nums；投屏中保留本地位置）。
+- **相邻集键可用性**：`hasPreviousEpisode` / `hasNextEpisode` 为假时**禁用置灰**（仍占 48dp 命中区，图标 `Color.White.copy(alpha = 0.38f)`，`clickable(enabled = false)`，contentDescription 保留），**不隐藏**；`hasPreviousEpisode` = 当前线路当前集下标 > 0。首末集位置不变，三键不横移。
 - 右组常驻：**倍速 chip**（无图标，文字 `speedLabel` 如 `1X`，13sp/500，高 30dp、圆角 15dp、水平 padding 10dp、底白 16%、最小 48dp 触控，CD `player_speed` 格式化 `倍速 %1$s`）→ **选集/换源**（`playlist_play`，CD `player_episode_panel`）→ **全屏**（`fullscreen` / `fullscreen_exit`，CD `player_fullscreen_enter` / `player_fullscreen_exit`，**永不迁出**）。
-- 溢出：「更多」（`more_vert`，CD `player_more`）**仅在有内容迁入时出现**。迁入优先级低→高：底栏 `倍速 → 选集`；顶栏 `设置 → 投屏`。固定断点见 §0.2-2 与 §10 `resolveOverflow`。
+- 溢出：「更多」（`more_vert`，CD `player_more`）**仅在有内容迁入时出现**。底栏 `倍速` 与 `选集` **同进同出**（共用断点 `< 411`，净省 48dp）；顶栏 `设置 → 投屏` 两段式不变。断点见 §0.2-2 与 §10 `resolveOverflow`。
+- 时间文本是按钮行**唯一的弹性项**（`Modifier.weight(1f)` + 单行省略）：宽度不足时先压缩它，按钮组永不压缩、永不消失（避免 `Spacer(weight 1f)` 之外的全屏键被挤成 0 宽）。
 - 进度条槽：自绘三段（§1.2）；槽内触摸由进度条自身接管（§6.4），槽高 14dp 是命中带，气泡向上溢出不改按钮行位置。
 
 ### 1.5 2dp 常驻条
@@ -190,9 +203,9 @@
   - `-android` → `androidx.compose.foundation:foundation:1.9.3` + `kotlin-stdlib:2.2.21`（无 CMP 坐标，XML 矢量 `R.drawable.*`）。
   - 决策：先用 `-cmp`；若与 `composeBom 2026.02.01` 出现坐标冲突或 debug 构建明显变慢，**平换** `com.composables:icons-material-symbols-rounded-filled-android:2.2.1`（用法改 `painterResource(R.drawable.*)`）。因所有业务只经 `PlayerIcons.kt` 引用，切换只改一个文件。
 - 不引入 `material-icons-extended`，不自建本地图标模块，不抄 BiliPai 的 296+309 图标方案。
-- 22 个矢量名已在 `2.2.1` 源码包逐一核对存在，CMP 属性名列于 §2.2（`MaterialSymbols.RoundedFilled.<Name>`，如 `Arrow_back`、`Brightness_6`、`Playlist_play`、`Volume_off`、`Cast_connected`、`Speed`、`More_vert`、`Fullscreen_exit`、`Lock_open`）。
+- 25 个矢量名已在 `2.2.1` 源码包逐一核对存在，CMP 属性名列于 §2.2（`MaterialSymbols.RoundedFilled.<Name>`，如 `Arrow_back`、`Brightness_6`、`Playlist_play`、`Volume_off`、`Cast_connected`、`Speed`、`More_vert`、`Fullscreen_exit`、`Lock_open`）。
 
-### 2.2 图标落位表（24 落位 / 22 个矢量名）
+### 2.2 图标落位表（27 落位 / 25 个矢量名）
 
 | # | 位置 | 槽位 | 图标（`MaterialSymbols.RoundedFilled.*`） | 尺寸 | contentDescription |
 |---|---|---|---|---|---|
@@ -200,28 +213,31 @@
 | 2 | 顶栏 | 投屏（未投屏） | `cast` → `Cast` | 20dp | `cast_title` |
 | 3 | 顶栏 | 投屏（投屏中） | `cast_connected` → `Cast_connected` | 20dp | `cast_status`（无线程名用 `cast_title`） |
 | 4 | 顶栏 | 设置 | `settings` → `Settings` | 20dp | `player_settings_title` |
-| 5 | 底栏左 | 播放 / 暂停 | `play_arrow` / `pause` → `Play_arrow` / `Pause` | 20dp | `player_play` / `player_pause` |
-| 6 | 底栏右 | 选集 / 换源 | `playlist_play` → `Playlist_play` | 20dp | `player_episode_panel` |
-| 7 | 底栏右 | 更多（溢出） | `more_vert` → `More_vert` | 20dp | `player_more`（新增） |
-| 8 | 底栏右 | 全屏 / 退出全屏 | `fullscreen` / `fullscreen_exit` → `Fullscreen` / `Fullscreen_exit` | 20dp | `player_fullscreen_enter` / `player_fullscreen_exit` |
-| 9 | 侧边 | 锁定 / 解锁 | `lock_open` / `lock` → `Lock_open` / `Lock` | 15dp | `player_lock` / `player_unlock` |
-| 10 | 中央 | 中央播放键 | `play_arrow` → `Play_arrow` | 0.48 × 直径 | `player_play` |
-| 11 | 浮层 | 关闭（全部 Sheet / 侧栏标题行） | `close` → `Close` | 18dp | `player_panel_close`（投屏 Sheet 用 `cast_close`） |
-| 12 | 设置 | 音量滑杆前缀 | `volume_up` / `volume_off` → `Volume_up` / `Volume_off` | 18dp | 装饰（`null`），滑杆语义用 `player_volume` |
-| 13 | 设置 | 亮度滑杆前缀 | `brightness_6` → `Brightness_6` | 18dp | 装饰（`null`），滑杆语义用 `player_brightness` |
-| 14 | 更多 Popup | 倍速项 | `speed` → `Speed` | 18dp | 装饰（`null`） |
-| 15 | 更多 Popup | 选集项 | `playlist_play` → `Playlist_play` | 18dp | 装饰（`null`） |
-| 16 | 更多 Popup | 投屏项 | `cast` → `Cast` | 18dp | 装饰（`null`） |
-| 17 | 更多 Popup | 设置项 | `settings` → `Settings` | 18dp | 装饰（`null`） |
-| 18 | 倍速 Popup | 选中项勾 | `check` → `Check` | 18dp | 装饰（`null`，选中态由 `selected` 语义承担） |
-| 19 | 投屏 Sheet | 设备行 | `tv` → `Tv` | 20dp | 装饰（`null`） |
-| 20 | 覆盖层 | 错误徽标（圆形 `errorContainer` 底 40dp） | `error` → `Error` | 26dp | 装饰（`null`） |
-| 21 | 覆盖层 | 重试按钮（重试并切换线路 / 重试当前集） | `refresh` → `Refresh` | 18dp | 装饰（`null`） |
-| 22 | 覆盖层 | 重播按钮 | `replay` → `Replay` | 18dp | 装饰（`null`） |
-| 23 | 覆盖层 | 结束徽标（圆形 `primaryContainer` 底 40dp） | `replay` → `Replay` | 26dp | 装饰（`null`） |
-| 24 | 投屏状态 chip | 停止键 | `close` → `Close` | 16dp | `cast_stop` |
+| 5 | 底栏左 | 上一集（相邻集键） | `skip_previous` → `Skip_previous` | 20dp | `player_prev_episode`（新增） |
+| 6 | 底栏左 | 播放 / 暂停 | `play_arrow` / `pause` → `Play_arrow` / `Pause` | 20dp | `player_play` / `player_pause` |
+| 7 | 底栏左 | 下一集（相邻集键） | `skip_next` → `Skip_next` | 20dp | `player_next_episode`（新增） |
+| 8 | 底栏右 | 选集 / 换源 | `playlist_play` → `Playlist_play` | 20dp | `player_episode_panel` |
+| 9 | 底栏右 | 更多（溢出） | `more_vert` → `More_vert` | 20dp | `player_more`（新增） |
+| 10 | 底栏右 | 全屏 / 退出全屏 | `fullscreen` / `fullscreen_exit` → `Fullscreen` / `Fullscreen_exit` | 20dp | `player_fullscreen_enter` / `player_fullscreen_exit` |
+| 11 | 侧边 | 锁定 / 解锁 | `lock_open` / `lock` → `Lock_open` / `Lock` | 15dp | `player_lock` / `player_unlock` |
+| 12 | 中央 | 中央播放键 | `play_arrow` → `Play_arrow` | 0.48 × 直径 | `player_play` |
+| 13 | 浮层 | 关闭（全部 Sheet / 侧栏标题行） | `close` → `Close` | 18dp | `player_panel_close`（投屏 Sheet 用 `cast_close`） |
+| 14 | 设置 | 音量滑杆前缀 | `volume_up` / `volume_off` → `Volume_up` / `Volume_off` | 18dp | 装饰（`null`），滑杆语义用 `player_volume` |
+| 15 | 设置 | 亮度滑杆前缀 | `brightness_6` → `Brightness_6` | 18dp | 装饰（`null`），滑杆语义用 `player_brightness` |
+| 16 | 更多 Popup | 倍速项 | `speed` → `Speed` | 18dp | 装饰（`null`） |
+| 17 | 更多 Popup | 选集项 | `playlist_play` → `Playlist_play` | 18dp | 装饰（`null`） |
+| 18 | 更多 Popup | 投屏项 | `cast` → `Cast` | 18dp | 装饰（`null`） |
+| 19 | 更多 Popup | 设置项 | `settings` → `Settings` | 18dp | 装饰（`null`） |
+| 20 | 更多 Popup | 广告过滤项 | `filter_alt` → `Filter_alt` | 18dp | 装饰（`null`） |
+| 21 | 倍速 Popup | 选中项勾 | `check` → `Check` | 18dp | 装饰（`null`，选中态由 `selected` 语义承担） |
+| 22 | 投屏 Sheet | 设备行 | `tv` → `Tv` | 20dp | 装饰（`null`） |
+| 23 | 覆盖层 | 错误徽标（圆形 `errorContainer` 底 40dp） | `error` → `Error` | 26dp | 装饰（`null`） |
+| 24 | 覆盖层 | 重试按钮（重试并切换线路 / 重试当前集） | `refresh` → `Refresh` | 18dp | 装饰（`null`） |
+| 25 | 覆盖层 | 重播按钮 | `replay` → `Replay` | 18dp | 装饰（`null`） |
+| 26 | 覆盖层 | 结束徽标（圆形 `primaryContainer` 底 40dp） | `replay` → `Replay` | 26dp | 装饰（`null`） |
+| 27 | 投屏状态 chip | 停止键 | `close` → `Close` | 16dp | `cast_stop` |
 
-（注：去重后矢量名 22 个，多行复用同一矢量：`play_arrow` / `pause` / `playlist_play` / `cast` / `settings` / `close` / `refresh` / `replay` / `lock` / `lock_open` / `fullscreen` / `fullscreen_exit` / `volume_up` / `volume_off`。纯文字槽位（时间文本、倍速 chip）不带图标，规格见 §1.4。）
+（注：去重后矢量名 25 个，多行复用同一矢量：`play_arrow` / `pause` / `playlist_play` / `cast` / `settings` / `close` / `refresh` / `replay` / `lock` / `lock_open` / `fullscreen` / `fullscreen_exit` / `volume_up` / `volume_off`。纯文字槽位（时间文本、倍速 chip）不带图标，规格见 §1.4。相邻集键修订补齐了原表缺失的 `filter_alt` 行，并新增 `skip_previous` / `skip_next`。）
 
 **使用规则**
 
@@ -389,6 +405,7 @@ fun shouldAutoHide(inputs: AutoHideInputs): Boolean
 | chrome 形态 | §1.1 `chromeMode` | `PlayerPresentationLogic` |
 | 顶栏 | chrome 可见（未锁、无覆盖层）即显示 | Screen |
 | 底栏 | 同上；底栏播放键 **`!castActive`**；时间文本始终在 | Screen |
+| 相邻集键 | 底栏左组；`hasPreviousEpisode` / `hasNextEpisode` 为假时禁用置灰（不隐藏）；**不随 `castActive` 隐藏**；永不迁出 | `PlayerUiState.hasPreviousEpisode` / `hasNextEpisode` |
 | 中央播放键 | `!isPlaying && !castActive && !locked && gestureHud == null && 无覆盖层` | `shouldShowCentralPlayKey` |
 | 锁定入口 | `phase == Fullscreen`（横屏全屏） | `phase == PlayerPhase.Fullscreen` |
 | 2dp 常驻条 | `!controlsVisible && !castActive && !locked && 无覆盖层` | `shouldShowPersistentProgressBar` |
@@ -444,7 +461,7 @@ fun shouldAutoHide(inputs: AutoHideInputs): Boolean
 ### 5.4 「更多」Popup
 
 - 与倍速 Popup 同一几何规则（锚点上方右对齐 / 翻下方 / 4dp / 132–280dp）；行 = 18dp 图标 + 文字 13sp + 可选选中勾；项高 44dp。
-- 行序固定：`倍速（倍速 1X）` → `选集/换源` → `投屏` → `设置`；只列**实际迁入**的项。行点击关闭 Popup 并执行对应入口（同底栏/顶栏对应按钮）。
+- 行序固定：`倍速（倍速 1X）` → `选集/换源` → `投屏` → `设置`；只列**实际迁入**的项。行点击关闭 Popup 并执行对应入口（同底栏/顶栏对应按钮）。底栏两项**同进同出**（Popup 里要么两行都在，要么都不在）；相邻集键不进「更多」。
 - 观影增强修订：Popup 出现时在行序末尾追加「广告过滤」行（`filter_alt` 18dp 装饰图标 + `ad_filter_title`，`isSelected = adFilterEnabled`，开启时 `primaryContainer` 高亮 + `check` 勾 + `selected` 语义），点击切换开关并关闭 Popup；不新增 `PlayerOverflow` 布尔。
 - 「更多」按钮仅 `resolveOverflow(screenWidthDp).moreVisible` 时出现。
 
@@ -548,12 +565,14 @@ fun shouldAutoHide(inputs: AutoHideInputs): Boolean
 
 ## 8. 字符串变更（`app/src/main/res/values/strings.xml`）
 
-**新增 2**（观影增强修订另新增 5：`ad_filter_title`、`ad_filter_summary`、`ad_filter_applied_hint`、`cast_direct_no_filter_note`、`cast_mode_unselected_hint`，详见 `docs/specs/viewing-enhancements.md` §4.6）
+**新增 2**（观影增强修订另新增 5：`ad_filter_title`、`ad_filter_summary`、`ad_filter_applied_hint`、`cast_direct_no_filter_note`、`cast_mode_unselected_hint`，详见 `docs/specs/viewing-enhancements.md` §4.6；相邻集键修订另新增 2：`player_prev_episode`、`player_next_episode`）
 
 | key | 中文 | 用途 |
 |---|---|---|
 | `player_retry_current` | 重试当前集 | 替掉 `PlayerScreen.kt:1702` 硬编码 literal |
 | `player_more` | 更多 | 「更多」按钮 contentDescription |
+| `player_prev_episode` | 上一集 | 相邻集键「上一集」contentDescription（相邻集键修订） |
+| `player_next_episode` | 下一集 | 相邻集键「下一集」contentDescription（相邻集键修订） |
 
 **删除 9**
 
@@ -607,8 +626,9 @@ fun setBrightness(brightness: Float)
 ```
 
   `start()` 重置 `phase = Inline`、`locked = false`、`controlsVisible = true`、`hasRenderedFirstFrame = false`、`volume = 1f`、`brightness = Float.NaN`（保留 `speed` / `autoNextEpisode` / 投屏字段既有规则）。`PlayerController` 不记录方向/多窗口状态；`release()` 无需清 hold。`Player.Listener` 增 `onRenderedFirstFrame() → onFirstFrameRendered()`。
+- **相邻集键（票 #160）**：`PlayerUiState` 增 `hasPreviousEpisode`（当前线路当前集下标 > 0，对称于 `hasNextEpisode`）；`PlayerLogic.previousEpisode(state)` / `nextEpisode(state)` 纯函数（内部 `selectEpisode(state, index ± 1)`，越界 / 无当前线路**原样返回**）；`PlayerController.previousEpisode()` / `nextEpisode()` 与 `selectEpisode` 同链路（`clearPendingResume` / `resetProgressRecord` / `notifyCastMedia` / `loadCurrent(reload = true)`；投屏中 `playWhenReady = false` 只准备不播）；`PlayerRoundIconButton` 增 `enabled: Boolean = true`（禁用时图标白 38%，`clickable(enabled = false)`，CD 保留）。
 - `PlayerGestureLogic`：`gesturesAllowed` 加 `!castActive`；新增 `shouldSeekOnHorizontalDrag(durationMs)`、`resolveScrubFraction(pointerX, trackWidth)`、`effectiveBrightness(brightness, originalBrightness)`、`PlayerGestureDragTracker`（锁存归类）。`classifyDrag` / `seekTargetMs` / `adjustBrightness` / `adjustVolume` / `*Percent` / `initialBrightness` 照用不改。
-- `ui/player/PlayerChromePolicy.kt`（新增）：`resolveOverflow(screenWidthDp)`（`PlayerOverflow(speedInMore, episodesInMore, castInMore, settingsInMore)` + `moreVisible`；断点 `< 350` / `< 330` / `< 300` / `< 270`，严格小于）、`resolvePanelMaxHeightDp(availableHeightDp)`（≈70%，`roundToInt`）、`resolvePanelWidthDp(screenWidthDp, isLandscape)`（横 `min(屏宽/2, 360)`；竖 `min(屏宽, 400)`）、`shouldShowCentralPlayKey(...)`、`shouldShowBottomPlayKey(castActive)`、`shouldShowBuffering(...)`、`shouldShowPersistentProgressBar(...)`、`shouldShowCastChip(...)`、`shouldShowCastStopHint(...)`、`resolveEndedCopy(isLastEpisode, autoNextEpisode)`（`resolveBackAction` 与 `shouldAutoHide` 归 `PlayerPresentationLogic.kt`）。
+- `ui/player/PlayerChromePolicy.kt`（新增）：`resolveOverflow(screenWidthDp)`（`PlayerOverflow(speedInMore, episodesInMore, castInMore, settingsInMore)` + `moreVisible`；断点：底栏 `倍速` 与 `选集` 共用 `< 411`（同进同出），顶栏 `< 300` / `< 270`，严格小于）、`resolvePanelMaxHeightDp(availableHeightDp)`（≈70%，`roundToInt`）、`resolvePanelWidthDp(screenWidthDp, isLandscape)`（横 `min(屏宽/2, 360)`；竖 `min(屏宽, 400)`）、`shouldShowCentralPlayKey(...)`、`shouldShowBottomPlayKey(castActive)`、`shouldShowBuffering(...)`、`shouldShowPersistentProgressBar(...)`、`shouldShowCastChip(...)`、`shouldShowCastStopHint(...)`、`resolveEndedCopy(isLastEpisode, autoNextEpisode)`（`resolveBackAction` 与 `shouldAutoHide` 归 `PlayerPresentationLogic.kt`）。
 
 ### 9.2 文件级变更清单
 
@@ -621,12 +641,12 @@ fun setBrightness(brightness: Float)
 | `ui/player/PlayerChromePolicy.kt`（新增） | §9.1 所列派生谓词与几何纯函数 |
 | `ui/player/PlayerIcons.kt`（新增） | 唯一图标出口：库导入 + `PlayerIcon` composable/枚举 |
 | `ui/screens/PlayerScreen.kt` | 只留编排与本地 UI 状态：新 `LocalConfiguration` 首帧事件、进页请求竖屏、`requestedOrientation` 执行、系统栏/insets 按 `barsHidden`、cutout 安全区、返回链 `BackHandler`、自动隐藏（无障碍超时 + 焦点/key 监听 + 减少动画）、`volume`/`brightness` 副作用、首帧回调、投屏/浮层/锁定的本地状态汇总；**删除** `OrientationEventListener`、hold、`isInMultiWindowMode` 判定；删除原 `PlayerTopBar`/`PlayerBottomBar`/`PlayerGestureHudPill`/`LockedControls`/`SettingsPanel`/`EpisodeLinePanel`/`CastPanel`/`CastStatusBar`/`CastStopHintPill`/`PlaybackErrorOverlay`/`AllLinesFailedOverlay`/`PlaybackEndedOverlay`/`AdjusterPanel`（约 `:759-1770`）迁出 |
-| `ui/screens/player/PlayerChrome.kt`（新增） | 顶栏、底栏、自绘进度条（三段 + 拇指 + 拖动气泡 + 点按/scrub `pointerInput`）、2dp 常驻条、中央键 + 缓冲指示、侧边锁键、投屏状态 chip |
+| `ui/screens/player/PlayerChrome.kt`（新增） | 顶栏、底栏（含相邻集键：`PlayerRoundIconButton(enabled)` 禁用置灰、时间文本 `weight(1f)` 弹性项）、自绘进度条（三段 + 拇指 + 拖动气泡 + 点按/scrub `pointerInput`）、2dp 常驻条、中央键 + 缓冲指示、侧边锁键、投屏状态 chip |
 | `ui/screens/player/PlayerPanels.kt`（新增） | `PlayerPanelScaffold` + 设置内容体、选集/换源内容体（线路胶囊 + 4 列格 + `scrollToItem`）、投屏内容体（单层）、倍速 Popup、更多 Popup |
 | `ui/screens/player/PlayerOverlays.kt`（新增） | 三态覆盖层、`SeekBubble`、亮度/音量居中胶囊、轻提示胶囊、锁定态 tap 层 |
-| `app/src/main/res/values/strings.xml` | §8 |
+| `app/src/main/res/values/strings.xml` | §8（含相邻集键 `player_prev_episode` / `player_next_episode`） |
 | `gradle/libs.versions.toml` + `app/build.gradle.kts` | §2.1 图标依赖 |
-| `GLOSSARY.md` | 「### 播放页」原有 9 个术语 + 新增 全屏 / 内嵌 / 横屏正向 / 横屏反向 4 个，共 13 个 |
+| `GLOSSARY.md` | 「### 播放页」原有 9 个术语 + 新增 全屏 / 内嵌 / 横屏正向 / 横屏反向 4 个，共 13 个；相邻集键修订再增 **相邻集键** 1 个，共 14 个 |
 | `docs/adr/0012-fullscreen-orientation-phone-only.md` | 全屏 = 横屏、竖屏 = 内嵌；去掉回正自动退出、hold、应用传感器监听与多窗口/平板兜底（取代并删除旧 ADR 0007） |
 
 ## 10. 测试清单
@@ -635,20 +655,21 @@ fun setBrightness(brightness: Float)
 
 | 测试文件 | 覆盖点 |
 |---|---|
+| `ui/player/PlayerIconsTest.kt`（改） | 矢量 25 / 落位 27（两方法改名 `kindTableCoversAll25VectorNames` / `slotTableHas27Slots`）；新增 `SkipPrevious` / `SkipNext` 与两个底栏落位（20dp、`decorative = false`）；`filter_alt` 仍在清单内 |
 | `ui/player/PlayerPresentationLogicTest.kt`（新） | ① reducer 转移表 **5 相位 × 4 事件全 20 格**；幂等断言（`Collapsing + ExitFullscreen`、`AwaitingPortrait + Toggle`、`Fullscreen + OrientationChanged(true)`、`Inline + ExitFullscreen`、`Inline + OrientationChanged(true)` 保持 `Inline`）；`PresentationDecision.request` 每格断言；② `barsHidden`：`Inline=false`，其余 true；③ `chromeMode`：`Inline → InlinePortrait`、其余 → `FullscreenLandscape`；④ `resolveBackAction` 6 级顺序各一例，锁定级不穿透到 `ExitFullscreen`（锁定 + 全屏 → `ShowUnlockHint`）；⑤ `shouldAutoHide`：§3.8 表每行一例（含 `castActive && !isPlaying` 到点隐藏、缓冲不延长、`scrubbing`/`gestureHudVisible`/`anyPanelOpen`/`focused`/`touchExploration`/`!windowFocused`/`!resumed`/`overlayVisible` 各不隐藏） |
-| `ui/player/PlayerChromePolicyTest.kt`（新） | ① `resolveOverflow`：320 / 360 / 411 / 480 四例（320 → speed+episodes 迁入、cast+settings 不迁；其余全不迁）+ 边界 349/350、329/330、299/300、269/270（严格小于）+ 全屏/返回永不迁出；② `resolvePanelMaxHeightDp`（400→280、1000→700、非整除四舍五入）；`resolvePanelWidthDp`（横 800→360、横 600→300、竖 390→390、竖 480→400）；③ `shouldShowCentralPlayKey`：暂停显示 / 播放隐藏 / `castActive` 隐藏 / 锁定隐藏 / `gestureHud` 隐藏 / 覆盖层隐藏；④ `shouldShowBottomPlayKey`：`castActive=true` 不存在、停止后存在；⑤ `shouldShowBuffering`：首帧门控、`locked`、`castActive`、覆盖层；⑥ `shouldShowPersistentProgressBar`：隐藏且未投屏画、`castActive` 不画、停止后恢复、`locked` 不画、覆盖层不画；⑦ `shouldShowCastChip`：正常显示 + 锁定 / 三态覆盖层 / 投屏 Sheet / 设置浮层（保留）/ 右侧栏（保留）/ 缓冲（保留）六例；⑧ `shouldShowCastStopHint`：Resumed/CanResume 显示、`None`、锁定隐藏、覆盖层隐藏；⑨ `resolveEndedCopy`：最后一集 / 自动下一集关闭 / 普通三 hint 分支 |
+| `ui/player/PlayerChromePolicyTest.kt`（新） | ① `resolveOverflow`：320 / 360 / 411 / 480 四例（320 与 360 → speed+episodes 一起迁入、cast+settings 不迁；411 / 480 全不迁）+ 边界 410/411、299/300、269/270（严格小于）+ 全屏 / 返回 / 相邻集键永不迁出（`PlayerOverflow` 无相邻集键字段）；② `resolvePanelMaxHeightDp`（400→280、1000→700、非整除四舍五入）；`resolvePanelWidthDp`（横 800→360、横 600→300、竖 390→390、竖 480→400）；③ `shouldShowCentralPlayKey`：暂停显示 / 播放隐藏 / `castActive` 隐藏 / 锁定隐藏 / `gestureHud` 隐藏 / 覆盖层隐藏；④ `shouldShowBottomPlayKey`：`castActive=true` 不存在、停止后存在；⑤ `shouldShowBuffering`：首帧门控、`locked`、`castActive`、覆盖层；⑥ `shouldShowPersistentProgressBar`：隐藏且未投屏画、`castActive` 不画、停止后恢复、`locked` 不画、覆盖层不画；⑦ `shouldShowCastChip`：正常显示 + 锁定 / 三态覆盖层 / 投屏 Sheet / 设置浮层（保留）/ 右侧栏（保留）/ 缓冲（保留）六例；⑧ `shouldShowCastStopHint`：Resumed/CanResume 显示、`None`、锁定隐藏、覆盖层隐藏；⑨ `resolveEndedCopy`：最后一集 / 自动下一集关闭 / 普通三 hint 分支 |
 | `ui/player/PlayerControlLogicTest.kt`（改） | 删 `fullscreenToggleIsIndependentAndDefaultsOn`；新增：`PlayerUiState.from()` 的 `phase == Inline`；`toggleControls` 暂停不隐藏、播放中可隐藏、`castActive` 可隐藏；`hideControls` 锁定时被拒；锁定时 `openPanel` 被拒（沿用）；`setVolume`/`setBrightness` 写字段；`brightness` 默认 `isNaN()` 且 `effectiveBrightness` 走 `initialBrightness(originalBrightness)`，写入后直接使用；`speedLabel` 7 档全断言（含 `1.75X`）与 `PLAYER_SPEED_OPTIONS.size` 相等（沿用） |
-| `ui/player/PlayerControllerTest.kt`（改） | 删 `toggleFullscreenFlipsFullscreenState`；新增：`start()` 重置 phase/brightness/volume/首帧；`onFullscreenKey` 竖→横、横→竖；`onOrientationChanged` 走转移表并落 `phase`（`Inline` 下横屏配置保持 `Inline`）；`exitFullscreen` 与返回同路；`onFirstFrameRendered` 置位；`setVolume/setBrightness` 更新状态；`setSpeed/setAutoNext` 沿用 |
+| `ui/player/PlayerControllerTest.kt`（改） | 删 `toggleFullscreenFlipsFullscreenState`；新增：`start()` 重置 phase/brightness/volume/首帧；`onFullscreenKey` 竖→横、横→竖；`onOrientationChanged` 走转移表并落 `phase`（`Inline` 下横屏配置保持 `Inline`）；`exitFullscreen` 与返回同路；`onFirstFrameRendered` 置位；`setVolume/setBrightness` 更新状态；`setSpeed/setAutoNext` 沿用；相邻集键：`previousEpisode()` / `nextEpisode()` 切集后 `notifyCastMedia` 使投屏 chip 进 `needsRecast`、投屏中只准备不播（`playWhenReady = false`） |
 | `ui/player/PlayerGestureLogicTest.kt`（改） | 保留现有 `classifyDrag` 全部用例；新增：`gesturesAllowed` 在 `castActive=true` → false；`shouldSeekOnHorizontalDrag(0) == false`、`(1) == true`；`resolveScrubFraction` 越界夹到 0/1、正常比例；`PlayerGestureDragTracker` 归类锁存（一次拖动后段转向不改 mode，`reset` 后可重新归类）；`effectiveBrightness(NaN, -1f) == 1f`、`(NaN, 0.4f) == 0.4f`、`(0.3f, -1f) == 0.3f` |
 | `ui/player/PlayerCastCoexistenceLogicTest.kt`（改） | 沿用；新增：投屏中 `isPlaying=false, castActive=true` 时 `shouldAutoHide` 为 true（对照普通暂停为 false）；chip 主点击 `needsRecast=true → castTo(active.device)`、`false → open()`（经 `CastController`/纯映射断言）；`open()` 清空 `castStopHint`；停止投屏后 `castActive=false` |
-| `ui/player/PlayerLogicTest.kt`（改） | 沿用；新增：换线取同名集 / 找不到回第 0 集（已有，确认仍绿）；换集换线 `resetPlaybackProgress` 后 `hasRenderedFirstFrame == false` |
+| `ui/player/PlayerLogicTest.kt`（改） | 沿用；新增：换线取同名集 / 找不到回第 0 集（已有，确认仍绿）；换集换线 `resetPlaybackProgress` 后 `hasRenderedFirstFrame == false`；相邻集键：`hasPreviousEpisode` 首集 false / 中间集与末集 true、`hasNextEpisode` 末集 false；`previousEpisode` / `nextEpisode` 中间集推进 1、首集 / 末集越界原样返回、无当前线路原样返回 |
 | `ui/cast/CastControllerTest.kt`（改） | 观影增强修订：`mode` 默认 `null`；未选方式点设备不投屏并置提示；`selectMode` 清提示；选后本次会话保留；`adFilteredEvents` 每次中转会话只发一次；其余沿用 |
 
 要求：列表中的每个纯函数/谓词至少 1 个 JVM 断言；不新增测试库；维持 `./gradlew test`。
 
 ### 10.2 Compose UI 验证点（实现票交付时以 `androidTest` 或手测核对，本规格不新增依赖）
 
-1. 顶/底栏 24 落位：纯图标键 `contentDescription` 非空、装饰图标为 `null`；按钮命中区 ≥48dp 且不侵入进度条槽。
+1. 顶/底栏 27 落位：纯图标键 `contentDescription` 非空、装饰图标为 `null`；按钮命中区 ≥48dp 且不侵入进度条槽；相邻集键首末集禁用置灰（仍占 48dp、CD 保留、点击无效果）。
 2. 进度条槽按下不触发 chrome 单击；点按直达 seek；scrub 时轨道 5dp、越界夹取、松手气泡消失并显示目标时间。
 3. 手势 `SeekBubble` 与亮度/音量胶囊形态、位置、200/300ms 淡入淡出、600ms 停留、HUD 期间中央键隐藏。
 4. 锁定态只剩画面 + 唤出锁键（2s 隐去）；返回键只唤出锁键；错误覆盖层出现自动解锁。
@@ -675,11 +696,12 @@ fun setBrightness(brightness: Float)
 13. 投屏：投屏中顶栏 cast 换 `cast_connected`、chip 显示设备名+方式徽标、中央键与底栏播放键消失、2dp 条不画；换线后 chip 徽标变「重新投屏」且点整条直接重投；点 × 停止投屏弹 3s 轻提示胶囊（不可点）；停止后 2dp 条恢复。
 14. 三态覆盖层：统一黑 72% + 居中卡片；单线路失败三键（含新增「重试当前集」）、全失败仅返回、结束按最后一集/自动下一集关/普通三 hint 分支；状态栏/系统栏保持隐藏。
 15. 返回链：投屏 Sheet → 设置/倍速/更多 → 选集 → 锁定（提示）→ 退出全屏 → 离开页面，逐级生效。
-16. 图标：22 个矢量名逐个编译通过（含 5 个先验风险名 `playlist_play` / `cast_connected` / `speed` / `brightness_6` / `volume_off`）；若 `-cmp` 坐标冲突切 `-android` 只改 `PlayerIcons.kt`。
+16. 图标：25 个矢量名逐个编译通过（含 5 个先验风险名 `playlist_play` / `cast_connected` / `speed` / `brightness_6` / `volume_off`）；若 `-cmp` 坐标冲突切 `-android` 只改 `PlayerIcons.kt`。
+17. 相邻集键：首集「上一集」置灰不可点、末集「下一集」置灰不可点、中间集两键可用；点「下一集」立即切到下一集从头播；投屏中两键仍可见、点击后 chip 徽标变「重新投屏」且不自动重投；360dp 屏倍速与选集都进「更多」、411dp 屏全在底栏；320dp 屏时间文本省略而全屏键仍在。
 
 ## 11. 术语与 ADR
 
-- `GLOSSARY.md` 「### 播放页」一节在原有 9 个术语（**控制层**、**浮层**、**覆盖层**、**锁定态**、**投屏状态 chip**、**轻提示胶囊**、**手势 HUD**、**SeekBubble**、**scrub**）之外新增 4 个：**全屏**、**内嵌**、**横屏正向**、**横屏反向**（只写概念，不写 dp/颜色等实现细节）。
+- `GLOSSARY.md` 「### 播放页」一节在原有 9 个术语（**控制层**、**浮层**、**覆盖层**、**锁定态**、**投屏状态 chip**、**轻提示胶囊**、**手势 HUD**、**SeekBubble**、**scrub**）之外新增 4 个：**全屏**、**内嵌**、**横屏正向**、**横屏反向**（只写概念，不写 dp/颜色等实现细节）；2026-12-29 相邻集键修订再增 1 个：**相邻集键**（共 14 个）。
 - `docs/adr/0012-fullscreen-orientation-phone-only.md`：全屏 = 横屏、竖屏 = 内嵌；去掉回正自动退出、hold、应用传感器监听与多窗口/平板兜底；取代并删除旧 ADR 0007。图标库选型不写 ADR（好换）。
 
 ## 12. 有意简化与遗留（不在本规格）
