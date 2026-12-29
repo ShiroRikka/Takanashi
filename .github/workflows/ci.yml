@@ -1,6 +1,6 @@
 name: CI
 
-# PR 级轻量护栏：只跑机械风格检查与单元测试（不做签名与发版）。
+# PR 级轻量护栏：只跑机械风格检查、单元测试与 lintDebug（不做签名与发版）。
 # main 的 push 仍由 android-release.yml 做完整的构建、测试与滚动发布。
 
 on:
@@ -46,3 +46,6 @@ jobs:
 
       - name: Run unit tests
         run: ./gradlew test --console=plain
+
+      - name: Run Android lint
+        run: ./gradlew lintDebug --console=plain

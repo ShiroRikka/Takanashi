@@ -61,6 +61,9 @@ jobs:
       - name: Run unit tests
         run: ./gradlew test --console=plain
 
+      - name: Run Android lint
+        run: ./gradlew lintDebug --console=plain
+
       - name: Build signed release APK
         env:
           RELEASE_KEYSTORE_FILE: ${{ runner.temp }}/release-signing/release.keystore

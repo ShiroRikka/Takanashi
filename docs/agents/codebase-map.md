@@ -37,6 +37,6 @@
 
 - 单测在 `app/src/test/java/...`，JUnit4 + `kotlinx-coroutines-test`（`runTest`、`UnconfinedTestDispatcher`）；无 Turbine/MockWebServer。假体按目录放置（`ScriptedRelayProxy`、`FakePlayer`、`InMemoryUserDataStore`、`FakeSharedPreferences`）。
 - `app/build.gradle.kts` 开启 `unitTests.isReturnDefaultValues = true`，media3 `MediaItem` 可在 JVM 构造；依赖 `android.net.Uri` 的 media3 解析器与 Compose UI 不做 JVM 单测。
-- 命令：`./gradlew test`（全量）、`./gradlew test --tests "com.github.shirorikka.takanashi.data.hls.HlsAdFilterTest"`（单类）。
+- 命令：`./gradlew test`（全量）、`./gradlew test --tests "com.github.shirorikka.takanashi.data.hls.HlsAdFilterTest"`（单类）、`./gradlew lintDebug`（lint 门禁，CI 也运行）。
 - 新建 worktree 后先跑 `scripts/setup-worktree.sh <worktree-path>` 复制 gitignored 的 `local.properties`。
 - 评审判断规则见 `CODING_STANDARDS.md`；机械风格检查：`bash scripts/ci/check-style.sh`。

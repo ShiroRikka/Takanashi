@@ -4,6 +4,7 @@
 
 - 快速风格检查：`bash scripts/ci/check-style.sh`（CI 也运行；逐文件 SPDX 头、图标 drawable、`local.properties` 跟踪）
 - 单测：`./gradlew test`
+- Android lint：`./gradlew lintDebug`（CI 也运行；error 阻断，warning 不阻断）
 - 工作区导航：`docs/agents/codebase-map.md`
 
 ## 单一真源与显式注入
