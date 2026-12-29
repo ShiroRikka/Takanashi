@@ -12,7 +12,7 @@
 |---|---|---|---|
 | 搜索请求 | `?ac=videolist&wd=&pg=`，Chrome UA + `Accept: application/json`，无 Referer | **采用**（同 FreeTV） | 实测协议一致，无需改 |
 | 超时 | 搜索/详情单请求 8s/10s；路由级每源 20s race | **采用单请求 8s**；不做路由级 race（无服务端）；主/旧契约、详情两次尝试各自独立 8s | 修 G1：主/旧契约共用 8s 会误报慢源超时 |
-| 搜索分页 | `min(pagecount, 5)`，2..N 页并发追加，跨页不去重 | **否决 5 页**：保留 ≤3 页、跨页按非空 `vod_id` 去重 | ADR-0004：手机端流量/耗时；去重减少重复卡片 |
+| 搜索分页 | `min(pagecount, 5)`，2..N 页并发追加，跨页不去重 | **否决 5 页自动抓取**：首屏保留 ≤3 页、跨页按非空 `vod_id` 去重；2026-12-29 起用户可主动「加载更多」每次追加 2 页、总上限 10 页（§1.4） | ADR-0004：手机端流量/耗时；去重减少重复卡片；主动加载不违背流量立场 |
 | 集数解析 | 只认 `.m3u8` 结尾、取集数最多一组、0 集丢弃整条 | **否决严格过滤**：保留全部线路、任意 http(s) 地址；裸 URL/内嵌线路名兜底保留 | 只认 `.m3u8` 会整源滤空 `/play/` 源（如金鹰） |
 | 详情请求 | 只用 `ac=videolist&ids=`，不校验 id；`vod_content` 正则抠 m3u8 兜底 | **部分采用**：不读 `detail` 字段（无此字段）、保留一次 `ac=detail` 回退与 `vod_id` 校验；**否决** `vod_content` 正则兜底 | 防 `ac=detail` 忽略 ids 返回最新列表；正则抠简介易误抓且无实测收益 |
 | 搜索失败 | 静默 `[]`、403/超时 10 分钟负缓存、无重试/自动禁用 | **否决静默与负缓存**：保留失败源可见 + 单源重试；不引入负缓存/自动禁用/权重体检 | 保留 FreeTV 失败可见性；负缓存掩盖瞬时故障 |
@@ -38,6 +38,7 @@
 
 - 每个启用播放源一个协程并发查询第 1 页，**无全局并发上限**；任一源第 1 页返回立即发射聚合快照（渐进流式）。
 - 第 2..3 页：每源按页码并发抓取，最多 2 个在途请求（`min(pagecount, 3) - 1`）。
+- 加载更多批次：每源按页码并发抓取本批页，最多 2 个在途请求（与首屏后续页同一上限）；跨源仍无全局并发上限。
 - 不引入按域名限流、请求队列、退避重试或熔断。
 
 ### 1.3 响应解码与 JSON 容错
@@ -59,9 +60,17 @@
 
 ### 1.4 多页抓取与去重
 
-- 保留 ADR-0004：`pagecount` 只看第 1 页；页数上限 `min(pagecount, 3)`；旧契约回退页不分页、`pagecount` 视为 1。
-- 第 2..3 页并发抓取，按页码升序合并；任一后续页失败/超时/不可解析只忽略该页，不把整源标记失败、不缓存失败页。
-- 跨页去重：按 `vod_id.trim()` 非空的条目去重，保留首次出现；空 `vod_id` 不去重。第 1 页在前。
+- 保留 ADR-0004：`pagecount` 只看第 1 页；旧契约回退页不分页、`pagecount` 视为 1。
+- **首屏**：每源自动抓 `1..min(pagecount, 3)` 页（`FIRST_SCREEN_MAX_PAGES = 3`）；第 2..3 页并发抓取，按页码升序合并；任一后续页失败/超时/不可解析只忽略该页，不把整源标记失败、不缓存失败页。
+- **加载更多（修订 ⑤，地图 #159 / 票 #164）**：用户主动点击底部通栏「加载更多」按钮时，对全部**非失败**源一起按需抓取下一批 **2 页**（`LOAD_MORE_PAGE_BATCH = 2`），总上限 `min(pagecount, 10)`（`LOAD_MORE_MAX_PAGES = 10`）；首屏 3 页后依次为第 4–5、6–7、8–9、10 页，最多 4 次点击到顶。不自动抓取、不改首屏行为。
+  - 加载更多沿用页级缓存与「失败页忽略」策略：已缓存页（含首屏第 2–3 页）不重发请求；本批中某页失败/超时/不可解析只忽略该页、不标源失败、不缓存。
+  - 游标：`SourceSearchResult.pageCount`（第 1 页 `pagecount`；旧契约回退与失败源为 1 / 0）与 `loadedPages`（首屏后为 `min(pageCount, 3)`，**不是 1**；每次加载更多推进到本批末页，失败页不重试，要重试只能重新搜索）。每次渐进发射都带上这两个字段。
+  - 到底：`loadedPages >= min(pageCount, 10)` 即该源不可再加载；**不做**「整批 0 条即到底」早停（虚报 `pagecount` 的源最多点到 10 页上限）。
+  - `sourceFilter` 选中某源时仍对全部非失败源一起加载（保持聚合语义与各源页码对齐）；按钮出现条件：未过滤 → 任一非失败源 `loadedPages < min(pageCount, 10)`；选中过滤 → 只看选中源是否仍可加载。
+  - 加载中独立状态 `loadingMore`（不复用 `searching`，避免进度条替换网格）；每源完成即原位更新该源结果（渐进追加），全部完成或取消后复位；新搜索 / 清空取消在途加载并复位游标。
+  - 按钮三态：可加载「加载更多」/ 加载中「正在加载…」（禁用）/ 到底后 **footer 移除**（不显示「没有更多了」）。
+- 跨页去重：按 `vod_id.trim()` 非空的条目去重，保留首次出现；空 `vod_id` 不去重。第 1 页在前。首屏内由 `mergePages` 完成；跨「已加载 + 加载更多新增」由控制器经纯函数 `mergeLoadedMovies(existing, added)` 合并（同规则：非空 `vod_id` 先到先留、空 `vod_id` 全留）；`loadMore(source, keyword, fromPage, toPage)` 返回本批（批内去重）增量。
+- 排序：加载更多的新卡片按现有相关性排序插入（与首屏同一排序语义，`key` 稳定不闪）；不冻结已有卡片位置。
 
 ### 1.5 搜索缓存
 
@@ -222,11 +231,12 @@
 
 | 文件 | 变更 |
 |---|---|
-| `SearchRepository.kt` | ① 第 1 页超时拆分：主契约独立 8s，旧契约回退另起 8s（G1）；② `parsePage` 按 §1.3：根非对象抛 `SourceParseException`，`list` 缺失/null → 空成功，`list` 非数组 → `SourceParseException`；③ 缓存键加 `ruleId`，新增 `invalidateRule(ruleId)`；④ 其余（并发、渐进快照、3 页上限、跨页去重、缓存 TTL/容量、失败分类、单源重试、`querySource`）保留 |
-| `SearchModels.kt` | 不变（`SourceFailureReason`、`hasDetail`、`SearchAggregate` 等） |
+| `SearchRepository.kt` | ① 第 1 页超时拆分：主契约独立 8s，旧契约回退另起 8s（G1）；② `parsePage` 按 §1.3：根非对象抛 `SourceParseException`，`list` 缺失/null → 空成功，`list` 非数组 → `SourceParseException`；③ 缓存键加 `ruleId`，新增 `invalidateRule(ruleId)`；④ 其余（并发、渐进快照、跨页去重、缓存 TTL/容量、失败分类、单源重试、`querySource`）保留；⑤ 修订（地图 #159 / 票 #164）：`DEFAULT_MAX_PAGES = 3` 拆为 `FIRST_SCREEN_MAX_PAGES = 3` / `LOAD_MORE_PAGE_BATCH = 2` / `LOAD_MORE_MAX_PAGES = 10`，新增 `loadMore(source, keyword, fromPage, toPage): List<SearchMovie>`（沿用页级缓存与失败忽略，返回批内去重增量）；`querySourceProgressive` 每次发射带 `pageCount` / `loadedPages` |
+| `SearchModels.kt` | 修订（地图 #159 / 票 #164）：`SourceSearchResult` 增 `pageCount: Int = 1`、`loadedPages: Int = 1`（默认值使既有构造点不可再加载；失败源 `0 / 0`、旧契约回退 `1 / 1`）；`SearchAggregate` 增 `canLoadMore(sourceFilter)` 派生（未过滤：任一非失败组 `loadedPages < min(pageCount, 10)`；过滤：仅看选中源）；新增纯函数 `mergeLoadedMovies(existing, added)`（非空 `vod_id` 先到先留、空 `vod_id` 全留） |
+| `ui/screens/SearchScreen.kt` | 修订（地图 #159 / 票 #164）：`LazyVerticalGrid` 末尾增 `GridItemSpan(maxLineSpan)` footer item（「加载更多」按钮 / 「正在加载…」指示 / 到底移除三态）；`searching` 或 `loadingMore` 时禁用；字符串 `search_load_more` / `search_loading_more` |
 | `SearchAggregation.kt` | `defaultEntry` 仅在 `hasDetail` 条目中选集数最大（整卡无则退回旧规则）；`openEntry` 过滤源条目无 `hasDetail` 时退回默认源；`openTarget.candidates` 仅 `hasDetail` 条目，并新增 `posterCandidates`；修订（地图 #159 / 票 #162）：`normalizeTitle` 删除全部空白与显式标点闭集，规则与样例见 §1.7 |
 | `SearchRelevance.kt` | `sortAndFilter` 的 `exactMatch` 过滤改为「任一源条目规整片名包含规整关键词」；评分与排序不变；规整增强随 §1.7 同步生效 |
-| `ui/search/SearchController.kt` | 打开详情时把卡片 `posterCandidates` 随候选一并交接；其余不变 |
+| `ui/search/SearchController.kt` | 打开详情时把卡片 `posterCandidates` 随候选一并交接；修订（地图 #159 / 票 #164）：新增 `loadMore()`（捕获当前代次 token，并发对每个可加载非失败源调 `loadMore`，每源完成即原位替换 `SourceSearchResult`（`movies = 旧 + 增量`，`loadedPages` 推进到本批末页），失败只保留原状态；新搜索 / 清空取消在途加载并复位）；`SearchUiState` 增 `loadingMore: Boolean` 与 `canLoadMore` 派生 |
 
 关联：`data/user/SearchHistory.kt` 的 `normalizeSearchKeyword` 继续复用 `SearchAggregation.normalizeTitle`，规整增强后搜索历史去重键同步变强（`a b` 与 `ab` 视为同一关键词，实际关键词纯标点时规整为空、不入历史）；KDoc 同步更新。
 
@@ -248,6 +258,7 @@
 - 测试方案、分层矩阵与回归夹具约定见 `docs/specs/cms-testing.md`（决策票 #64）。
 - **硬约束**：§3 的每个变更点至少配一个 JVM 单测（纯函数直测 + `ScriptedSourceApi`；不联网、不写仪器测试、不加新测试依赖、无真实时钟）。至少覆盖：解码（UTF-8 / 带 BOM / GBK / 无 charset）、`list` 缺失 vs 非数组、主契约空结果回退旧契约的独立超时、缓存键含规则标识与 `invalidateRule`、`hasDetail` 筛选后的默认源选择、**§1.7 规整片名两张样例表（必须合并 / 必须不合并）与已知碰撞、空规整片名丢弃与空规整关键词边界**、精确匹配跨源标题、详情回退与校验、`集名$url` 非 http(s) 丢弃、集名清洗与自动命名、`/share/` 可播地址保留、`defaultLineIndex`、详情封面候选回退顺序。
 - 真实脏响应夹具放 `app/src/test/resources/cms/`（全合成、脱敏、UTF-8 文本），表驱动回归见 `CmsDirtyFixtureRegressionTest`。
+- 加载更多（地图 #159 / 票 #164）：`SearchRepositoryPagingAndCacheTest` 扩展——首屏 `loadedPages = min(pageCount, 3)`、`loadMore` 只请求未加载页且缓存命中不重发（计数假体）、批内失败页忽略、批内去重、总上限 10 页截断、旧契约源不可加载；`SearchModels` 纯函数 `mergeLoadedMovies` 表驱动（非空 `vod_id` 先到先留、空 `vod_id` 全留）；`SearchController*Test` 覆盖每源渐进更新、`sourceFilter` 下按钮条件、代次失效、新搜索 / 清空复位。
 
 ## 5. 遗留问题（不在本规格）
 
