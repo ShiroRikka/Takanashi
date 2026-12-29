@@ -8,7 +8,11 @@ plugins {
 android {
     namespace = "com.github.shirorikka.takanashi"
     compileSdk {
-        version = release(37)
+        // compose-bom 2026.12.00 起依赖的 androidx.compose.*:1.13.x 要求 compileSdk >= 37.1
+        // （AGP 9 的 minor API 级别），targetSdk 仍保持 37 不变。
+        version = release(37) {
+            minorApiLevel = 1
+        }
     }
 
     defaultConfig {
