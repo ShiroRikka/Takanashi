@@ -264,9 +264,13 @@ private fun RuleManagementRow(
                 )
             }
             if (deprecated != null) {
+                val reason = deprecated.reason?.takeIf { it.isNotBlank() }
                 Text(
-                    text = stringResource(R.string.rules_deprecated_since, deprecated.since) +
-                        (deprecated.reason?.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""),
+                    text = if (reason != null) {
+                        stringResource(R.string.rules_deprecated_with_reason, deprecated.since, reason)
+                    } else {
+                        stringResource(R.string.rules_deprecated_since, deprecated.since)
+                    },
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.error,
                 )
@@ -307,7 +311,7 @@ fun RuleRepositoryContent(
     onBack: (() -> Unit)?,
     onOpenSettings: () -> Unit,
     footer: (@Composable () -> Unit)? = null,
-    @StringRes headerTitle: Int = R.string.rules_repository_title,
+    @StringRes headerTitleRes: Int = R.string.rules_repository_title,
 ) {
     val entries = state.visibleEntries
     LazyColumn(
@@ -316,7 +320,7 @@ fun RuleRepositoryContent(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item {
-            ScreenHeader(title = stringResource(headerTitle), onBack = onBack) {
+            ScreenHeader(title = stringResource(headerTitleRes), onBack = onBack) {
                 TextButton(onClick = onOpenSettings) { Text(stringResource(R.string.rules_repository_settings_title)) }
             }
         }
@@ -492,7 +496,7 @@ fun OnboardingScreen(
         controller = repositoryController,
         onBack = null,
         onOpenSettings = onOpenSettings,
-        headerTitle = R.string.rules_onboarding_title,
+        headerTitleRes = R.string.rules_onboarding_title,
         footer = {
             Column(
                 modifier = Modifier

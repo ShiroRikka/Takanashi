@@ -116,6 +116,7 @@
     <string name="rules_cancel">取消</string>
     <string name="rules_updatable">可更新</string>
     <string name="rules_deprecated_since">已下架 · %1$s</string>
+    <string name="rules_deprecated_with_reason">已下架 · %1$s · %2$s</string>
     <string name="rules_move_up">上移</string>
     <string name="rules_move_down">下移</string>
     <string name="rules_repository_stale">刷新失败，正在显示上次结果</string>
