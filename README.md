@@ -56,7 +56,7 @@ Takanashi 是一款 Android 影视聚合播放器：通过用户导入的 **规�
 
 ## 开发
 
-- 环境：JDK 21+、Android SDK（compileSdk 37）。
+- 环境：JDK 21+、Android SDK（compileSdk 37.1）。
 - 应用运行环境：Android 12（API 31）及以上。
 - 运行单测：`./gradlew test`
 - 运行 lint：`./gradlew lintDebug`
