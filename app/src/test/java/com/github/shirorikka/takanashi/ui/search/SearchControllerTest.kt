@@ -28,6 +28,7 @@ class SearchControllerTest {
 
     private val sourceA = PlaySource(ruleId = "https://a.example/api.php/provide/vod", name = "源A", api = "https://a.example/api.php/provide/vod")
     private val sourceB = PlaySource(ruleId = "https://b.example/api.php/provide/vod", name = "源B", api = "https://b.example/api.php/provide/vod")
+    private val sourceC = PlaySource(ruleId = "https://c.example/api.php/provide/vod", name = "源C", api = "https://c.example/api.php/provide/vod")
 
     private fun primaryUrl(source: PlaySource, keyword: String) =
         "${source.api}?ac=videolist&wd=$keyword&pg=1"
@@ -351,6 +352,209 @@ class SearchControllerTest {
             aggregate.failedGroups.map { it.failureReason }.toSet(),
         )
         assertTrue(aggregate.groups.all { it.failed && it.movies.isEmpty() })
+    }
+
+    @Test
+    fun retryAllFailedRetriesEveryFailedSourceOnceAndConverges() = runTest {
+        val api = SearchControllerTestSupport.SwitchableSourceApi(listOf(sourceA, sourceB, sourceC))
+        api.fail(sourceA, HttpStatusException(503, sourceA.api))
+        api.fail(sourceB, java.io.IOException("connection reset"))
+        api.fail(sourceC, HttpStatusException(502, sourceC.api))
+        val controller = controller(api) { listOf(sourceA, sourceB, sourceC) }
+        controller.search("x")
+        assertEquals(3, controller.state.value.aggregate!!.failedGroups.size)
+
+        val gates = listOf(sourceA, sourceB, sourceC).associateWith { CompletableDeferred<String>() }
+        gates.forEach { (source, gate) -> api.handle(source) { gate.await() } }
+        val requestsBeforeRetry = api.fetchedUrls.size
+
+        controller.retryAllFailed()
+
+        val inFlight = controller.state.value
+        assertEquals(setOf(sourceA, sourceB, sourceC), inFlight.retryingSources)
+        assertFalse(inFlight.searching)
+        assertEquals(
+            setOf(primaryUrl(sourceA, "x"), primaryUrl(sourceB, "x"), primaryUrl(sourceC, "x")),
+            api.fetchedUrls.drop(requestsBeforeRetry).toSet(),
+        )
+        assertEquals(3, api.fetchedUrls.size - requestsBeforeRetry)
+
+        gates.forEach { (source, gate) ->
+            gate.complete(SearchControllerTestSupport.searchJson("${source.name}恢复影片"))
+        }
+        runCurrent()
+
+        val after = controller.state.value
+        assertTrue(after.retryingSources.isEmpty())
+        val aggregate = after.aggregate!!
+        assertTrue(aggregate.failedGroups.isEmpty())
+        assertEquals(3, aggregate.completed)
+        assertEquals(3, aggregate.total)
+        val bySource = aggregate.groups.associateBy { it.source }
+        listOf(sourceA, sourceB, sourceC).forEach { source ->
+            assertFalse(bySource.getValue(source).failed)
+            assertEquals(
+                listOf("${source.name}恢复影片"),
+                bySource.getValue(source).movies.map { it.title },
+            )
+        }
+    }
+
+    @Test
+    fun retryAllFailedWhileInFlightDoesNotDuplicateRequests() = runTest {
+        val api = SearchControllerTestSupport.SwitchableSourceApi(listOf(sourceA, sourceB, sourceC))
+        api.fail(sourceA, HttpStatusException(503, sourceA.api))
+        api.fail(sourceB, HttpStatusException(502, sourceB.api))
+        api.fail(sourceC, java.io.IOException("reset"))
+        val controller = controller(api) { listOf(sourceA, sourceB, sourceC) }
+        controller.search("x")
+
+        val gates = listOf(sourceA, sourceB, sourceC).associateWith { CompletableDeferred<String>() }
+        gates.forEach { (source, gate) -> api.handle(source) { gate.await() } }
+        val requestsBeforeRetry = api.fetchedUrls.size
+
+        controller.retryAllFailed()
+        assertEquals(setOf(sourceA, sourceB, sourceC), controller.state.value.retryingSources)
+        val requestsAfterFirstRetryAll = api.fetchedUrls.size
+        assertEquals(3, requestsAfterFirstRetryAll - requestsBeforeRetry)
+
+        controller.retryAllFailed()
+        controller.retryAllFailed()
+
+        assertEquals(requestsAfterFirstRetryAll, api.fetchedUrls.size)
+        assertEquals(setOf(sourceA, sourceB, sourceC), controller.state.value.retryingSources)
+
+        gates.values.forEach { gate -> gate.complete(SearchControllerTestSupport.searchJson("恢复影片")) }
+        runCurrent()
+
+        val after = controller.state.value
+        assertTrue(after.retryingSources.isEmpty())
+        assertTrue(after.aggregate!!.failedGroups.isEmpty())
+    }
+
+    @Test
+    fun retryAllFailedKeepsStillFailingSourcesWithTheirReasonsAndSkipsSucceededOnes() = runTest {
+        val api = SearchControllerTestSupport.SwitchableSourceApi(listOf(sourceA, sourceB, sourceC))
+        api.fail(sourceA, HttpStatusException(503, sourceA.api))
+        api.fail(sourceB, HttpStatusException(500, sourceB.api))
+        api.respond(sourceC, "C影片")
+        val controller = controller(api) { listOf(sourceA, sourceB, sourceC) }
+        controller.search("x")
+        val requestsAfterSearch = api.fetchedUrls.size
+
+        // A 仍失败（HTTP 错误），B 变为响应无法解析，C 保持成功不应被重试
+        api.fail(sourceA, HttpStatusException(503, sourceA.api))
+        api.respondRaw(sourceB, "这不是 JSON{{{}")
+
+        controller.retryAllFailed()
+        val after = controller.state.value
+        assertTrue(after.retryingSources.isEmpty())
+        val aggregate = after.aggregate!!
+        assertEquals(listOf(sourceA, sourceB), aggregate.failedGroups.map { it.source })
+        assertEquals(
+            mapOf(
+                sourceA to SourceFailureReason.HttpError,
+                sourceB to SourceFailureReason.ParseError,
+            ),
+            aggregate.failedGroups.associate { it.source to it.failureReason },
+        )
+        assertEquals(
+            listOf("C影片"),
+            aggregate.groups.first { it.source == sourceC }.movies.map { it.title },
+        )
+        assertFalse(
+            api.fetchedUrls.drop(requestsAfterSearch).any { it.startsWith(sourceC.api) },
+        )
+    }
+
+    @Test
+    fun retryAllFailedIsIgnoredBeforeAnySearchAndWhenNoSourceFailed() = runTest {
+        val api = SearchControllerTestSupport.SwitchableSourceApi(listOf(sourceA, sourceB))
+        api.respond(sourceA, "A影片")
+        api.respond(sourceB, "B影片")
+        val controller = controller(api) { listOf(sourceA, sourceB) }
+
+        controller.retryAllFailed()
+        assertNull(controller.state.value.aggregate)
+        assertTrue(api.fetchedUrls.isEmpty())
+
+        controller.search("x")
+        val requestsAfterSearch = api.fetchedUrls.size
+        controller.retryAllFailed()
+
+        assertEquals(requestsAfterSearch, api.fetchedUrls.size)
+        assertTrue(controller.state.value.retryingSources.isEmpty())
+    }
+
+    @Test
+    fun retryAllFailedIsIgnoredWhileSearching() = runTest {
+        val api = SearchControllerTestSupport.SwitchableSourceApi(listOf(sourceA, sourceB))
+        api.fail(sourceA, HttpStatusException(500, sourceA.api))
+        val gate = CompletableDeferred<String>()
+        api.handle(sourceB) { gate.await() }
+        val controller = controller(api) { listOf(sourceA, sourceB) }
+
+        controller.search("x")
+        val searching = controller.state.value
+        assertTrue(searching.searching)
+        assertEquals(listOf(sourceA), searching.failedSources.map { it.source })
+        val requestsWhileSearching = api.fetchedUrls.size
+
+        controller.retryAllFailed()
+
+        assertEquals(requestsWhileSearching, api.fetchedUrls.size)
+        assertTrue(controller.state.value.retryingSources.isEmpty())
+
+        gate.complete(SearchControllerTestSupport.searchJson("B影片"))
+        runCurrent()
+
+        val done = controller.state.value
+        assertFalse(done.searching)
+        assertEquals(listOf(sourceA), done.aggregate!!.failedGroups.map { it.source })
+    }
+
+    @Test
+    fun staleRetryAllResponsesArrivingAfterANewerSearchDoNotOverwriteIt() = runTest {
+        val api = SearchControllerTestSupport.SwitchableSourceApi(listOf(sourceA, sourceB))
+        api.fail(sourceA, HttpStatusException(500, sourceA.api))
+        api.fail(sourceB, HttpStatusException(502, sourceB.api))
+        val controller = controller(api) { listOf(sourceA, sourceB) }
+        controller.search("x")
+
+        val gateA = CompletableDeferred<String>()
+        val gateB = CompletableDeferred<String>()
+        api.handle(sourceA) {
+            try {
+                gateA.await()
+            } catch (_: CancellationException) {
+                // 模拟取消瞬间请求已经完成：旧响应仍可能交回调用方
+                SearchControllerTestSupport.searchJson("旧A重试影片")
+            }
+        }
+        api.handle(sourceB) {
+            try {
+                gateB.await()
+            } catch (_: CancellationException) {
+                SearchControllerTestSupport.searchJson("旧B重试影片")
+            }
+        }
+        controller.retryAllFailed()
+        assertEquals(setOf(sourceA, sourceB), controller.state.value.retryingSources)
+
+        api.respond(sourceA, "新A影片")
+        api.respond(sourceB, "新B影片")
+        controller.search("y")
+        gateA.complete(SearchControllerTestSupport.searchJson("旧A重试影片"))
+        gateB.complete(SearchControllerTestSupport.searchJson("旧B重试影片"))
+        runCurrent()
+
+        val state = controller.state.value
+        assertFalse(state.searching)
+        val bySource = state.aggregate!!.groups.associateBy { it.source }
+        assertEquals(listOf("新A影片"), bySource.getValue(sourceA).movies.map { it.title })
+        assertEquals(listOf("新B影片"), bySource.getValue(sourceB).movies.map { it.title })
+        assertTrue(state.retryingSources.isEmpty())
+        assertTrue(state.aggregate!!.failedGroups.isEmpty())
     }
 
     @Test

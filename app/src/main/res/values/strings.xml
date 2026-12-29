@@ -77,6 +77,8 @@
     <string name="search_failure_network">网络错误</string>
     <string name="search_retry_source">重试</string>
     <string name="search_retry_source_in_progress">重试中…</string>
+    <string name="search_retry_all">全部重试</string>
+    <string name="search_retry_all_in_progress">正在重试…</string>
     <string name="search_exact_match">精确匹配</string>
     <string name="search_exact_match_on_hint">仅显示片名包含关键词的结果</string>
     <string name="search_exact_match_off_hint">显示全部结果，按相关性排序</string>

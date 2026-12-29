@@ -299,6 +299,7 @@ fun SearchScreen(
                     favoriteKeys = favoriteKeys,
                     onToggleFailures = { failuresExpanded = !failuresExpanded },
                     onRetrySource = controller::retrySource,
+                    onRetryAllFailed = controller::retryAllFailed,
                     onLoadMore = controller::loadMore,
                     onSelectSource = controller::setSourceFilter,
                     onToggleFavorite = favoritesController::toggleFavorite,
@@ -696,6 +697,7 @@ private fun ColumnScope.SearchBody(
     favoriteKeys: Set<FavoriteKey>,
     onToggleFailures: () -> Unit,
     onRetrySource: (PlaySource) -> Unit,
+    onRetryAllFailed: () -> Unit,
     onLoadMore: () -> Unit,
     onSelectSource: (PlaySource?) -> Unit,
     onToggleFavorite: (Favorite) -> Unit,
@@ -738,6 +740,7 @@ private fun ColumnScope.SearchBody(
                         expanded = failuresExpanded,
                         onToggle = onToggleFailures,
                         onRetry = onRetrySource,
+                        onRetryAll = onRetryAllFailed,
                     )
                     EmptySearchHint(R.string.search_all_failed)
                 }
@@ -751,6 +754,7 @@ private fun ColumnScope.SearchBody(
                             expanded = failuresExpanded,
                             onToggle = onToggleFailures,
                             onRetry = onRetrySource,
+                            onRetryAll = onRetryAllFailed,
                         )
                     }
                     SourceResultStatusSummary(
@@ -782,6 +786,7 @@ private fun ColumnScope.SearchBody(
                                     expanded = failuresExpanded,
                                     onToggle = onToggleFailures,
                                     onRetry = onRetrySource,
+                                    onRetryAll = onRetryAllFailed,
                                 )
                             }
                         }
@@ -854,7 +859,8 @@ private fun ColumnScope.SearchBody(
 
 /**
  * 失败源状态区：汇总为“失败 N”筛选芯片，点按展开/收起失败源列表；
- * 每项展示源名称、失败原因类别与单源重试入口（重试中禁用并提示）。
+ * 每项展示源名称、失败原因类别与单源重试入口（重试中禁用并提示）；
+ * 失败源不少于 2 个时，展开区顶部提供“全部重试”（任一源在途重试时禁用并提示）。
  */
 @Composable
 private fun FailedSourcesSection(
@@ -863,6 +869,7 @@ private fun FailedSourcesSection(
     expanded: Boolean,
     onToggle: () -> Unit,
     onRetry: (PlaySource) -> Unit,
+    onRetryAll: () -> Unit,
 ) {
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -890,6 +897,24 @@ private fun FailedSourcesSection(
                         .padding(horizontal = 12.dp, vertical = 6.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
+                    if (failed.size >= 2) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End,
+                        ) {
+                            TextButton(
+                                onClick = onRetryAll,
+                                enabled = retrying.isEmpty(),
+                            ) {
+                                Text(
+                                    text = stringResource(
+                                        if (retrying.isNotEmpty()) R.string.search_retry_all_in_progress
+                                        else R.string.search_retry_all,
+                                    ),
+                                )
+                            }
+                        }
+                    }
                     failed.forEach { group ->
                         FailedSourceRow(
                             group = group,

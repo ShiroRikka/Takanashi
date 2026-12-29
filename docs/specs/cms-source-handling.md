@@ -32,7 +32,7 @@
   - 第 1 页主契约请求独占 8s。主契约网络错误 / HTTP 非 2xx / 超时 → 该源直接按对应失败分类，**不回退**旧契约。
   - 仅当主契约返回成功且「不可解析（含根非对象）」或「可解析但 `list` 缺失/null/为空」时，才发旧契约；旧契约另起 8s。
   - 主契约 `list` 非空即采用（即使条目全部被过滤成 0 条），属于成功空结果，不回退、不标失败。
-- 重试：**不做自动重试**；仅保留用户触发的单源重试（`querySource`），重试路径与搜索完全一致并共享缓存。
+- 重试：**不做自动重试**；仅保留用户触发的单源重试（`querySource`）与失败源「一键全部重试」（对当前失败源逐个走同一单源重试路径，已重试中的源跳过、重复触发不叠加请求），重试路径与搜索完全一致并共享缓存。
 
 ### 1.2 并发与限流
 
@@ -149,7 +149,7 @@
 ### 1.8 失败与三类非成功源
 
 - 保留 ADR-0004 与现有词汇：
-  - 失败源：首请求 `Timeout` / `HttpError`（非 2xx）/ `ParseError`（含 `list` 非数组、旧契约不可解析）/ `NetworkError`；可见、可单源重试、不可作为过滤源；
+  - 失败源：首请求 `Timeout` / `HttpError`（非 2xx）/ `ParseError`（含 `list` 非数组、旧契约不可解析）/ `NetworkError`；可见、可单源重试、不可作为过滤源；失败源 ≥ 2 时展开区顶部提供「全部重试」（任一项重试中禁用并显示「正在重试…」，仍失败则保留各自原因）；
   - 空结果源：成功但无任何可播影片（含 `list` 缺失/null/空、条目全被过滤）；不算失败、不提供重试、单独标注；
   - 疑似搜索不可用源：成功返回非空列表但整页 0 条影片规整片名包含规整关键词；只提示、不删结果、不算失败；规整关键词为空时不判定。
 - 不引入 MoonTVPlus 式静默、负缓存、自动禁用、源权重或健康分。
@@ -233,10 +233,10 @@
 |---|---|
 | `SearchRepository.kt` | ① 第 1 页超时拆分：主契约独立 8s，旧契约回退另起 8s（G1）；② `parsePage` 按 §1.3：根非对象抛 `SourceParseException`，`list` 缺失/null → 空成功，`list` 非数组 → `SourceParseException`；③ 缓存键加 `ruleId`，新增 `invalidateRule(ruleId)`；④ 其余（并发、渐进快照、跨页去重、缓存 TTL/容量、失败分类、单源重试、`querySource`）保留；⑤ 修订（地图 #159 / 票 #164）：`DEFAULT_MAX_PAGES = 3` 拆为 `FIRST_SCREEN_MAX_PAGES = 3` / `LOAD_MORE_PAGE_BATCH = 2` / `LOAD_MORE_MAX_PAGES = 10`，新增 `loadMore(source, keyword, fromPage, toPage): List<SearchMovie>`（沿用页级缓存与失败忽略，返回批内去重增量）；`querySourceProgressive` 每次发射带 `pageCount` / `loadedPages` |
 | `SearchModels.kt` | 修订（地图 #159 / 票 #164）：`SourceSearchResult` 增 `pageCount: Int = 1`、`loadedPages: Int = 1`（默认值使既有构造点不可再加载；失败源 `0 / 0`、旧契约回退 `1 / 1`）；`SearchAggregate` 增 `canLoadMore(sourceFilter)` 派生（未过滤：任一非失败组 `loadedPages < min(pageCount, 10)`；过滤：仅看选中源）；新增纯函数 `mergeLoadedMovies(existing, added)`（非空 `vod_id` 先到先留、空 `vod_id` 全留） |
-| `ui/screens/SearchScreen.kt` | 修订（地图 #159 / 票 #164）：`LazyVerticalGrid` 末尾增 `GridItemSpan(maxLineSpan)` footer item（「加载更多」按钮 / 「正在加载…」指示 / 到底移除三态）；`searching` 或 `loadingMore` 时禁用；字符串 `search_load_more` / `search_loading_more` |
+| `ui/screens/SearchScreen.kt` | 修订（地图 #159 / 票 #164）：`LazyVerticalGrid` 末尾增 `GridItemSpan(maxLineSpan)` footer item（「加载更多」按钮 / 「正在加载…」指示 / 到底移除三态）；`searching` 或 `loadingMore` 时禁用；字符串 `search_load_more` / `search_loading_more`；修订（地图 #159 / 票 #171）：`FailedSourcesSection` 展开区顶部在失败源 ≥ 2 时增「全部重试」（任一项重试中禁用并显示「正在重试…」），字符串 `search_retry_all` / `search_retry_all_in_progress` |
 | `SearchAggregation.kt` | `defaultEntry` 仅在 `hasDetail` 条目中选集数最大（整卡无则退回旧规则）；`openEntry` 过滤源条目无 `hasDetail` 时退回默认源；`openTarget.candidates` 仅 `hasDetail` 条目，并新增 `posterCandidates`；修订（地图 #159 / 票 #162）：`normalizeTitle` 删除全部空白与显式标点闭集，规则与样例见 §1.7 |
 | `SearchRelevance.kt` | `sortAndFilter` 的 `exactMatch` 过滤改为「任一源条目规整片名包含规整关键词」；评分与排序不变；规整增强随 §1.7 同步生效 |
-| `ui/search/SearchController.kt` | 打开详情时把卡片 `posterCandidates` 随候选一并交接；修订（地图 #159 / 票 #164）：新增 `loadMore()`（捕获当前代次 token，并发对每个可加载非失败源调 `loadMore`，每源完成即原位替换 `SourceSearchResult`（`movies = 旧 + 增量`，`loadedPages` 推进到本批末页），失败只保留原状态；新搜索 / 清空取消在途加载并复位）；`SearchUiState` 增 `loadingMore: Boolean` 与 `canLoadMore` 派生 |
+| `ui/search/SearchController.kt` | 打开详情时把卡片 `posterCandidates` 随候选一并交接；修订（地图 #159 / 票 #164）：新增 `loadMore()`（捕获当前代次 token，并发对每个可加载非失败源调 `loadMore`，每源完成即原位替换 `SourceSearchResult`（`movies = 旧 + 增量`，`loadedPages` 推进到本批末页），失败只保留原状态；新搜索 / 清空取消在途加载并复位）；`SearchUiState` 增 `loadingMore: Boolean` 与 `canLoadMore` 派生；修订（地图 #159 / 票 #171）：新增 `retryAllFailed()`（对当前 `failedGroups` 中未在 `retryingSources` 的源逐个走 `retrySource` 同一路径：同一代次 token、同一 `applyRetryResult` 合流、一源一 Job 不叠加；`searching` / 无快照 / 无失败源时忽略） |
 
 关联：`data/user/SearchHistory.kt` 的 `normalizeSearchKeyword` 继续复用 `SearchAggregation.normalizeTitle`，规整增强后搜索历史去重键同步变强（`a b` 与 `ab` 视为同一关键词，实际关键词纯标点时规整为空、不入历史）；KDoc 同步更新。
 

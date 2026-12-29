@@ -48,6 +48,7 @@
 |---|---|---|
 | `DetailController` | `ui/detail/DetailControllerTest.kt`（扩展） | 内存缓存键 `(ruleId, vodId)`、候选去重与 `matches` 同键；加载/切源成功 `selectedLineIndex = defaultLineIndex(lines)`、集下标取该线第 0 集；`posterCandidates` 打开写入、切源不清、新开重置、收藏/继续观看打开为空候选；有效封面候选 = 详情封面 + 卡片候选去重 |
 | `SearchController` | `ui/search/SearchControllerAggregationTest.kt`（扩展） | 打开详情时把卡片 `posterCandidates` 随候选一并交接 |
+| `SearchController` 失败源重试 | `ui/search/SearchControllerTest.kt` | 单源重试只请求目标源第 1 页并原位替换；「全部重试」对全部失败源逐个发一次请求、非失败源不重试、重试中重复触发不叠加请求、仍失败保留各自原因、新搜索代次失效迟到结果 |
 | 详情页封面回退 | `ui/components/PosterFallbackStateTest.kt`、`ui/detail/DetailScreenStateTest.kt`（扩展） | 详情封面缺失直接用卡片候选；按列表顺序回退、全失败延迟 2s 重试首项一次、仍失败占位 |
 | 导航交接 | 随 `ui/navigation/FreeTvNavHost.kt` 的测试（可复用现有导航骨架测试缝） | 路由参数不变、内存交接同址携带 `posterCandidates`；不写仪器测试 |
 

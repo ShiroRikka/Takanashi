@@ -134,7 +134,7 @@ data class SearchUiState(
 }
 
 /**
- * 搜索页 UI 状态持有者：把用户动作（发起搜索、按源过滤、单源重试、切换精确匹配）翻译成
+ * 搜索页 UI 状态持有者：把用户动作（发起搜索、按源过滤、单源重试、一键全部重试、切换精确匹配）翻译成
  * [SearchRepository] / [UserDataStore] 调用，并暴露可观察状态。播放源列表经 [sourcesProvider]
  * 从已加载的播放源配置实时读取。
  *
@@ -416,6 +416,24 @@ class SearchController(
         }
         retryJobs[source] = job
         job.invokeOnCompletion { retryJobs.remove(source, job) }
+    }
+
+    /**
+     * 一键重试全部失败源：对当前聚合快照中的每个失败源逐个走与 [retrySource] 相同的路径
+     * （同一代次 token、同一结果合并逻辑；已在重试中的源跳过，重复调用不叠加请求）。
+     *
+     * 忽略：尚未搜索、搜索进行中、当前没有失败源。
+     * 新搜索会取消所有在途重试并使其迟到结果失效（与 [retrySource] 一致）。
+     */
+    fun retryAllFailed() {
+        val current = _state.value
+        if (current.searching) return
+        val aggregate = current.aggregate ?: return
+        val failedSources = aggregate.failedGroups.map { it.source }
+        if (failedSources.isEmpty()) return
+        failedSources.forEach { source ->
+            if (source !in _state.value.retryingSources) retrySource(source)
+        }
     }
 
     /** 按播放源过滤结果；传 null 恢复全部源。失败或无结果的源不可选，源不在当前可过滤结果中时自动恢复全部。 */
