@@ -1,5 +1,6 @@
 package com.github.shirorikka.takanashi
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -25,6 +26,7 @@ import com.github.shirorikka.takanashi.ui.rules.RuleManagementController
 import com.github.shirorikka.takanashi.ui.rules.RuleRepositoryController
 import com.github.shirorikka.takanashi.ui.search.SearchController
 import com.github.shirorikka.takanashi.ui.settings.CoilImageCacheCleaner
+import com.github.shirorikka.takanashi.ui.settings.LocalDataResetController
 import com.github.shirorikka.takanashi.ui.settings.SettingsController
 import com.github.shirorikka.takanashi.ui.settings.loadAppInfo
 import com.github.shirorikka.takanashi.ui.theme.TakanashiTheme
@@ -147,6 +149,13 @@ class MainActivity : ComponentActivity() {
         appUpdateController.start()
         appUpdateController.onColdStart()
 
+        // 「我的 → 危险操作 → 清除全部本地数据」：确认后执行清除，全部成功才冷重启回引导页
+        val localDataResetController = LocalDataResetController(
+            resetter = app.localDataResetter,
+            restartApp = ::restartAppAfterLocalDataReset,
+            scope = mainScope,
+        )
+
         setContent {
             val appearance by settingsController.appearance.collectAsState()
             TakanashiTheme(
@@ -171,9 +180,23 @@ class MainActivity : ComponentActivity() {
                     settingsController = settingsController,
                     appUpdateController = appUpdateController,
                     appInfo = appInfo,
+                    localDataResetController = localDataResetController,
                 )
             }
         }
+    }
+
+    /**
+     * 清除全部本地数据成功后的显式冷重启（规格 `docs/specs/local-data-reset.md` §4）：
+     * 起新任务栈后正常退出进程（不用 `Process.killProcess`），让 Application 重新初始化
+     * 进程级状态并按首次启动路径回到引导页。
+     */
+    private fun restartAppAfterLocalDataReset() {
+        startActivity(
+            Intent(this, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
+        )
+        Runtime.getRuntime().exit(0)
     }
 
     override fun onDestroy() {

@@ -33,7 +33,7 @@
     <!-- 规则指向的播放源可能有 http 明文采集站，电视侧也常见只支持 http 拉流 -->
     <application
         android:name=".TakanashiApplication"
-        android:allowBackup="true"
+        android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
         android:icon="@mipmap/ic_launcher"

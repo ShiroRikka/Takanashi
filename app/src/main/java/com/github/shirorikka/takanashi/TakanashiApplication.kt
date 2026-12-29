@@ -11,6 +11,7 @@ import com.github.shirorikka.takanashi.data.source.ImageHeadersInterceptor
 import com.github.shirorikka.takanashi.data.source.OkHttpSourceApi
 import com.github.shirorikka.takanashi.data.update.AndroidAppUpdateInstaller
 import com.github.shirorikka.takanashi.data.update.AppUpdateChecker
+import com.github.shirorikka.takanashi.data.update.CacheDirAppUpdateFilesCleaner
 import com.github.shirorikka.takanashi.data.update.SharedPrefsAppUpdateStore
 import com.github.shirorikka.takanashi.data.update.WorkManagerAppUpdateDownloader
 import com.github.shirorikka.takanashi.data.user.AdFilterPreference
@@ -18,6 +19,7 @@ import com.github.shirorikka.takanashi.data.user.SharedPrefsUserDataStore
 import com.github.shirorikka.takanashi.data.user.UserDataStore
 import com.github.shirorikka.takanashi.ui.cast.CastController
 import com.github.shirorikka.takanashi.ui.rules.shouldShowOnboarding
+import com.github.shirorikka.takanashi.ui.settings.LocalDataResetter
 import com.github.shirorikka.takanashi.ui.settings.loadAppInfo
 import com.github.shirorikka.takanashi.ui.update.AppUpdateController
 import com.github.shirorikka.takanashi.ui.update.AutoCheckGate
@@ -35,7 +37,9 @@ import okhttp3.OkHttpClient
  * - 进程级投屏控制器 [castController]：装配进程级 DLNA 控制点与中转代理单例，
  *   中转代理的广告过滤开关读取 provider 在 [onCreate] 时一次性指向 [adFilterPreference]；
  * - 进程级 [appUpdateController]：Activity 重建不会重复构造控制器或重复订阅 WorkManager
- *   下载事件流；`MainActivity` 只负责触发 `start()` / `onColdStart()`。
+ *   下载事件流；`MainActivity` 只负责触发 `start()` / `onColdStart()`；
+ * - 进程级 [localDataResetter]：与进程级存储共用同一批 SharedPreferences 实例，由
+ *   「我的 → 清除全部本地数据」调用，任一步失败不重启并保留重试能力。
  *
  * 进程级状态由进程级作用域承载，不随 Activity 销毁取消：页面/功能控制器由 `MainActivity`
  * 用 Activity 可取消的父作用域托管，退出应用时 `MainActivity` 在 `isFinishing` 下先调用
@@ -62,6 +66,11 @@ class TakanashiApplication : Application(), ImageLoaderFactory {
     /** 规则存储与同步引导判定共用的 SharedPreferences 实例（takanashi_rules）。 */
     private val rulePrefs by lazy {
         getSharedPreferences(SharedPrefsRuleStore.PREFS_NAME, MODE_PRIVATE)
+    }
+
+    /** 应用更新偏好与下载状态共用的 SharedPreferences 实例（takanashi_update）。 */
+    private val updatePrefs by lazy {
+        getSharedPreferences(SharedPrefsAppUpdateStore.PREFS_NAME, MODE_PRIVATE)
     }
 
     /** 进程级用户数据存储（偏好 / 收藏 / 播放记录 / 搜索历史）：takanashi_user。 */
@@ -111,15 +120,31 @@ class TakanashiApplication : Application(), ImageLoaderFactory {
         val appInfo = loadAppInfo(this)
         AppUpdateController(
             checker = AppUpdateChecker(OkHttpSourceApi()),
-            store = SharedPrefsAppUpdateStore(
-                getSharedPreferences("takanashi_update", MODE_PRIVATE),
-            ),
+            store = SharedPrefsAppUpdateStore(updatePrefs),
             currentVersionCode = { appInfo.versionCode },
             currentVersionName = { appInfo.versionName },
             isOnboardingInProgress = ::isOnboardingInProgress,
             autoCheckGate = AutoCheckGate.processDefault,
             downloader = WorkManagerAppUpdateDownloader(this),
             installer = AndroidAppUpdateInstaller(this),
+        )
+    }
+
+    /**
+     * 进程级「清除全部本地数据」执行器（规格 `docs/specs/local-data-reset.md` §2）：
+     * 与进程级存储共用同一批 SharedPreferences 实例；注入进程级 [castController] 的
+     * `stop()`、进程级 [appUpdateController] 的取消并等待收尾接缝与 `cacheDir/app_update/` 清理接缝。
+     * 不注入图片缓存清理器（图片缓存不在清除范围）。
+     */
+    val localDataResetter: LocalDataResetter by lazy {
+        val updateFilesCleaner = CacheDirAppUpdateFilesCleaner(cacheDir)
+        LocalDataResetter(
+            userPrefs = userPrefs,
+            rulePrefs = rulePrefs,
+            updatePrefs = updatePrefs,
+            stopCast = { castController.stop() },
+            cancelUpdateDownload = { appUpdateController.cancelAndAwaitSettled() },
+            clearUpdateFiles = { updateFilesCleaner.clear() },
         )
     }
 

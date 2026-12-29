@@ -164,6 +164,9 @@ class SharedPrefsAppUpdateStore(
     }
 
     companion object {
+        /** SharedPreferences 文件名；改名会丢失已保存的应用更新偏好。 */
+        internal const val PREFS_NAME = "takanashi_update"
+
         const val KEY_AUTO_CHECK_ENABLED = "auto_check_enabled"
         const val KEY_SKIPPED_VERSION = "skipped_version"
         const val DEFAULT_AUTO_CHECK_ENABLED = true

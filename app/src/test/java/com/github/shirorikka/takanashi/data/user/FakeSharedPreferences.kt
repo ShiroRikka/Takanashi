@@ -8,6 +8,8 @@ import android.content.SharedPreferences
  */
 class FakeSharedPreferences(
     initial: Map<String, Any?> = emptyMap(),
+    /** commit() 的返回值；置为 false 模拟写入失败（不应用本次变更）。 */
+    var commitResult: Boolean = true,
 ) : SharedPreferences {
 
     private val values = LinkedHashMap<String, Any?>(initial)
@@ -90,11 +92,13 @@ class FakeSharedPreferences(
 
         override fun commit(): Boolean = synchronized(this@FakeSharedPreferences) {
             commitThreads += Thread.currentThread().name
-            if (clearAll) values.clear()
-            pending.forEach { (key, value) ->
-                if (value === REMOVED) values.remove(key) else values[key] = value
+            if (commitResult) {
+                if (clearAll) values.clear()
+                pending.forEach { (key, value) ->
+                    if (value === REMOVED) values.remove(key) else values[key] = value
+                }
             }
-            true
+            commitResult
         }
 
         override fun apply() {

@@ -16,6 +16,7 @@ import androidx.work.WorkerParameters
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -89,6 +90,13 @@ class WorkManagerAppUpdateDownloader(
 
     override fun cancel() {
         workManager.cancelUniqueWork(UNIQUE_WORK_NAME)
+    }
+
+    /** 取消唯一任务并等待该唯一任务进入结束态（CANCELLED / FAILED / SUCCEEDED）。 */
+    override suspend fun cancelAndAwait() {
+        workManager.cancelUniqueWork(UNIQUE_WORK_NAME)
+        workManager.getWorkInfosForUniqueWorkFlow(UNIQUE_WORK_NAME)
+            .first { infos -> infos.all { it.state.isFinished } }
     }
 
     override suspend fun hasPendingWork(): Boolean = withContext(Dispatchers.IO) {

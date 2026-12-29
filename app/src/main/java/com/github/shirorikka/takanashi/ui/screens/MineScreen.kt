@@ -11,15 +11,20 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -29,6 +34,8 @@ import com.github.shirorikka.takanashi.R
 import com.github.shirorikka.takanashi.ui.rules.RuleManagementController
 import com.github.shirorikka.takanashi.ui.settings.AppInfo
 import com.github.shirorikka.takanashi.ui.settings.CacheClearResult
+import com.github.shirorikka.takanashi.ui.settings.LocalDataResetController
+import com.github.shirorikka.takanashi.ui.settings.LocalDataResetUiState
 import com.github.shirorikka.takanashi.ui.settings.SettingsController
 import com.github.shirorikka.takanashi.ui.theme.TakanashiTokens
 import com.github.shirorikka.takanashi.ui.update.AppUpdateController
@@ -42,10 +49,12 @@ import com.github.shirorikka.takanashi.ui.update.updateCheckFeedback
 fun MineScreen(
     ruleController: RuleManagementController,
     settingsController: SettingsController,
+    localDataResetController: LocalDataResetController,
     appUpdateController: AppUpdateController,
     appInfo: AppInfo,
     favoriteCount: Int = 0,
     historyCount: Int = 0,
+    searchHistoryCount: Int = 0,
     onOpenRuleManagement: () -> Unit = {},
     onOpenAppearance: () -> Unit = {},
 ) {
@@ -54,7 +63,9 @@ fun MineScreen(
     val adFilterEnabled by settingsController.adFilterEnabled.collectAsState()
     val cacheResult by settingsController.cacheClearResult.collectAsState()
     val updateState by appUpdateController.state.collectAsState()
+    val localDataResetState by localDataResetController.state.collectAsState()
     val checkFeedback = updateCheckFeedback(updateState.checking, updateState.feedback)
+    var showClearAllConfirm by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = Modifier
@@ -149,6 +160,27 @@ fun MineScreen(
             }
         }
         item {
+            MineGroup(title = stringResource(R.string.mine_danger_section)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Button(onClick = { showClearAllConfirm = true }) {
+                        Text(stringResource(R.string.mine_clear_all_data))
+                    }
+                    if (localDataResetState == LocalDataResetUiState.Failed) {
+                        Text(
+                            text = stringResource(R.string.mine_clear_all_failed),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+            }
+        }
+        item {
             MineGroup(title = stringResource(R.string.mine_about_section)) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Column(
@@ -203,6 +235,60 @@ fun MineScreen(
             }
         }
     }
+
+    if (showClearAllConfirm) {
+        ClearAllLocalDataConfirmDialog(
+            favoriteCount = favoriteCount,
+            historyCount = historyCount,
+            searchHistoryCount = searchHistoryCount,
+            installedRuleCount = ruleState.installedCount,
+            onConfirm = {
+                showClearAllConfirm = false
+                localDataResetController.clearAll()
+            },
+            onDismiss = { showClearAllConfirm = false },
+        )
+    }
+}
+
+/** 清除全部本地数据前的确认弹窗：逐项列明范围与动态数量，取消不做任何事。 */
+@Composable
+private fun ClearAllLocalDataConfirmDialog(
+    favoriteCount: Int,
+    historyCount: Int,
+    searchHistoryCount: Int,
+    installedRuleCount: Int,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(text = stringResource(R.string.mine_clear_all_confirm_title)) },
+        text = {
+            Text(
+                text = stringResource(
+                    R.string.mine_clear_all_confirm_message,
+                    favoriteCount,
+                    historyCount,
+                    searchHistoryCount,
+                    installedRuleCount,
+                ),
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = onConfirm) {
+                Text(
+                    text = stringResource(R.string.mine_clear_all_confirm_action),
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(text = stringResource(R.string.mine_cancel))
+            }
+        },
+    )
 }
 
 @Composable

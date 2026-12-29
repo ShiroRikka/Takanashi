@@ -69,6 +69,7 @@ import com.github.shirorikka.takanashi.ui.screens.PlayerScreen
 import com.github.shirorikka.takanashi.ui.screens.SearchScreen
 import com.github.shirorikka.takanashi.ui.search.SearchController
 import com.github.shirorikka.takanashi.ui.settings.AppInfo
+import com.github.shirorikka.takanashi.ui.settings.LocalDataResetController
 import com.github.shirorikka.takanashi.ui.settings.SettingsController
 import com.github.shirorikka.takanashi.ui.update.AppUpdateController
 import com.github.shirorikka.takanashi.ui.update.AppUpdateDialog
@@ -91,6 +92,7 @@ fun TakanashiNavHost(
     settingsController: SettingsController,
     appUpdateController: AppUpdateController,
     appInfo: AppInfo,
+    localDataResetController: LocalDataResetController,
 ) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
@@ -105,6 +107,7 @@ fun TakanashiNavHost(
     val favorites by favoritesController.favorites.collectAsState()
     val history by playHistoryController.records.collectAsState()
     val appUpdateState by appUpdateController.state.collectAsState()
+    val searchState by searchController.state.collectAsState()
 
     // 聚合卡片 → 详情的内存交接（键为规则标识 + vodId）；不进入路由参数
     val candidatesByTarget = remember { mutableMapOf<Pair<String, String>, List<MovieSourceCandidate>>() }
@@ -222,10 +225,12 @@ fun TakanashiNavHost(
                 MineScreen(
                     ruleController = ruleManagementController,
                     settingsController = settingsController,
+                    localDataResetController = localDataResetController,
                     appUpdateController = appUpdateController,
                     appInfo = appInfo,
                     favoriteCount = favorites.size,
                     historyCount = history.size,
+                    searchHistoryCount = searchState.searchHistory.size,
                     onOpenRuleManagement = { navController.navigate(SecondaryDestination.RuleManagement) },
                     onOpenAppearance = { navController.navigate(SecondaryDestination.Appearance) },
                 )

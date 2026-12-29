@@ -25,10 +25,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -122,6 +124,7 @@ class AppUpdateController(
     val state: StateFlow<AppUpdateUiState> = _state.asStateFlow()
 
     private val loadMutex = Mutex()
+    private val persistMutex = Mutex()
     private var started = false
     private var loaded = false
     private var autoCheckTouched = false
@@ -161,8 +164,8 @@ class AppUpdateController(
             )
             if (alreadyInstalled) {
                 downloadTouched = true
+                saveDownloadStateQuietly(AppUpdateDownloadState.Idle)
                 _state.update { it.copy(download = AppUpdateDownloadState.Idle) }
-                persistDownloadState(AppUpdateDownloadState.Idle)
             }
             return
         }
@@ -177,8 +180,8 @@ class AppUpdateController(
         if (hasWork) return
         val interrupted = DownloadStatePolicy.failed(current.versionName, MESSAGE_DOWNLOAD_INTERRUPTED)
         downloadTouched = true
+        saveDownloadStateQuietly(interrupted)
         _state.update { it.copy(download = interrupted) }
-        persistDownloadState(interrupted)
     }
 
     private suspend fun onDownloadEvent(event: DownloadEvent) {
@@ -187,12 +190,14 @@ class AppUpdateController(
         val updated = DownloadStatePolicy.applyEvent(current, event)
         if (updated == current) return
         downloadTouched = true
+        // 先落盘再更新状态：清除全部本地数据前的等待方看到状态离开「下载中」时，
+        // 取消 / 失败收尾已先写入 takanashi_update，不会被晚到的写入覆盖刚清空的 prefs。
+        saveDownloadStateQuietly(updated)
         _state.update { it.copy(download = updated) }
-        persistDownloadState(updated)
     }
 
-    private fun persistDownloadState(state: AppUpdateDownloadState) {
-        scope.launch {
+    private suspend fun saveDownloadStateQuietly(state: AppUpdateDownloadState) {
+        persistMutex.withLock {
             try {
                 store.saveDownloadState(state)
             } catch (cause: CancellationException) {
@@ -201,6 +206,26 @@ class AppUpdateController(
                 // 持久化失败不撤销本次会话已生效的状态
             }
         }
+    }
+
+    private fun persistDownloadState(state: AppUpdateDownloadState) {
+        scope.launch { saveDownloadStateQuietly(state) }
+    }
+
+    /**
+     * 取消在途下载并等待取消收尾落盘（「清除全部本地数据」清空 `takanashi_update` 前调用）：
+     * 先让注入的下载器取消唯一任务并等待取消完成，再等控制器消费完取消事件——
+     * 状态离开 [AppUpdateDownloadState.Downloading] 时，取消状态已先写入存储，
+     * 不会再晚于清除写回刚清空的 prefs。无在途下载时幂等。
+     */
+    suspend fun cancelAndAwaitSettled() {
+        downloader.cancelAndAwait()
+        val settled = withTimeoutOrNull(CANCEL_SETTLE_TIMEOUT_MILLIS) {
+            state.first { it.loaded && it.download !is AppUpdateDownloadState.Downloading }
+        }
+        if (settled == null) throw IllegalStateException("更新下载取消收尾超时")
+        // 等所有已发起的下载状态写入落盘：确保清除 takanashi_update 时没有在途写入会晚到
+        persistMutex.withLock { }
     }
 
     /** 切换「自动检查更新」并持久化。 */
@@ -459,5 +484,8 @@ class AppUpdateController(
         const val MESSAGE_DOWNLOAD_INTERRUPTED = "下载已中断，请重试"
         const val MESSAGE_DOWNLOAD_FILE_MISSING = "安装包文件已丢失，请重新下载"
         const val MESSAGE_INSTALL_LAUNCH_FAILED = "无法拉起系统安装器"
+
+        /** 取消下载后等待控制器收尾落盘的上限；超时按清除失败处理，不冷重启。 */
+        const val CANCEL_SETTLE_TIMEOUT_MILLIS = 10_000L
     }
 }

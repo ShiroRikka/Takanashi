@@ -57,6 +57,15 @@ interface AppUpdateDownloader {
     /** 取消当前下载任务。 */
     fun cancel()
 
+    /**
+     * 取消当前下载任务并等待取消完成（「清除全部本地数据」清空 `takanashi_update` 前调用，
+     * 避免任务收尾把取消 / 失败状态写回刚清空的 prefs）。默认委托 [cancel]；
+     * WorkManager 实现等待唯一任务进入结束态。
+     */
+    suspend fun cancelAndAwait() {
+        cancel()
+    }
+
     /** 当前是否仍存在对应后台任务（含已结束但尚未清理的），用于冷启动对账。 */
     suspend fun hasPendingWork(): Boolean
 
