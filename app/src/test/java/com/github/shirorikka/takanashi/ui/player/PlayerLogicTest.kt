@@ -34,6 +34,14 @@ class PlayerLogicTest {
         name = "线路3",
         episodes = listOf(Episode("第01集", "https://c/1.m3u8")),
     )
+    private val multiLine = PlayLine(
+        name = "线路四",
+        episodes = listOf(
+            Episode("第01集", "https://d/1.m3u8"),
+            Episode("第02集", "https://d/2.m3u8"),
+            Episode("第03集", "https://d/3.m3u8"),
+        ),
+    )
 
     @Test
     fun entersOnFirstLineFirstEpisode() {
@@ -256,6 +264,89 @@ class PlayerLogicTest {
         assertEquals(0, state.lineIndex)
         assertEquals(setOf(0), state.failedLines) // 失败记录保留
         assertFalse(state.allLinesFailed)
+    }
+
+    @Test
+    fun hasPreviousEpisodeIsTrueExceptOnFirstEpisode() {
+        val first = PlayerUiState.from(listOf(line1))
+        assertFalse(first.hasPreviousEpisode)
+        assertTrue(first.hasNextEpisode)
+
+        val middle = PlayerLogic.selectEpisode(first, 1)
+        assertTrue(middle.hasPreviousEpisode)
+        assertFalse(middle.hasNextEpisode) // line1 只有 2 集
+
+        val threeEpisodes = PlayerUiState.from(listOf(multiLine))
+        val last = PlayerLogic.selectEpisode(threeEpisodes, 2)
+        assertTrue(last.hasPreviousEpisode)
+        assertFalse(last.hasNextEpisode)
+    }
+
+    @Test
+    fun hasPreviousEpisodeIsFalseWithoutCurrentLineOrEpisode() {
+        val noLines = PlayerUiState.from(emptyList())
+        assertFalse(noLines.hasPreviousEpisode)
+        assertFalse(noLines.hasNextEpisode)
+
+        val noEpisode = PlayerUiState.from(listOf(line1)).copy(episodeIndex = null)
+        assertFalse(noEpisode.hasPreviousEpisode)
+        assertFalse(noEpisode.hasNextEpisode)
+    }
+
+    @Test
+    fun previousEpisodeStepsBackOneAndIgnoresFirstEpisode() {
+        val middle = PlayerLogic.selectEpisode(PlayerUiState.from(listOf(multiLine)), 1)
+        val back = PlayerLogic.previousEpisode(middle)
+        assertEquals(0, back.episodeIndex)
+        assertEquals("https://d/1.m3u8", back.currentEpisode?.url)
+
+        val first = PlayerUiState.from(listOf(multiLine))
+        assertEquals(first, PlayerLogic.previousEpisode(first)) // 首集越界原样返回
+    }
+
+    @Test
+    fun nextEpisodeStepsForwardOneAndIgnoresLastEpisode() {
+        val first = PlayerUiState.from(listOf(multiLine))
+        val forward = PlayerLogic.nextEpisode(first)
+        assertEquals(1, forward.episodeIndex)
+        assertEquals("https://d/2.m3u8", forward.currentEpisode?.url)
+
+        val last = PlayerLogic.selectEpisode(first, 2)
+        assertEquals(last, PlayerLogic.nextEpisode(last)) // 末集越界原样返回
+    }
+
+    @Test
+    fun adjacentEpisodeKeysReturnStateUnchangedWithoutCurrentLineOrEpisode() {
+        val noLines = PlayerUiState.from(emptyList())
+        assertEquals(noLines, PlayerLogic.previousEpisode(noLines))
+        assertEquals(noLines, PlayerLogic.nextEpisode(noLines))
+
+        val noEpisode = PlayerUiState.from(listOf(line1)).copy(episodeIndex = null)
+        assertEquals(noEpisode, PlayerLogic.previousEpisode(noEpisode))
+        assertEquals(noEpisode, PlayerLogic.nextEpisode(noEpisode))
+    }
+
+    @Test
+    fun adjacentEpisodeKeysResetPlaybackProgress() {
+        val playing = PlayerUiState.from(listOf(multiLine))
+            .copy(hasRenderedFirstFrame = true, isPlaying = true, positionMs = 5_000L)
+
+        val next = PlayerLogic.nextEpisode(playing)
+        assertFalse(next.hasRenderedFirstFrame)
+        assertFalse(next.isPlaying)
+        assertEquals(0L, next.positionMs)
+
+        val back = PlayerLogic.previousEpisode(PlayerLogic.selectEpisode(playing, 1))
+        assertFalse(back.hasRenderedFirstFrame)
+        assertEquals(0, back.episodeIndex)
+    }
+
+    @Test
+    fun adjacentEpisodeKeysStayWithinCurrentLine() {
+        val state = PlayerUiState.from(listOf(line1, multiLine)).copy(lineIndex = 0, episodeIndex = 0)
+        val forward = PlayerLogic.nextEpisode(state)
+        assertEquals(0, forward.lineIndex) // 不跨线路
+        assertEquals("线路1", forward.currentLineName)
     }
 
     @Test

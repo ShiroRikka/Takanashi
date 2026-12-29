@@ -149,6 +149,8 @@
     <string name="player_retry_switch_line">重试并切换线路</string>
     <string name="player_retry_current">重试当前集</string>
     <string name="player_more">更多</string>
+    <string name="player_prev_episode">上一集</string>
+    <string name="player_next_episode">下一集</string>
     <string name="player_all_lines_failed_title">全部线路都播放失败</string>
     <string name="player_all_lines_failed_hint">所有线路的播放地址都无法播放，请返回详情页稍后再试或更换影片。</string>
     <string name="player_volume">音量</string>

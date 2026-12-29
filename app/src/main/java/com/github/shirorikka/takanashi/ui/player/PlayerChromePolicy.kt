@@ -12,8 +12,8 @@ sealed interface CastChipAction {
 
 /**
  * 顶栏/底栏的溢出迁入结果（规格 §0.2-2、§1.4、§4）：
- * 底栏按钮迁入优先级低→高为「倍速 → 选集」，顶栏为「设置 → 投屏」；
- * 全屏键与返回键永不迁出。
+ * 底栏「倍速」与「选集」同进同出（共用 `< 411`），顶栏迁入优先级低→高为「设置 → 投屏」；
+ * 相邻集键、全屏键与返回键永不迁出。
  */
 data class PlayerOverflow(
     val speedInMore: Boolean,
@@ -45,11 +45,12 @@ data class EndedCopy(
     val hint: EndedHintCopy,
 )
 
-/** 底栏「倍速」迁入「更多」的严格屏宽断点（< 350dp）。 */
-const val BOTTOM_SPEED_OVERFLOW_BREAKPOINT_DP: Int = 350
-
-/** 底栏「选集」迁入「更多」的严格屏宽断点（< 330dp）。 */
-const val BOTTOM_EPISODES_OVERFLOW_BREAKPOINT_DP: Int = 330
+/**
+ * 底栏「倍速」与「选集」共同迁入「更多」的严格屏宽断点（< 411dp，规格 §0.2-2 / §1.4）：
+ * 两项**同进同出**（单项迁入是零和：「更多」键自己也是 48dp），由相邻集键修订取代原
+ * `< 350` / `< 330` 两段式。相邻集键与全屏键同级，永不迁出。
+ */
+const val BOTTOM_BAR_OVERFLOW_BREAKPOINT_DP: Int = 411
 
 /** 顶栏「投屏」迁入「更多」的严格屏宽断点（< 300dp）。 */
 const val TOP_CAST_OVERFLOW_BREAKPOINT_DP: Int = 300
@@ -70,13 +71,13 @@ private const val PANEL_PORTRAIT_MAX_WIDTH_DP: Int = 400
 
 /**
  * 按屏宽（dp）解析顶/底栏溢出：断点为严格小于。
- * - 底栏：屏宽 < 350 → 倍速迁入；屏宽 < 330 → 选集再迁入；
+ * - 底栏：屏宽 < 411 → 倍速与选集**同进同出**一起迁入（共用 [BOTTOM_BAR_OVERFLOW_BREAKPOINT_DP]）；
  * - 顶栏：屏宽 < 300 → 投屏迁入；屏宽 < 270 → 设置再迁入；
- * - 全屏键与返回键永不迁出；[PlayerOverflow.moreVisible] 仅在任一迁入时为真。
+ * - 相邻集键、全屏键与返回键永不迁出；[PlayerOverflow.moreVisible] 仅在任一迁入时为真。
  */
 fun resolveOverflow(screenWidthDp: Int): PlayerOverflow = PlayerOverflow(
-    speedInMore = screenWidthDp < BOTTOM_SPEED_OVERFLOW_BREAKPOINT_DP,
-    episodesInMore = screenWidthDp < BOTTOM_EPISODES_OVERFLOW_BREAKPOINT_DP,
+    speedInMore = screenWidthDp < BOTTOM_BAR_OVERFLOW_BREAKPOINT_DP,
+    episodesInMore = screenWidthDp < BOTTOM_BAR_OVERFLOW_BREAKPOINT_DP,
     castInMore = screenWidthDp < TOP_CAST_OVERFLOW_BREAKPOINT_DP,
     settingsInMore = screenWidthDp < TOP_SETTINGS_OVERFLOW_BREAKPOINT_DP,
 )

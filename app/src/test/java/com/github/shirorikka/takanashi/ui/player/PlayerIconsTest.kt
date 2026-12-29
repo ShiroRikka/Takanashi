@@ -1,6 +1,7 @@
 package com.github.shirorikka.takanashi.ui.player
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -8,21 +9,35 @@ import org.junit.Test
 
 /**
  * [PlayerIconKind] / [PlayerIconSlot] 纯查表数据的断言（票 #87、规格 §2.2）：
- * 23 个矢量名、25 个落位、尺寸与装饰约定。
+ * 25 个矢量名、27 个落位、尺寸与装饰约定。
  */
 class PlayerIconsTest {
 
     @Test
-    fun kindTableCoversAll23VectorNames() {
-        assertEquals(23, PlayerIconKind.entries.size)
+    fun kindTableCoversAll25VectorNames() {
+        assertEquals(25, PlayerIconKind.entries.size)
         val expected = setOf(
             "arrow_back", "cast", "cast_connected", "settings", "play_arrow", "pause",
-            "playlist_play", "more_vert", "fullscreen", "fullscreen_exit", "lock_open", "lock",
-            "close", "volume_up", "volume_off", "brightness_6", "speed", "check", "tv", "error",
-            "refresh", "replay", "filter_alt",
+            "playlist_play", "skip_previous", "skip_next", "more_vert", "fullscreen", "fullscreen_exit",
+            "lock_open", "lock", "close", "volume_up", "volume_off", "brightness_6", "speed", "check",
+            "tv", "error", "refresh", "replay", "filter_alt",
         )
         assertEquals(expected, PlayerIconKind.entries.map { it.vectorName }.toSet())
-        assertEquals(23, PlayerIconKind.entries.map { it.vectorName }.toSet().size)
+        assertEquals(25, PlayerIconKind.entries.map { it.vectorName }.toSet().size)
+    }
+
+    @Test
+    fun adjacentEpisodeKeysUseSkipVectors() {
+        assertEquals("skip_previous", PlayerIconKind.SkipPrevious.vectorName)
+        assertEquals("skip_next", PlayerIconKind.SkipNext.vectorName)
+        assertEquals(PlayerIconKind.SkipPrevious, PlayerIconSlot.BottomBarPreviousEpisode.kind)
+        assertEquals(PlayerIconKind.SkipNext, PlayerIconSlot.BottomBarNextEpisode.kind)
+        assertEquals(20, PlayerIconSlot.BottomBarPreviousEpisode.defaultSizeDp)
+        assertEquals(20, PlayerIconSlot.BottomBarNextEpisode.defaultSizeDp)
+        assertFalse(PlayerIconSlot.BottomBarPreviousEpisode.decorative)
+        assertFalse(PlayerIconSlot.BottomBarNextEpisode.decorative)
+        assertEquals(PlayerIconArea.BottomBarLeft, PlayerIconSlot.BottomBarPreviousEpisode.area)
+        assertEquals(PlayerIconArea.BottomBarLeft, PlayerIconSlot.BottomBarNextEpisode.area)
     }
 
     @Test
@@ -34,8 +49,8 @@ class PlayerIconsTest {
     }
 
     @Test
-    fun slotTableHas25Slots() {
-        assertEquals(25, PlayerIconSlot.entries.size)
+    fun slotTableHas27Slots() {
+        assertEquals(27, PlayerIconSlot.entries.size)
     }
 
     @Test
@@ -62,6 +77,8 @@ class PlayerIconsTest {
             PlayerIconSlot.TopBarBack,
             PlayerIconSlot.CentralPlay,
             PlayerIconSlot.CastChipStop,
+            PlayerIconSlot.BottomBarPreviousEpisode,
+            PlayerIconSlot.BottomBarNextEpisode,
         ).forEach { assertNull(it.name, it.alternateKind) }
     }
 
@@ -69,8 +86,10 @@ class PlayerIconsTest {
     fun pureIconKeysAreNotDecorativeButInlineIconsAre() {
         listOf(
             PlayerIconSlot.TopBarBack, PlayerIconSlot.TopBarCast, PlayerIconSlot.TopBarCastConnected,
-            PlayerIconSlot.TopBarSettings, PlayerIconSlot.BottomBarPlayPause, PlayerIconSlot.BottomBarEpisodePanel,
-            PlayerIconSlot.BottomBarMore, PlayerIconSlot.BottomBarFullscreen, PlayerIconSlot.SideLock,
+            PlayerIconSlot.TopBarSettings, PlayerIconSlot.BottomBarPreviousEpisode,
+            PlayerIconSlot.BottomBarPlayPause, PlayerIconSlot.BottomBarNextEpisode,
+            PlayerIconSlot.BottomBarEpisodePanel, PlayerIconSlot.BottomBarMore,
+            PlayerIconSlot.BottomBarFullscreen, PlayerIconSlot.SideLock,
             PlayerIconSlot.CentralPlay, PlayerIconSlot.PanelClose, PlayerIconSlot.CastChipStop,
         ).forEach { assertTrue(it.name, !it.decorative) }
         listOf(

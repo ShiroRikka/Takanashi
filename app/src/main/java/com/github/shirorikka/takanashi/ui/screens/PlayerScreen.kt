@@ -1106,6 +1106,14 @@ fun PlayerScreen(
                         overflow = overflow,
                         speedMenuOpen = speedMenuOpen,
                         moreMenuOpen = moreMenuOpen,
+                        onPreviousEpisode = {
+                            touch()
+                            controller.previousEpisode()
+                        },
+                        onNextEpisode = {
+                            touch()
+                            controller.nextEpisode()
+                        },
                         onTogglePlayPause = {
                             touch()
                             controller.togglePlayPause()

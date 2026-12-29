@@ -37,22 +37,19 @@ class PlayerChromePolicyTest {
 
     @Test
     fun resolveOverflowTypicalWidths() {
-        // 320dp：底栏倍速+选集迁入更多，顶栏投屏/设置不迁
+        // 320 / 360dp：底栏倍速与选集同进同出一起迁入更多，顶栏投屏/设置不迁
         assertOverflow(320, speed = true, episodes = true, cast = false, settings = false)
-        // 360 / 411 / 480：全部不迁，无更多键
-        assertOverflow(360, speed = false, episodes = false, cast = false, settings = false)
+        assertOverflow(360, speed = true, episodes = true, cast = false, settings = false)
+        // 411 / 480dp：全部不迁，无更多键
         assertOverflow(411, speed = false, episodes = false, cast = false, settings = false)
         assertOverflow(480, speed = false, episodes = false, cast = false, settings = false)
     }
 
     @Test
     fun resolveOverflowUsesStrictLessThanBreakpoints() {
-        // 底栏倍速断点 350：349 迁入，350 不迁
-        assertOverflow(349, speed = true, episodes = false, cast = false, settings = false)
-        assertOverflow(350, speed = false, episodes = false, cast = false, settings = false)
-        // 底栏选集断点 330：329 迁入，330 不迁（倍速仍因 <350 迁入）
-        assertOverflow(329, speed = true, episodes = true, cast = false, settings = false)
-        assertOverflow(330, speed = true, episodes = false, cast = false, settings = false)
+        // 底栏共用断点 411：410 倍速与选集一起迁入，411 都不迁（同进同出，无单项迁入态）
+        assertOverflow(410, speed = true, episodes = true, cast = false, settings = false)
+        assertOverflow(411, speed = false, episodes = false, cast = false, settings = false)
         // 顶栏投屏断点 300：299 迁入，300 不迁
         assertOverflow(299, speed = true, episodes = true, cast = true, settings = false)
         assertOverflow(300, speed = true, episodes = true, cast = false, settings = false)
@@ -63,7 +60,8 @@ class PlayerChromePolicyTest {
 
     @Test
     fun resolveOverflowNeverMovesFullscreenOrBack() {
-        // 最窄屏只迁入可迁的四项（倍速/选集/投屏/设置）；全屏与返回不在溢出模型中，永不迁出
+        // 最窄屏只迁入可迁的四项（倍速/选集/投屏/设置）；相邻集键、全屏与返回不在溢出模型中，
+        // 永不迁出（PlayerOverflow 仍 4 字段，无相邻集键布尔）
         val narrowest = resolveOverflow(120)
         assertEquals(
             PlayerOverflow(

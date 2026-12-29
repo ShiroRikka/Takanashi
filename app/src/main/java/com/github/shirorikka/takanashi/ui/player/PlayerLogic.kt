@@ -77,11 +77,18 @@ data class PlayerUiState(
 
     val canPlay: Boolean get() = currentEpisode != null
 
-    /** 当前线路在当前集之后还有下一集（自动下一集可切）。 */
+    /** 当前线路在当前集之后还有下一集（自动下一集可切；相邻集键「下一集」可用）。 */
     val hasNextEpisode: Boolean
         get() = currentLine?.let { line ->
             val index = episodeIndex ?: return@let false
             index in 0 until line.episodes.lastIndex
+        } ?: false
+
+    /** 当前线路在当前集之前还有上一集（相邻集键「上一集」可用）。 */
+    val hasPreviousEpisode: Boolean
+        get() = currentLine?.let { line ->
+            val index = episodeIndex ?: return@let false
+            index in 1..line.episodes.lastIndex
         } ?: false
 
     /** 当前集是当前线路的最后一集（播完不循环，只展示结束态）。 */
@@ -241,6 +248,24 @@ object PlayerLogic {
             showError = false,
             allLinesFailed = false,
         ).resetPlaybackProgress()
+    }
+
+    /**
+     * 相邻集键「上一集」：切到当前线路的上一集（下标 − 1），与 [selectEpisode] 同语义；
+     * 首集越界、无当前线路或无当前集时原样返回。
+     */
+    fun previousEpisode(state: PlayerUiState): PlayerUiState {
+        val index = state.episodeIndex ?: return state
+        return selectEpisode(state, index - 1)
+    }
+
+    /**
+     * 相邻集键「下一集」：切到当前线路的下一集（下标 + 1），与 [selectEpisode] 同语义；
+     * 末集越界、无当前线路或无当前集时原样返回。
+     */
+    fun nextEpisode(state: PlayerUiState): PlayerUiState {
+        val index = state.episodeIndex ?: return state
+        return selectEpisode(state, index + 1)
     }
 
     /** 用户手动点选某条线路：切到该线路，集名相同的集保持选中；清除错误态与结束态。 */

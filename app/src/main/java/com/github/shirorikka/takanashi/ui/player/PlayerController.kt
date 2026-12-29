@@ -374,9 +374,36 @@ class PlayerController(
         val line = current.currentLine ?: return
         if (line.episodeAt(episodeIndex) == null) return
         if (episodeIndex == current.episodeIndex && !current.showError) return
-        _state.value = PlayerLogic.dismissPlayerHint(
-            PlayerLogic.closePanel(PlayerLogic.selectEpisode(current, episodeIndex)),
-        )
+        applyEpisodeChange(PlayerLogic.selectEpisode(current, episodeIndex))
+    }
+
+    /**
+     * 相邻集键「上一集」：切到当前线路上一集并立即加载新地址；首集越界或没有当前集时
+     * 忽略。与 [selectEpisode] 同链路：同步投屏媒体信息（已投出的电视据此提示重新投屏），
+     * 投屏中只准备不播，播放记录更新为新集位置 0、未完成。
+     */
+    fun previousEpisode() {
+        moveToAdjacentEpisode(PlayerLogic::previousEpisode)
+    }
+
+    /**
+     * 相邻集键「下一集」：切到当前线路下一集并立即加载新地址；末集越界或没有当前集时
+     * 忽略。与 [previousEpisode] 同链路（切集 → 重载 → 记录归零、同步投屏媒体信息）。
+     */
+    fun nextEpisode() {
+        moveToAdjacentEpisode(PlayerLogic::nextEpisode)
+    }
+
+    private fun moveToAdjacentEpisode(transition: (PlayerUiState) -> PlayerUiState) {
+        val current = _state.value
+        val target = transition(current)
+        if (target.episodeIndex == current.episodeIndex) return
+        applyEpisodeChange(target)
+    }
+
+    /** 选集 / 相邻集键共用的落盘链路：收起面板、清待续播、重置记录、通知投屏、重载媒体。 */
+    private fun applyEpisodeChange(target: PlayerUiState) {
+        _state.value = PlayerLogic.dismissPlayerHint(PlayerLogic.closePanel(target))
         clearPendingResume()
         resetProgressRecord()
         notifyCastMedia()

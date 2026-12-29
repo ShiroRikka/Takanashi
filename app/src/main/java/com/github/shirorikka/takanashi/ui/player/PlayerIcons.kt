@@ -29,6 +29,8 @@ import com.composables.icons.materialsymbols.roundedfilled.Playlist_play
 import com.composables.icons.materialsymbols.roundedfilled.Refresh
 import com.composables.icons.materialsymbols.roundedfilled.Replay
 import com.composables.icons.materialsymbols.roundedfilled.Settings
+import com.composables.icons.materialsymbols.roundedfilled.Skip_next
+import com.composables.icons.materialsymbols.roundedfilled.Skip_previous
 import com.composables.icons.materialsymbols.roundedfilled.Speed
 import com.composables.icons.materialsymbols.roundedfilled.Tv
 import com.composables.icons.materialsymbols.roundedfilled.Volume_off
@@ -46,9 +48,9 @@ import com.composables.icons.materialsymbols.roundedfilled.Volume_up
  * `com.composables:icons-material-symbols-rounded-filled-cmp:2.2.1`
  * （Material Symbols Rounded · Filled；库 MIT，图标 Apache-2.0）。
  *
- * ## 规格表（23 个矢量名 / 25 个落位）
+ * ## 规格表（25 个矢量名 / 27 个落位）
  *
- * 见 [PlayerIconKind]（23 个矢量名）与 [PlayerIconSlot]（25 个落位：位置 + 默认尺寸 + 是否装饰）。
+ * 见 [PlayerIconKind]（25 个矢量名）与 [PlayerIconSlot]（27 个落位：位置 + 默认尺寸 + 是否装饰）。
  * 尺寸约定：顶/底栏 20dp、锁键 15dp、浮层项 18dp、设备行 20dp、覆盖层徽标 26dp、按钮 18dp、
  * 中央播放键 = 0.48 × 直径（[PlayerIconDefaults.CENTRAL_PLAY_GLYPH_RATIO]）。
  * 无障碍约定：纯图标键必须传入非空 `contentDescription`（由调用方 `stringResource(...)`）；
@@ -62,9 +64,9 @@ import com.composables.icons.materialsymbols.roundedfilled.Volume_up
  *    `name` 改为 `icons-material-symbols-rounded-filled-android`（版本仍 `2.2.1`，可顺手把
  *    alias 改成 `icons-material-symbols-rounded-filled-android`，`app/build.gradle.kts` 同步改引用）。
  * 2. 只改本文件，业务文件零改动：
- *    - 删除 `MaterialSymbols` 与 23 个 `com.composables.icons.materialsymbols.roundedfilled.*` 的 import；
+ *    - 删除 `MaterialSymbols` 与 25 个 `com.composables.icons.materialsymbols.roundedfilled.*` 的 import；
  *    - 把 `PlayerIconKind.imageVector()` 换成按 [PlayerIconKind.drawableName]（即
- *      `materialsymbols_ic_<vector_name>_rounded_filled`，23 个 XML 资源名一一对应）映射到
+ *      `materialsymbols_ic_<vector_name>_rounded_filled`，25 个 XML 资源名一一对应）映射到
  *      `R.drawable.*` 的 `when`；
  *    - 把 [PlayerIcon] 里的 `Icon(imageVector = ...)` 换成
  *      `Image(painter = painterResource(resId), contentDescription = ..., modifier = ..., colorFilter = ColorFilter.tint(tint))`。
@@ -80,7 +82,7 @@ object PlayerIconDefaults {
 }
 
 /**
- * 播放页用到的 23 个 Material Symbols Rounded Filled 矢量名。
+ * 播放页用到的 25 个 Material Symbols Rounded Filled 矢量名。
  *
  * @param vectorName 规格 §2.2 的矢量名（`MaterialSymbols.RoundedFilled.<Name>` 的去下划线小写形式）。
  */
@@ -92,6 +94,8 @@ enum class PlayerIconKind(val vectorName: String) {
     PlayArrow("play_arrow"),
     Pause("pause"),
     PlaylistPlay("playlist_play"),
+    SkipPrevious("skip_previous"),
+    SkipNext("skip_next"),
     MoreVert("more_vert"),
     Fullscreen("fullscreen"),
     FullscreenExit("fullscreen_exit"),
@@ -118,7 +122,7 @@ enum class PlayerIconKind(val vectorName: String) {
         get() = "materialsymbols_ic_${vectorName}_rounded_filled"
 }
 
-/** 播放页图标的 25 个落位（规格 §2.2 表）。 */
+/** 播放页图标的 27 个落位（规格 §2.2 表）。 */
 enum class PlayerIconSlot(
     /** 落位所在区域。 */
     val area: PlayerIconArea,
@@ -139,8 +143,16 @@ enum class PlayerIconSlot(
         PlayerIconArea.TopBar, "顶栏投屏（投屏中）", PlayerIconKind.CastConnected, defaultSizeDp = 20, decorative = false,
     ),
     TopBarSettings(PlayerIconArea.TopBar, "顶栏设置", PlayerIconKind.Settings, defaultSizeDp = 20, decorative = false),
+    BottomBarPreviousEpisode(
+        PlayerIconArea.BottomBarLeft, "底栏上一集（相邻集键）", PlayerIconKind.SkipPrevious,
+        defaultSizeDp = 20, decorative = false,
+    ),
     BottomBarPlayPause(
         PlayerIconArea.BottomBarLeft, "底栏播放/暂停", PlayerIconKind.PlayArrow, PlayerIconKind.Pause,
+        defaultSizeDp = 20, decorative = false,
+    ),
+    BottomBarNextEpisode(
+        PlayerIconArea.BottomBarLeft, "底栏下一集（相邻集键）", PlayerIconKind.SkipNext,
         defaultSizeDp = 20, decorative = false,
     ),
     BottomBarEpisodePanel(
@@ -228,7 +240,7 @@ fun PlayerIcon(
     )
 }
 
-/** [PlayerIconKind] → 库内矢量属性；23 个矢量名的唯一编译期核对点（含 5 个先验风险名）。 */
+/** [PlayerIconKind] → 库内矢量属性；25 个矢量名的唯一编译期核对点（含 5 个先验风险名）。 */
 private fun PlayerIconKind.imageVector(): ImageVector = when (this) {
     PlayerIconKind.ArrowBack -> MaterialSymbols.RoundedFilled.Arrow_back
     PlayerIconKind.Cast -> MaterialSymbols.RoundedFilled.Cast
@@ -237,6 +249,8 @@ private fun PlayerIconKind.imageVector(): ImageVector = when (this) {
     PlayerIconKind.PlayArrow -> MaterialSymbols.RoundedFilled.Play_arrow
     PlayerIconKind.Pause -> MaterialSymbols.RoundedFilled.Pause
     PlayerIconKind.PlaylistPlay -> MaterialSymbols.RoundedFilled.Playlist_play
+    PlayerIconKind.SkipPrevious -> MaterialSymbols.RoundedFilled.Skip_previous
+    PlayerIconKind.SkipNext -> MaterialSymbols.RoundedFilled.Skip_next
     PlayerIconKind.MoreVert -> MaterialSymbols.RoundedFilled.More_vert
     PlayerIconKind.Fullscreen -> MaterialSymbols.RoundedFilled.Fullscreen
     PlayerIconKind.FullscreenExit -> MaterialSymbols.RoundedFilled.Fullscreen_exit

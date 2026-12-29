@@ -773,6 +773,96 @@ class PlayerControllerTest {
     }
 
     @Test
+    fun previousEpisodeAndNextEpisodeStepWithinCurrentLine() = runTest {
+        val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
+        val cast = castController(scope)
+        val controller = controller(cast, InMemoryUserDataStore(), scope)
+        val fake = FakePlayer()
+        controller.start(listOf(line1, multiLine), 1, 0)
+        controller.attach(fake.player)
+        val preparesBefore = fake.prepareCount
+
+        controller.nextEpisode()
+
+        assertEquals(1, controller.state.value.lineIndex) // 不跨线路
+        assertEquals(1, controller.state.value.episodeIndex)
+        assertEquals("https://b/2.m3u8", controller.state.value.currentEpisode?.url)
+        assertEquals("https://b/2.m3u8", fake.mediaUrls.last())
+        assertEquals(preparesBefore + 1, fake.prepareCount)
+        assertEquals("https://b/2.m3u8", cast.state.value.mediaUrl)
+        assertEquals("第02集 · 线路二", cast.state.value.title)
+        assertTrue(fake.playWhenReady)
+
+        controller.previousEpisode()
+
+        assertEquals(0, controller.state.value.episodeIndex)
+        assertEquals("https://b/1.m3u8", controller.state.value.currentEpisode?.url)
+        assertEquals("https://b/1.m3u8", fake.mediaUrls.last())
+        assertEquals(preparesBefore + 2, fake.prepareCount)
+        assertEquals("https://b/1.m3u8", cast.state.value.mediaUrl)
+        assertEquals("第01集 · 线路二", cast.state.value.title)
+    }
+
+    @Test
+    fun adjacentEpisodeKeysIgnoreOutOfRangeBoundaries() = runTest {
+        val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
+        val cast = castController(scope)
+        val controller = controller(cast, InMemoryUserDataStore(), scope)
+        val fake = FakePlayer()
+        controller.start(listOf(line1), 0, 0)
+        controller.attach(fake.player)
+        val preparesBefore = fake.prepareCount
+
+        controller.previousEpisode() // 首集：忽略，不重载
+
+        assertEquals(0, controller.state.value.episodeIndex)
+        assertEquals(preparesBefore, fake.prepareCount)
+        assertEquals(1, fake.mediaUrls.size)
+
+        controller.nextEpisode() // 切到末集（第 2 集）
+        assertEquals(1, controller.state.value.episodeIndex)
+        assertEquals(preparesBefore + 1, fake.prepareCount)
+
+        controller.nextEpisode() // 末集越界：忽略，不重载
+        assertEquals(1, controller.state.value.episodeIndex)
+        assertEquals(preparesBefore + 1, fake.prepareCount)
+    }
+
+    @Test
+    fun nextEpisodeWhileCastingPreparesPausedAndMarksCastStale() = runTest {
+        val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
+        val cast = castController(scope)
+        val controller = controller(cast, InMemoryUserDataStore(), scope)
+        val fake = FakePlayer()
+        controller.start(listOf(line1, multiLine), 0, 0)
+        controller.attach(fake.player)
+        fake.emitIsPlaying(true)
+        cast.open()
+        cast.selectMode(CastMode.Direct)
+        cast.castTo(tv)
+        controller.onCastActiveChanged(cast.state.value.castConnected)
+        val preparesBefore = fake.prepareCount
+
+        controller.nextEpisode()
+
+        assertEquals(1, controller.state.value.episodeIndex)
+        assertEquals("https://a/2.m3u8", fake.mediaUrls.last())
+        assertEquals(preparesBefore + 1, fake.prepareCount)
+        assertFalse(fake.playWhenReady) // 只准备不播
+        assertFalse(fake.playing)
+        assertFalse(controller.state.value.isPlaying)
+        assertTrue(controller.state.value.castActive)
+        assertTrue(cast.state.value.needsRecast) // 不自动重投，chip 提示重新投屏
+        assertEquals("https://a/1.m3u8", cast.state.value.active?.url)
+
+        controller.previousEpisode()
+        assertEquals(0, controller.state.value.episodeIndex)
+        assertFalse(fake.playWhenReady)
+        // 回到电视上正在投的同一集地址：needsRecast 随之清除，不触发任何自动重投
+        assertFalse(cast.state.value.needsRecast)
+    }
+
+    @Test
     fun selectLineKeepsSameNamedEpisodeAndLoadsNewLineUrl() = runTest {
         val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
         val cast = castController(scope)

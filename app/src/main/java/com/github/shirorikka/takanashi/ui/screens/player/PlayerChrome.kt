@@ -109,6 +109,9 @@ private val ROUND_KEY_VISUAL_SIZE = 34.dp
 /** 圆键图标尺寸（规格 §2.2 顶/底栏 20dp）。 */
 private val ROUND_KEY_ICON_SIZE = 20.dp
 
+/** 禁用态图标透明度（规格 §1.4 / §2.2：禁用置灰图标白 38%）。 */
+private const val DISABLED_ICON_ALPHA = 0.38f
+
 /** 所有圆键/文字键的最小命中共区（规格 §1.2）。 */
 private val ROUND_KEY_TOUCH_SIZE = 48.dp
 
@@ -307,8 +310,11 @@ internal fun PlayerTopBar(
 }
 
 /**
- * 底栏（规格 §1.4）：自绘进度条槽 + 播放/暂停键 + 等宽时间文本 + 倍速 chip +
+ * 底栏（规格 §1.4）：自绘进度条槽 + 左组 `[上一集][播放/暂停][下一集][时间]` + 倍速 chip +
  * 选集/换源键 + 更多键（仅溢出时）+ 全屏键（永不迁出）。
+ *
+ * 相邻集键永不迁出、投屏中保留可见；首集 / 末集禁用置灰（保留 48dp 占位与 CD，不隐藏）。
+ * 时间文本是按钮行唯一弹性项（`weight(1f)` + 单行省略），窄屏先压缩它，按钮组永不压缩。
  */
 @Composable
 internal fun PlayerBottomBar(
@@ -318,6 +324,8 @@ internal fun PlayerBottomBar(
     overflow: PlayerOverflow,
     speedMenuOpen: Boolean,
     moreMenuOpen: Boolean,
+    onPreviousEpisode: () -> Unit,
+    onNextEpisode: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onScrubPreview: (Long?) -> Unit,
     onSeekCommit: (Long) -> Unit,
@@ -364,15 +372,31 @@ internal fun PlayerBottomBar(
                 .height(ROUND_KEY_TOUCH_SIZE),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // 左组：投屏中不显示底栏播放/暂停键
+            // 左组：`[上一集][播放/暂停][下一集][时间]`
+            // 相邻集键永不迁出、投屏中保留；首末集禁用置灰（不隐藏，三键位置恒定）
+            PlayerRoundIconButton(
+                kind = PlayerIconKind.SkipPrevious,
+                contentDescription = stringResource(R.string.player_prev_episode),
+                onClick = onPreviousEpisode,
+                enabled = state.hasPreviousEpisode,
+            )
+            // 投屏中不显示底栏播放/暂停键
             if (shouldShowBottomPlayKey(state.castActive)) {
                 PlayerPlayPauseButton(
                     isPlaying = state.isPlaying,
                     onClick = onTogglePlayPause,
                 )
             }
+            PlayerRoundIconButton(
+                kind = PlayerIconKind.SkipNext,
+                contentDescription = stringResource(R.string.player_next_episode),
+                onClick = onNextEpisode,
+                enabled = state.hasNextEpisode,
+            )
+            // 时间文本是按钮行唯一弹性项：窄屏先压缩并省略，按钮组永不压缩、永不消失
             Text(
                 text = "${PlayerLogic.formatTime(shownPosition)} / ${PlayerLogic.formatTime(duration)}",
+                modifier = Modifier.weight(1f),
                 style = TextStyle(
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
@@ -381,8 +405,8 @@ internal fun PlayerBottomBar(
                 color = Color.White,
                 maxLines = 1,
                 softWrap = false,
+                overflow = TextOverflow.Ellipsis,
             )
-            Spacer(modifier = Modifier.weight(1f))
 
             // 右组：倍速 chip（溢出时迁入「更多」；此时倍速 Popup 改锚定「更多」键）
             if (!overflow.speedInMore) {
@@ -452,6 +476,9 @@ internal fun PlayerBottomBar(
 /**
  * 34dp 视觉圆键 + 20dp 图标，外层 48dp 命中共区居中（规格 §1.2 / §2.2）。
  * 图标全部经 [PlayerIcon] 唯一出口渲染；纯图标键的 contentDescription 由调用方提供。
+ *
+ * [enabled] = false 时禁用置灰（图标白 38%、`clickable(enabled = false)`、CD 保留、
+ * 48dp 占位保留），用于首集「上一集」/ 末集「下一集」。
  */
 @Composable
 private fun PlayerRoundIconButton(
@@ -459,12 +486,13 @@ private fun PlayerRoundIconButton(
     contentDescription: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
 ) {
     Box(
         modifier = modifier
             .size(ROUND_KEY_TOUCH_SIZE)
             .clip(CircleShape)
-            .clickable(onClick = onClick),
+            .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Box(
@@ -474,7 +502,7 @@ private fun PlayerRoundIconButton(
             PlayerIcon(
                 kind = kind,
                 size = ROUND_KEY_ICON_SIZE,
-                tint = Color.White,
+                tint = if (enabled) Color.White else Color.White.copy(alpha = DISABLED_ICON_ALPHA),
                 contentDescription = contentDescription,
             )
         }
