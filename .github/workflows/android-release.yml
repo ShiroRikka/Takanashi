@@ -96,7 +96,7 @@ jobs:
       # （tag conflict）”。这里不再删除 Release 与标签，而是按 tag_name
       # 找到已有的那个 Release 就地更新正文并覆盖同名资产。
       - name: Publish rolling GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           tag_name: latest-build
