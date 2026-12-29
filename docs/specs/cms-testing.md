@@ -28,7 +28,7 @@
 | `ImageRequestHeaders` | `data/source/ImageRequestHeadersTest.kt`（既有） | 不变 |
 | `CmsUrls` | `data/source/CmsUrlsTest.kt`（既有） | 不变（主/旧契约、`build`、`?url=` 内层编码） |
 | `SearchRelevance` | `data/search/SearchRelevanceTest.kt`（扩展） | 评分与排序不变；**精确匹配过滤改为「任一源条目规整片名包含规整关键词」**：卡片首标题不匹配但同片其他源标题匹配时保留、多源混合、规整关键词为空全保留、关闭全展示 |
-| `SearchAggregation` | `data/search/SearchAggregationTest.kt`（扩展） | `defaultEntry` 只在 `hasDetail` 条目中选集数最多（并列配置序）；整卡无 `hasDetail` 时退回旧规则且保留展示；`openEntry(sourceFilter)` 过滤源无 `hasDetail` 时退回默认源；`openTarget.candidates` 仅 `hasDetail` 条目；`posterCandidates` 随交接 |
+| `SearchAggregation` | `data/search/SearchAggregationTest.kt`（扩展） | `defaultEntry` 只在 `hasDetail` 条目中选集数最多（并列配置序）；整卡无 `hasDetail` 时退回旧规则且保留展示；`openEntry(sourceFilter)` 过滤源无 `hasDetail` 时退回默认源；`openTarget.candidates` 仅 `hasDetail` 条目；`posterCandidates` 随交接；修订（地图 #159 / 票 #162）：§1.7 规整片名两张样例表（必须合并 / 必须不合并）与已知碰撞落成表驱动单测；空规整片名条目丢弃；空规整关键词边界（精确匹配不过滤、疑似不可用源不判定、搜索历史不记录） |
 | `parsePlayLines` / `isPlayableUrl` / `isSharePageUrl` / `defaultLineIndex` | `data/detail/PlayUrlParserTest.kt`（扩展） | `集名$地址` 地址须 http(s) 且无空白，相对/无 scheme/`ftp:` 丢弃；裸 URL 分支同规则；`/play/`、`/share/` 均保留为可播地址；集名 trim + 连续空白压单空格、清洗后为空自动 `第N集`（N 按该线路已保留集序号从 1）；线路名 trim、空名/纯分隔符丢；`$$$` 与 `###` 混用；`isSharePageUrl` 路径前缀（忽略大小写、`?`/`#` 前）；`defaultLineIndex` 跳过仅含 `/share/` 的线路、全 `/share/` 或无线路返回 0 |
 | `PlaybackUrls.resolve` | `ui/player/PlaybackUrlsTest.kt`（既有） | 不变：`/play/<单段>` 补 `/index.m3u8`、`/share/` 原样、非 http 原样 |
 
