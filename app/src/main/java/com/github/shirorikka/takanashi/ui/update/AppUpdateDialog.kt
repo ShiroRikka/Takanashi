@@ -18,7 +18,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.github.shirorikka.takanashi.R
 import com.github.shirorikka.takanashi.data.update.ReleaseNotesBlock
 
 /**
@@ -93,7 +95,7 @@ fun AppUpdateDialog(
         confirmButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 TextButton(onClick = onSkip) {
-                    Text("跳过此版本")
+                    Text(stringResource(R.string.update_skip_version))
                 }
                 state.primaryAction?.let { action ->
                     Button(onClick = onPrimaryAction) {
@@ -104,7 +106,7 @@ fun AppUpdateDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("关闭")
+                Text(stringResource(R.string.update_close))
             }
         },
     )

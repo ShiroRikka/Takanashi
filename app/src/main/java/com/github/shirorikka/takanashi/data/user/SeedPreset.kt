@@ -1,20 +1,23 @@
 package com.github.shirorikka.takanashi.data.user
 
+import androidx.annotation.StringRes
+import com.github.shirorikka.takanashi.R
+
 /** 9 套主题种子色预设（默认清爽绿）。 */
 enum class SeedPreset(
     val id: String,
-    val displayName: String,
+    @get:StringRes val nameRes: Int,
     val seedArgb: Long,
 ) {
-    FreshGreen("fresh-green", "清爽绿", 0xFF22C55E),
-    Teal("teal", "青色", 0xFF009688),
-    Blue("blue", "蓝色", 0xFF2196F3),
-    Indigo("indigo", "靛蓝", 0xFF3F51B5),
-    Violet("violet", "紫罗兰", 0xFF6750A4),
-    Pink("pink", "粉色", 0xFFE91E63),
-    Yellow("yellow", "黄色", 0xFFFFEB3B),
-    Orange("orange", "橙色", 0xFFFF9800),
-    DeepOrange("deep-orange", "深橙", 0xFFFF5722),
+    FreshGreen("fresh-green", R.string.seed_fresh_green, 0xFF22C55E),
+    Teal("teal", R.string.seed_teal, 0xFF009688),
+    Blue("blue", R.string.seed_blue, 0xFF2196F3),
+    Indigo("indigo", R.string.seed_indigo, 0xFF3F51B5),
+    Violet("violet", R.string.seed_violet, 0xFF6750A4),
+    Pink("pink", R.string.seed_pink, 0xFFE91E63),
+    Yellow("yellow", R.string.seed_yellow, 0xFFFFEB3B),
+    Orange("orange", R.string.seed_orange, 0xFFFF9800),
+    DeepOrange("deep-orange", R.string.seed_deep_orange, 0xFFFF5722),
     ;
 
     companion object {

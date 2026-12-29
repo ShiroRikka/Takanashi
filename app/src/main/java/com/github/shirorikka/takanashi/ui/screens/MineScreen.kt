@@ -96,20 +96,23 @@ fun MineScreen(
             )
         }
         item {
-            MineGroup(title = "外观") {
+            MineGroup(title = stringResource(R.string.mine_section_appearance)) {
                 MineRow(
-                    title = "外观设置",
-                    subtitle = "${appearance.themeMode.name} · ${appearance.seedPreset.displayName}" +
+                    title = stringResource(R.string.mine_appearance_title),
+                    subtitle = "${appearance.themeMode.name} · ${stringResource(appearance.seedPreset.nameRes)}" +
                         (if (appearance.oledOptimized) " · OLED" else "") +
-                        (if (appearance.dynamicColor) " · 动态配色" else ""),
+                        (if (appearance.dynamicColor) " · " + stringResource(R.string.mine_appearance_dynamic_color) else ""),
                     onClick = onOpenAppearance,
                 )
             }
         }
         item {
-            MineGroup(title = "播放") {
+            MineGroup(title = stringResource(R.string.mine_section_playback)) {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    MineRow(title = "播放设置", subtitle = "倍速记忆、自动下一集、手势控制（在播放页内调整）")
+                    MineRow(
+                        title = stringResource(R.string.mine_playback_title),
+                        subtitle = stringResource(R.string.mine_playback_hint),
+                    )
                     HorizontalDivider()
                     MineRow(
                         title = stringResource(R.string.ad_filter_title),
@@ -125,12 +128,15 @@ fun MineScreen(
             }
         }
         item {
-            MineGroup(title = "投屏") {
-                MineRow(title = "直投 / 中转投屏", subtitle = "在播放器控制层选择投屏设备与方式")
+            MineGroup(title = stringResource(R.string.mine_section_cast)) {
+                MineRow(
+                    title = stringResource(R.string.mine_cast_title),
+                    subtitle = stringResource(R.string.mine_cast_hint),
+                )
             }
         }
         item {
-            MineGroup(title = "缓存") {
+            MineGroup(title = stringResource(R.string.mine_section_cache)) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -309,12 +315,17 @@ private fun WatchFootprintCard(
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text(
-                text = "观看足迹",
+                text = stringResource(R.string.mine_watch_footprint_title),
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Text(
-                text = "已安装 $ruleCount 条规则 · 收藏 $favoriteCount 部 · 播放记录 $historyCount 条",
+                text = stringResource(
+                    R.string.mine_watch_footprint_summary,
+                    ruleCount,
+                    favoriteCount,
+                    historyCount,
+                ),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -347,17 +358,17 @@ private fun RuleManagementHeroTile(
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Text(
-                text = "规则管理",
+                text = stringResource(R.string.mine_rules_tile_title),
                 style = MaterialTheme.typography.titleLarge,
                 color = MaterialTheme.colorScheme.onPrimaryContainer,
             )
             Text(
-                text = "已安装 $ruleCount 条 · 已启用 $enabledCount 条",
+                text = stringResource(R.string.mine_rules_tile_summary, ruleCount, enabledCount),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onPrimaryContainer,
             )
             Text(
-                text = "管理启用、排序、删除、导入与更新 →",
+                text = stringResource(R.string.mine_rules_tile_hint),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onPrimaryContainer,
             )

@@ -340,7 +340,7 @@ private fun DetailContent(
                         .fillMaxWidth()
                         .padding(horizontal = 20.dp, vertical = 8.dp),
                 ) {
-                    Text("播放第 ${targetIndex + 1} 集")
+                    Text(stringResource(R.string.detail_play_episode, targetIndex + 1))
                 }
             }
         }
@@ -633,7 +633,7 @@ private fun DetailInfoSection(
                 rows.forEach { row ->
                     // 每行单个 Text：天然合并为一个语义节点，读屏朗读「标签：值」
                     Text(
-                        text = "${stringResource(row.labelRes)}：${row.value}",
+                        text = stringResource(R.string.detail_info_row, stringResource(row.labelRes), row.value),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.fillMaxWidth(),

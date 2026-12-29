@@ -27,7 +27,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.github.shirorikka.takanashi.R
 import com.github.shirorikka.takanashi.data.user.SeedPreset
 import com.github.shirorikka.takanashi.data.user.ThemeMode
 import com.github.shirorikka.takanashi.ui.settings.SettingsController
@@ -53,22 +55,22 @@ fun AppearanceScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            TextButton(onClick = onBack) { Text("返回") }
+            TextButton(onClick = onBack) { Text(stringResource(R.string.appearance_back)) }
             Text(
-                text = "外观",
+                text = stringResource(R.string.appearance_title),
                 style = MaterialTheme.typography.headlineSmall,
                 color = MaterialTheme.colorScheme.onBackground,
             )
         }
-        AppearanceGroup("深浅模式") {
+        AppearanceGroup(stringResource(R.string.appearance_section_theme_mode)) {
             Row(
                 modifier = Modifier.padding(16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 listOf(
-                    ThemeMode.System to "跟随系统",
-                    ThemeMode.Light to "浅色",
-                    ThemeMode.Dark to "深色",
+                    ThemeMode.System to stringResource(R.string.appearance_theme_system),
+                    ThemeMode.Light to stringResource(R.string.appearance_theme_light),
+                    ThemeMode.Dark to stringResource(R.string.appearance_theme_dark),
                 ).forEach { (mode, label) ->
                     FilterChip(
                         selected = state.themeMode == mode,
@@ -78,7 +80,7 @@ fun AppearanceScreen(
                 }
             }
         }
-        AppearanceGroup("种子色") {
+        AppearanceGroup(stringResource(R.string.appearance_section_seed)) {
             Column(
                 modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -111,7 +113,7 @@ fun AppearanceScreen(
                                             .background(Color(preset.seedArgb)),
                                     )
                                     Text(
-                                        text = preset.displayName,
+                                        text = stringResource(preset.nameRes),
                                         style = MaterialTheme.typography.labelMedium,
                                         color = if (selected) {
                                             MaterialTheme.colorScheme.onPrimaryContainer
@@ -126,14 +128,29 @@ fun AppearanceScreen(
                 }
             }
         }
-        AppearanceGroup("选项") {
+        AppearanceGroup(stringResource(R.string.appearance_section_options)) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                SettingSwitchRow("动态配色", "使用系统壁纸动态取色（优先于种子色）", state.dynamicColor, controller::setDynamicColor)
-                SettingSwitchRow("OLED 纯黑", "深色模式下纯黑背景与纯白前景", state.oledOptimized, controller::setOledOptimized)
-                SettingSwitchRow("使用系统字体", "关闭后使用内置 Mi Sans", state.useSystemFont, controller::setUseSystemFont)
+                SettingSwitchRow(
+                    stringResource(R.string.appearance_dynamic_color),
+                    stringResource(R.string.appearance_dynamic_color_hint),
+                    state.dynamicColor,
+                    controller::setDynamicColor,
+                )
+                SettingSwitchRow(
+                    stringResource(R.string.appearance_oled_title),
+                    stringResource(R.string.appearance_oled_hint),
+                    state.oledOptimized,
+                    controller::setOledOptimized,
+                )
+                SettingSwitchRow(
+                    stringResource(R.string.appearance_system_font),
+                    stringResource(R.string.appearance_system_font_hint),
+                    state.useSystemFont,
+                    controller::setUseSystemFont,
+                )
             }
         }
-        AppearanceGroup("实时预览") {
+        AppearanceGroup(stringResource(R.string.appearance_section_preview)) {
             Column(
                 modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -144,12 +161,15 @@ fun AppearanceScreen(
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
                         Text(
-                            text = "标题预览",
+                            text = stringResource(R.string.appearance_preview_title),
                             style = MaterialTheme.typography.titleLarge,
                             color = MaterialTheme.colorScheme.onPrimaryContainer,
                         )
                         Text(
-                            text = "正文预览：${state.seedPreset.displayName}",
+                            text = stringResource(
+                                R.string.appearance_preview_body,
+                                stringResource(state.seedPreset.nameRes),
+                            ),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onPrimaryContainer,
                         )

@@ -518,18 +518,22 @@ private fun NoRulesEmptyCard(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(
-                text = "还没有可用的播放规则",
+                text = stringResource(R.string.search_no_rules_title),
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Text(
-                text = "应用不内置任何规则，去规则仓库挑几个播放源，或粘贴单条规则 JSON 导入。",
+                text = stringResource(R.string.search_no_rules_hint),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = onOpenRuleRepository) { Text("去添加规则") }
-                TextButton(onClick = onOpenRuleImport) { Text("粘贴 JSON") }
+                Button(onClick = onOpenRuleRepository) {
+                    Text(stringResource(R.string.search_no_rules_action_repository))
+                }
+                TextButton(onClick = onOpenRuleImport) {
+                    Text(stringResource(R.string.search_no_rules_action_import))
+                }
             }
         }
     }
@@ -549,16 +553,18 @@ private fun AllRulesDisabledCard(onOpenRuleManagement: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(
-                text = "所有规则都已禁用",
+                text = stringResource(R.string.search_all_rules_disabled_title),
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Text(
-                text = "在规则管理中至少启用一条规则后才能搜索。",
+                text = stringResource(R.string.search_all_rules_disabled_hint),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Button(onClick = onOpenRuleManagement) { Text("去规则管理") }
+            Button(onClick = onOpenRuleManagement) {
+                Text(stringResource(R.string.search_all_rules_disabled_action))
+            }
         }
     }
 }
@@ -985,6 +991,7 @@ private fun SourceResultStatusSummary(
     unplayableSources: List<SourceSearchResult> = emptyList(),
 ) {
     if (emptyResultSources.isEmpty() && suspectedSources.isEmpty() && unplayableSources.isEmpty()) return
+    val separator = stringResource(R.string.search_sources_separator)
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -993,7 +1000,7 @@ private fun SourceResultStatusSummary(
             Text(
                 text = stringResource(
                     R.string.search_unplayable_sources,
-                    unplayableSources.joinToString("、") { it.source.name },
+                    unplayableSources.joinToString(separator) { it.source.name },
                 ),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1003,7 +1010,7 @@ private fun SourceResultStatusSummary(
             Text(
                 text = stringResource(
                     R.string.search_empty_result_sources,
-                    emptyResultSources.joinToString("、") { it.source.name },
+                    emptyResultSources.joinToString(separator) { it.source.name },
                 ),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1013,7 +1020,7 @@ private fun SourceResultStatusSummary(
             Text(
                 text = stringResource(
                     R.string.search_suspected_unavailable_sources,
-                    suspectedSources.joinToString("、") { it.source.name },
+                    suspectedSources.joinToString(separator) { it.source.name },
                 ),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error,
@@ -1112,7 +1119,10 @@ private fun AggregatedMovieCard(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                val meta = listOfNotNull(card.year, "${card.episodeCount} 集").joinToString(" · ")
+                val meta = listOfNotNull(
+                    card.year,
+                    stringResource(R.string.search_episode_count, card.episodeCount),
+                ).joinToString(" · ")
                 if (meta.isNotEmpty()) {
                     Text(
                         text = meta,
