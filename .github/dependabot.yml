@@ -1,0 +1,21 @@
+version: 2
+updates:
+  - package-ecosystem: "gradle"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+      timezone: "Asia/Shanghai"
+    open-pull-requests-limit: 5
+    ignore:
+      # AGP 大版本升级常伴随构建脚本改动，需人工判断，不自动开 major。
+      # 本仓库 AGP 在 version catalog 的 [plugins] 里声明（id = com.android.application），
+      # Dependabot 对 catalog 插件按插件 id 报告依赖名，Maven 坐标 com.android.tools.build:gradle 不会出现。
+      - dependency-name: "com.android.application"
+        update-types: ["version-update:semver-major"]
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 3
