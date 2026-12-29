@@ -355,6 +355,10 @@ class SearchRepositoryTest {
         assertTrue(group.failed)
         assertEquals(SourceFailureReason.ParseError, group.failureReason)
         assertTrue(group.movies.isEmpty())
+        // 失败源分页游标 0 / 0，不可加载更多
+        assertEquals(0, group.pageCount)
+        assertEquals(0, group.loadedPages)
+        assertFalse(group.canLoadMore)
         assertEquals(
             listOf(
                 "${sourceA.api}?ac=videolist&wd=x&pg=1",

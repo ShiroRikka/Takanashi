@@ -107,7 +107,9 @@ import kotlinx.coroutines.launch
  * 开关状态经 UserDataStore 持久化，搜索框下方提供明显的开关入口）。
  * 可按播放源过滤，过滤到某源时只展示包含该源
  * 结果的卡片并按该源条目进入详情；未过滤时默认用集数最多的源（并列取配置
- * 顺序靠前者）。搜索中显示进度（已返回 N/M 源）；单个源失败只标记该源，
+ * 顺序靠前者）。还有可加载的下一页时网格底部提供通栏「加载更多」按钮（用户主动追加
+ * 每次 2 页、每源总上限 10 页；加载中禁用并显示「正在加载…」，到底后移除 footer）。
+ * 搜索中显示进度（已返回 N/M 源）；单个源失败只标记该源，
  * 在状态区汇总为“失败 N”，展开后列出失败源名称、原因类别与单源重试入口；
  * 全部源无结果/全部源失败/部分源失败时均有明确提示。封面缺失或加载失败
  * 显示占位图；点击卡片回调 [onOpenMovie] 进入详情页（附带同片其他源候选）。
@@ -297,6 +299,7 @@ fun SearchScreen(
                     favoriteKeys = favoriteKeys,
                     onToggleFailures = { failuresExpanded = !failuresExpanded },
                     onRetrySource = controller::retrySource,
+                    onLoadMore = controller::loadMore,
                     onSelectSource = controller::setSourceFilter,
                     onToggleFavorite = favoritesController::toggleFavorite,
                     onOpenMovie = onOpenMovie,
@@ -693,6 +696,7 @@ private fun ColumnScope.SearchBody(
     favoriteKeys: Set<FavoriteKey>,
     onToggleFailures: () -> Unit,
     onRetrySource: (PlaySource) -> Unit,
+    onLoadMore: () -> Unit,
     onSelectSource: (PlaySource?) -> Unit,
     onToggleFavorite: (Favorite) -> Unit,
     onOpenMovie: (MovieOpenTarget) -> Unit,
@@ -821,6 +825,24 @@ private fun ColumnScope.SearchBody(
                                     onToggleFavorite = { onToggleFavorite(favorite) },
                                     onClick = { onOpenMovie(card.openTarget(state.sourceFilter)) },
                                 )
+                            }
+                        }
+                        // 加载更多 footer：可加载 → 通栏按钮；加载中 → 禁用并显示「正在加载…」；
+                        // 到底后不渲染 footer（不显示「没有更多了」）。
+                        if (state.canLoadMore || state.loadingMore) {
+                            item(key = "load-more", span = { GridItemSpan(maxLineSpan) }) {
+                                Button(
+                                    onClick = onLoadMore,
+                                    enabled = !state.searching && !state.loadingMore,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text(
+                                        stringResource(
+                                            if (state.loadingMore) R.string.search_loading_more
+                                            else R.string.search_load_more,
+                                        ),
+                                    )
+                                }
                             }
                         }
                     }

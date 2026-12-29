@@ -4,9 +4,11 @@ import com.github.shirorikka.takanashi.data.config.PlaySource
 import com.github.shirorikka.takanashi.data.search.AggregatedMovie
 import com.github.shirorikka.takanashi.data.search.SearchAggregate
 import com.github.shirorikka.takanashi.data.search.SearchAggregation
+import com.github.shirorikka.takanashi.data.search.SearchMovie
 import com.github.shirorikka.takanashi.data.search.SearchRelevance
 import com.github.shirorikka.takanashi.data.search.SearchRepository
 import com.github.shirorikka.takanashi.data.search.SourceSearchResult
+import com.github.shirorikka.takanashi.data.search.mergeLoadedMovies
 import com.github.shirorikka.takanashi.data.user.InMemoryUserDataStore
 import com.github.shirorikka.takanashi.data.user.SearchHistoryEntry
 import com.github.shirorikka.takanashi.data.user.UserData
@@ -19,6 +21,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -33,6 +36,11 @@ import java.util.concurrent.atomic.AtomicLong
 /** 搜索页 UI 状态。 */
 data class SearchUiState(
     val searching: Boolean = false,
+    /**
+     * 正在「加载更多」中（独立于 [searching]，避免进度条替换卡片网格）；
+     * 全部源加载完成或取消后复位。
+     */
+    val loadingMore: Boolean = false,
     /** 最近一次搜索的聚合快照；null 表示尚未搜索过。 */
     val aggregate: SearchAggregate? = null,
     /** 按播放源过滤：选中的播放源；null 表示全部源。 */
@@ -53,6 +61,10 @@ data class SearchUiState(
      */
     val searchHistory: List<SearchHistoryEntry> = emptyList(),
 ) {
+    /** 当前过滤下是否还有可加载的下一页（底部「加载更多」footer 的出现条件）。 */
+    val canLoadMore: Boolean
+        get() = aggregate?.canLoadMore(sourceFilter) == true
+
     /** 当前失败源（"失败 N"汇总与展开面板的数据源）。 */
     val failedSources: List<SourceSearchResult>
         get() = aggregate?.failedGroups.orEmpty()
@@ -144,6 +156,7 @@ class SearchController(
     val state: StateFlow<SearchUiState> = _state.asStateFlow()
 
     private var searchJob: Job? = null
+    private var loadMoreJob: Job? = null
     private val retryJobs = ConcurrentHashMap<PlaySource, Job>()
     private val persistMutex = Mutex()
 
@@ -225,7 +238,7 @@ class SearchController(
     }
 
     /**
-     * 对当前配置的全部播放源并发搜索 [keyword]；重复搜索取消上一次。
+     * 对当前配置的全部播放源并发搜索 [keyword]；重复搜索取消上一次（含在途加载更多）。
      * 新搜索立即清空过滤与失败/重试状态，并展示"已返回 0/N 源"的进度快照；
      * 精确匹配开关沿用当前用户选择，关键词更新为新查询。
      * 非空关键词即视为有效搜索：立即写入搜索历史（规整去重、重复搜索置顶、最多 20 条）
@@ -240,10 +253,13 @@ class SearchController(
         retryJobs.values.forEach { it.cancel() }
         retryJobs.clear()
         val previous = _state.value
+        loadMoreJob?.cancel()
+        loadMoreJob = null
         val updatedHistory = recordSearch(previous.searchHistory, trimmed, nowMillisProvider())
         searchHistoryTouched = true
         _state.value = previous.copy(
             searching = true,
+            loadingMore = false,
             aggregate = SearchAggregate(
                 groups = emptyList(),
                 completed = 0,
@@ -274,24 +290,105 @@ class SearchController(
     }
 
     /**
-     * 清空当前搜索结果并返回搜索首页：取消在途搜索与单源重试，递增代次使迟到结果失效；
-     * 清除聚合快照（含失败源）、关键词、播放源过滤、重试状态与搜索中标记。
+     * 清空当前搜索结果并返回搜索首页：取消在途搜索、单源重试与加载更多，递增代次使迟到结果失效；
+     * 清除聚合快照（含失败源）、关键词、播放源过滤、重试状态、加载更多与搜索中标记。
      * 保留搜索历史、精确匹配偏好与播放源列表，不触发历史写盘。
      */
     fun clearSearch() {
         searchGeneration.incrementAndGet()
         searchJob?.cancel()
         searchJob = null
+        loadMoreJob?.cancel()
+        loadMoreJob = null
         retryJobs.values.forEach { it.cancel() }
         retryJobs.clear()
         _state.update { state ->
             state.copy(
                 searching = false,
+                loadingMore = false,
                 aggregate = null,
                 sourceFilter = null,
                 retryingSources = emptySet(),
                 keyword = "",
             )
+        }
+    }
+
+    /**
+     * 加载更多：对当前快照中全部可加载的非失败源并发追加下一批页
+     * （每源 [SearchRepository.LOAD_MORE_PAGE_BATCH] 页，总上限 [SearchRepository.LOAD_MORE_MAX_PAGES] 页）。
+     * 选中 [SearchUiState.sourceFilter] 时仍对全部可加载的非失败源 fan-out（保持聚合语义与各源页码对齐），
+     * 是否可点只由 [SearchUiState.canLoadMore]（过滤时只看选中源）决定。
+     *
+     * 每源完成即原位替换该源结果（`movies = mergeLoadedMovies(旧, 增量)`，`loadedPages` 推进到本批末页，
+     * 失败页不重试）；单源意外失败只保留原状态；全部完成或取消后复位 [SearchUiState.loadingMore]。
+     * 忽略：尚未搜索 / 搜索中 / 加载更多中 / 当前过滤下无可加载源。
+     * 新搜索 / [clearSearch] 取消在途加载并递增代次，迟到结果被丢弃。
+     */
+    fun loadMore() {
+        val current = _state.value
+        if (current.searching || current.loadingMore) return
+        if (!current.canLoadMore) return
+        val aggregate = current.aggregate ?: return
+        val keyword = current.keyword
+        if (keyword.isBlank()) return
+        val loadable = aggregate.groups.filter { it.canLoadMore }
+        if (loadable.isEmpty()) return
+        val token = searchGeneration.get()
+        _state.update { it.copy(loadingMore = true) }
+        val job = scope.launch {
+            try {
+                coroutineScope {
+                    loadable.forEach { group ->
+                        launch {
+                            val fromPage = group.loadedPages + 1
+                            val toPage = minOf(
+                                group.loadedPages + SearchRepository.LOAD_MORE_PAGE_BATCH,
+                                group.pageCount,
+                                SearchRepository.LOAD_MORE_MAX_PAGES,
+                            )
+                            val added = try {
+                                repository.loadMore(group.source, keyword, fromPage, toPage)
+                            } catch (cause: CancellationException) {
+                                throw cause
+                            } catch (cause: Exception) {
+                                // 单源意外失败只保留原状态，不影响其他源与失败面板
+                                null
+                            }
+                            if (added != null) {
+                                applyLoadMoreResult(group.source, added, toPage, token)
+                            }
+                        }
+                    }
+                }
+            } finally {
+                _state.update { state ->
+                    if (token != searchGeneration.get()) state
+                    else state.copy(loadingMore = false)
+                }
+            }
+        }
+        loadMoreJob = job
+        job.invokeOnCompletion { if (loadMoreJob === job) loadMoreJob = null }
+    }
+
+    /** 把加载更多增量合并进当前快照的该源条目并原位替换（代次已过期时忽略）。 */
+    private fun applyLoadMoreResult(
+        source: PlaySource,
+        added: List<SearchMovie>,
+        toPage: Int,
+        token: Long,
+    ) {
+        _state.update { state ->
+            if (token != searchGeneration.get()) return@update state
+            val aggregate = state.aggregate ?: return@update state
+            val existing = aggregate.groups.firstOrNull { it.source == source && !it.failed }
+                ?: return@update state
+            val updated = existing.copy(
+                movies = mergeLoadedMovies(existing.movies, added),
+                loadedPages = maxOf(existing.loadedPages, toPage),
+            )
+            state.copy(aggregate = aggregate.withSourceResult(updated))
         }
     }
 

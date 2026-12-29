@@ -55,20 +55,55 @@ class SourceParseException(message: String, cause: Throwable? = null) : Exceptio
  * 单个播放源的搜索结果：成功时有影片列表且 [failureReason] 为 null；
  * 失败时无影片且带原因分类 [SourceFailureReason]。[failed] 由 [failureReason] 推导，
  * 不允许出现"标记失败却没有原因"或"成功却带原因"的不一致状态。
+ *
+ * @param pageCount 第 1 页解析出的 `pagecount`（旧契约回退源为 1，失败源为 0）。
+ * @param loadedPages 已加载到的页码游标：首屏完成后为 `min(pageCount, 3)`（不是 1）；
+ *   每次加载更多推进到本批末页（失败页不重试）。默认值与 [pageCount] 让既有构造点不可再加载。
  */
 data class SourceSearchResult(
     val source: PlaySource,
     val movies: List<SearchMovie>,
     val failureReason: SourceFailureReason? = null,
+    val pageCount: Int = 1,
+    val loadedPages: Int = 1,
 ) {
     /** 该源本次查询失败（超时/HTTP 错误/无法解析/网络错误）。 */
     val failed: Boolean get() = failureReason != null
 
+    /** 该源是否仍可被用户主动「加载更多」（非失败且 `loadedPages < min(pageCount, 10)`）。 */
+    val canLoadMore: Boolean
+        get() = !failed && loadedPages < minOf(pageCount, SearchRepository.LOAD_MORE_MAX_PAGES)
+
     companion object {
-        /** 该源查询失败：无影片并携带失败原因。 */
+        /** 该源查询失败：无影片并携带失败原因；分页游标为 0 / 0。 */
         fun failed(source: PlaySource, reason: SourceFailureReason) =
-            SourceSearchResult(source = source, movies = emptyList(), failureReason = reason)
+            SourceSearchResult(
+                source = source,
+                movies = emptyList(),
+                failureReason = reason,
+                pageCount = 0,
+                loadedPages = 0,
+            )
     }
+}
+
+/**
+ * 把「加载更多」新增的影片合并进已加载列表：按 `vod_id.trim()` 非空的条目去重，
+ * 先到先留（已加载条目优先，不覆盖已加载条目字段）；空 `vod_id` 条目全部保留。
+ * 用于首屏已加载结果与加载更多增量之间的跨批合并（见 `docs/specs/cms-source-handling.md` §1.4）。
+ */
+fun mergeLoadedMovies(
+    existing: List<SearchMovie>,
+    added: List<SearchMovie>,
+): List<SearchMovie> {
+    val seenIds = HashSet<String>()
+    val merged = ArrayList<SearchMovie>(existing.size + added.size)
+    for (movie in existing + added) {
+        val id = movie.vodId.trim()
+        if (id.isNotEmpty() && !seenIds.add(id)) continue
+        merged += movie
+    }
+    return merged
 }
 
 /**
@@ -90,6 +125,17 @@ data class SearchAggregate(
 
     /** 本次查询失败的源结果（用于"失败 N"汇总面板）。 */
     val failedGroups: List<SourceSearchResult> get() = groups.filter { it.failed }
+
+    /**
+     * 是否还有可加载的下一页（底部「加载更多」footer 的出现条件）：
+     * 未过滤 → 任一非失败源仍可加载；选中 [sourceFilter] → 只看选中源是否仍可加载
+     * （加载行为本身仍对全部可加载的非失败源 fan-out）。
+     */
+    fun canLoadMore(sourceFilter: PlaySource? = null): Boolean = groups.any { group ->
+        !group.failed &&
+            (sourceFilter == null || group.source == sourceFilter) &&
+            group.canLoadMore
+    }
 
     /**
      * 用新的单源结果原位替换该源在快照中的条目（单源重试成功后刷新聚合/排序/过滤输入）：

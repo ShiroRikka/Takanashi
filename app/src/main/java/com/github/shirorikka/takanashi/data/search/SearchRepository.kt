@@ -8,6 +8,8 @@ import com.github.shirorikka.takanashi.data.source.HttpStatusException
 import com.github.shirorikka.takanashi.data.source.SourceApi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
@@ -35,13 +37,14 @@ import java.util.concurrent.ConcurrentHashMap
  * - 主契约 `list` 非空即采用（即使条目全被过滤成 0 条），属于成功空结果。
  * - 缓存键 `(规则标识, api, 关键词, 页)`，TTL 10 分钟、容量默认 500，
  *   仅成功页（含成功空结果）写入；安装 / 覆盖更新 / 删除规则时调用 [invalidateRule]。
+ * - 首屏每源自动抓 `1..min(pageCount, [FIRST_SCREEN_MAX_PAGES])` 页；用户主动
+ *   [loadMore] 时每次追加 [LOAD_MORE_PAGE_BATCH] 页，总上限 [LOAD_MORE_MAX_PAGES] 页。
  */
 class SearchRepository(
     private val sourceApi: SourceApi,
     private val timeoutMillis: Long = DEFAULT_TIMEOUT_MILLIS,
     private val cacheTtlMillis: Long = DEFAULT_CACHE_TTL_MILLIS,
     private val nowMillis: () -> Long = System::currentTimeMillis,
-    private val maxPages: Int = DEFAULT_MAX_PAGES,
     private val cacheCapacity: Int = DEFAULT_CACHE_CAPACITY,
 ) {
 
@@ -133,9 +136,18 @@ class SearchRepository(
         }
 
         var currentMovies = firstPage.movies
-        emit(SourceSearchResult(source = source, movies = currentMovies))
+        val pageCount = firstPage.pageCount
+        var loadedPages = 1
+        emit(
+            SourceSearchResult(
+                source = source,
+                movies = currentMovies,
+                pageCount = pageCount,
+                loadedPages = loadedPages,
+            ),
+        )
 
-        val totalPages = minOf(firstPage.pageCount, maxPages.coerceAtLeast(1))
+        val totalPages = minOf(pageCount, FIRST_SCREEN_MAX_PAGES)
         if (!firstPage.paginated || totalPages <= 1) return@flow
 
         val pages = (2..totalPages).toList()
@@ -151,17 +163,47 @@ class SearchRepository(
             val received = mutableMapOf<Int, List<SearchMovie>>()
             repeat(pages.size) {
                 val (page, movies) = updates.receive()
-                if (movies.isNotEmpty()) {
-                    received[page] = movies
-                    val merged = mergePages(firstPage.movies, received)
-                    if (merged != currentMovies) {
-                        currentMovies = merged
-                        emit(SourceSearchResult(source = source, movies = currentMovies))
-                    }
+                if (movies.isNotEmpty()) received[page] = movies
+                val merged = mergePages(firstPage.movies, received)
+                val newLoadedPages = maxOf(loadedPages, page)
+                if (merged != currentMovies || newLoadedPages != loadedPages) {
+                    currentMovies = merged
+                    loadedPages = newLoadedPages
+                    emit(
+                        SourceSearchResult(
+                            source = source,
+                            movies = currentMovies,
+                            pageCount = pageCount,
+                            loadedPages = loadedPages,
+                        ),
+                    )
                 }
             }
             updates.close()
         }
+    }
+
+    /**
+     * 加载更多：抓取 [fromPage]..[toPage] 页（调用方已按 `min(loadedPages + 2, pageCount, 10)` 截断），
+     * 每源最多 [EXTRA_PAGE_CONCURRENCY] 个在途请求，按页码升序合并、批内按非空 `vod_id` 去重。
+     * 沿用页级缓存（已缓存页不重发）与失败忽略（失败页不标源失败、不缓存）；
+     * 不做「整批 0 条即到底」早停。返回本批增量，跨批去重由调用方经 [mergeLoadedMovies] 完成。
+     */
+    suspend fun loadMore(
+        source: PlaySource,
+        keyword: String,
+        fromPage: Int,
+        toPage: Int,
+    ): List<SearchMovie> {
+        val trimmed = keyword.trim()
+        if (trimmed.isEmpty() || fromPage > toPage) return emptyList()
+        val semaphore = Semaphore(EXTRA_PAGE_CONCURRENCY)
+        val byPage = coroutineScope {
+            (fromPage..toPage).map { page ->
+                async { page to loadExtraPageOrNull(source, trimmed, page, semaphore) }
+            }.awaitAll().toMap()
+        }
+        return mergeLoadedMovies(emptyList(), byPage.toSortedMap().values.flatten())
     }
 
     private suspend fun loadFirstPage(source: PlaySource, keyword: String): CachedPage {
@@ -245,20 +287,10 @@ class SearchRepository(
     private fun mergePages(
         firstPage: List<SearchMovie>,
         laterPages: Map<Int, List<SearchMovie>>,
-    ): List<SearchMovie> {
-        val seenIds = HashSet<String>()
-        val merged = ArrayList<SearchMovie>()
-        fun append(movies: List<SearchMovie>) {
-            for (movie in movies) {
-                val id = movie.vodId.trim()
-                if (id.isNotEmpty() && !seenIds.add(id)) continue
-                merged += movie
-            }
-        }
-        append(firstPage)
-        laterPages.toSortedMap().values.forEach(::append)
-        return merged
-    }
+    ): List<SearchMovie> = mergeLoadedMovies(
+        firstPage,
+        laterPages.toSortedMap().values.flatten(),
+    )
 
     private fun cachedPage(key: CacheKey): CachedPage? {
         if (cacheTtlMillis <= 0L) return null
@@ -381,13 +413,21 @@ class SearchRepository(
 
     private val cache = ConcurrentHashMap<CacheKey, CachedPage>()
 
-    private companion object {
-        val json = Json
-        val YEAR_PATTERN = Regex("\\d{4}")
-        const val DEFAULT_TIMEOUT_MILLIS = 8_000L
-        const val DEFAULT_CACHE_TTL_MILLIS = 10 * 60 * 1000L
-        const val DEFAULT_MAX_PAGES = 3
-        const val DEFAULT_CACHE_CAPACITY = 500
-        const val EXTRA_PAGE_CONCURRENCY = 2
+    companion object {
+        /** 首屏每源自动抓取的最大页数（ADR-0005 流量立场，行为不变）。 */
+        const val FIRST_SCREEN_MAX_PAGES = 3
+
+        /** 用户每次点击「加载更多」追加的页数。 */
+        const val LOAD_MORE_PAGE_BATCH = 2
+
+        /** 每源加载更多的总页数上限（`min(pageCount, 10)`）。 */
+        const val LOAD_MORE_MAX_PAGES = 10
+
+        private val json = Json
+        private val YEAR_PATTERN = Regex("\\d{4}")
+        private const val DEFAULT_TIMEOUT_MILLIS = 8_000L
+        private const val DEFAULT_CACHE_TTL_MILLIS = 10 * 60 * 1000L
+        private const val DEFAULT_CACHE_CAPACITY = 500
+        private const val EXTRA_PAGE_CONCURRENCY = 2
     }
 }

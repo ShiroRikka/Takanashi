@@ -13,11 +13,13 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 多页合并与搜索缓存（ADR-0004）：
+ * 多页合并与搜索缓存（ADR-0004 / 地图 #159 / 票 #164）：
  * - 第 1 页立即发射，按 `pagecount` 并发补抓第 2..min(pagecount, 3) 页并按页码合并；
  * - 非空 `vod_id` 跨页去重（保留首次出现），空 `vod_id` 条目不合并；
  * - 后续页失败/超时忽略，不把整源标记失败；旧 `?wd=` 回退页不触发分页；
- * - 成功页结果按 TTL 缓存（跨搜索与重试复用），失败不缓存。
+ * - `SourceSearchResult` 每次发射携带 `pageCount` / `loadedPages`（首屏后 `min(pageCount, 3)`）；
+ * - `loadMore` 只请求本批未加载页，复用页级缓存，批内按页码升序去重并忽略失败页；
+ * - 成功页结果按 TTL 缓存（跳搜索与重试、加载更多复用），失败不缓存。
  */
 class SearchRepositoryPagingAndCacheTest {
 
@@ -58,6 +60,9 @@ class SearchRepositoryPagingAndCacheTest {
 
         assertFalse(final.failed)
         assertNull(final.failureReason)
+        assertEquals(9, final.pageCount)
+        assertEquals(3, final.loadedPages)
+        assertTrue(final.canLoadMore)
         assertEquals(
             listOf("一", "二", "无ID一", "三", "无ID二", "四"),
             final.movies.map { it.title },
@@ -80,6 +85,11 @@ class SearchRepositoryPagingAndCacheTest {
         assertEquals(listOf("一", "二", "无ID一"), movieTitlesOverTime.first())
         assertTrue(movieTitlesOverTime.contains(listOf("一", "二", "无ID一", "四")))
         assertEquals(listOf("一", "二", "无ID一", "三", "无ID二", "四"), movieTitlesOverTime.last())
+        // 每次渐进发射（含第 2–3 页增量）都带上当前 pageCount / loadedPages，首屏后停在 min(9, 3)
+        assertTrue(snapshots.drop(1).all { it.groups.single().pageCount == 9 })
+        assertEquals(1, snapshots.drop(1).first().groups.single().loadedPages)
+        assertEquals(3, snapshots.last().groups.single().loadedPages)
+        assertTrue(snapshots.drop(1).all { it.groups.single().loadedPages in 1..3 })
         // completed 始终统计已返回第 1 页的源数，不因后续页更新增长（首帧为初始进度 0/1）
         assertEquals(0, snapshots.first().completed)
         assertTrue(snapshots.drop(1).all { it.completed == 1 && it.total == 1 })
@@ -98,7 +108,148 @@ class SearchRepositoryPagingAndCacheTest {
 
         assertFalse(group.failed)
         assertEquals(listOf("单片"), group.movies.map { it.title })
+        assertEquals(1, group.pageCount)
+        assertEquals(1, group.loadedPages)
+        assertFalse(group.canLoadMore)
         assertEquals(listOf(pageUrl(sourceA.api, page = 1)), api.fetchedUrls)
+    }
+
+    @Test
+    fun firstScreenLoadedPagesIsMinOfPageCountAndThree() = runTest {
+        val api = ScriptedSourceApi(
+            responses = mapOf(
+                pageUrl(sourceA.api, page = 1) to page(2, entry("一", "1")),
+                pageUrl(sourceA.api, page = 2) to page(2, entry("二", "2")),
+            ),
+        )
+        val repository = SearchRepository(api)
+
+        val group = repository.search(listOf(sourceA), "x").toList().last().groups.single()
+
+        assertEquals(2, group.pageCount)
+        assertEquals(2, group.loadedPages)
+        assertFalse(group.canLoadMore)
+        assertEquals(setOf(pageUrl(sourceA.api, page = 1), pageUrl(sourceA.api, page = 2)), api.fetchedUrls.toSet())
+    }
+
+    @Test
+    fun loadMoreFetchesOnlyRequestedPagesInPageOrderAndDeduplicatesWithinBatch() = runTest {
+        val p4 = pageUrl(sourceA.api, page = 4)
+        val p5 = pageUrl(sourceA.api, page = 5)
+        val api = ScriptedSourceApi(
+            responses = mapOf(
+                p4 to page(9, entry("四", "4"), entry("无ID四", "")),
+                p5 to page(9, entry("四重复", "4"), entry("五", "5"), entry("无ID五", "")),
+            ),
+            // 第 5 页先返回，合并仍按页码升序（第 4 页条目优先）
+            delaysMillis = mapOf(
+                p4 to 1_000L,
+                p5 to 100L,
+            ),
+        )
+        val repository = SearchRepository(api)
+
+        val added = repository.loadMore(sourceA, "x", fromPage = 4, toPage = 5)
+
+        assertEquals(listOf("四", "无ID四", "五", "无ID五"), added.map { it.title })
+        assertEquals(setOf(p4, p5), api.fetchedUrls.toSet())
+        assertEquals(2, api.fetchedUrls.size)
+    }
+
+    @Test
+    fun loadMoreReusesPageCacheWithoutReRequestingCachedPages() = runTest {
+        val responses = mapOf(
+            pageUrl(sourceA.api, "x", page = 1) to page(5, entry("一", "1")),
+            pageUrl(sourceA.api, "x", page = 2) to page(5, entry("二", "2")),
+            pageUrl(sourceA.api, "x", page = 3) to page(5, entry("三", "3")),
+            pageUrl(sourceA.api, "x", page = 4) to page(5, entry("四", "4")),
+            pageUrl(sourceA.api, "x", page = 5) to page(5, entry("五", "5")),
+        )
+        var calls = 0
+        val countingApi = object : SourceApi {
+            override suspend fun fetch(url: String): String {
+                calls++
+                return responses[url] ?: throw IllegalStateException("unexpected url $url")
+            }
+        }
+        val repository = SearchRepository(countingApi)
+
+        val firstScreen = repository.search(listOf(sourceA), "x").toList().last().groups.single()
+        assertEquals(3, firstScreen.loadedPages)
+        assertEquals(3, calls) // 首屏已抓并缓存第 1–3 页
+
+        // 请求已缓存的第 2–3 页（加载更多区间包含已缓存页）：不重发请求
+        val cached = repository.loadMore(sourceA, "x", fromPage = 2, toPage = 3)
+        assertEquals(listOf("二", "三"), cached.map { it.title })
+        assertEquals(3, calls)
+
+        // 未加载的第 4–5 页才发请求；再次加载同一批命中缓存不重发
+        val added = repository.loadMore(sourceA, "x", fromPage = 4, toPage = 5)
+        assertEquals(listOf("四", "五"), added.map { it.title })
+        assertEquals(5, calls)
+        val cachedAgain = repository.loadMore(sourceA, "x", fromPage = 4, toPage = 5)
+        assertEquals(listOf("四", "五"), cachedAgain.map { it.title })
+        assertEquals(5, calls)
+    }
+
+    @Test
+    fun loadMoreIgnoresFailedPageWithoutMarkingSourceFailedAndDoesNotCacheFailure() = runTest {
+        val p4 = pageUrl(sourceA.api, page = 4)
+        val p5 = pageUrl(sourceA.api, page = 5)
+        var p4Calls = 0
+        val api = object : SourceApi {
+            override suspend fun fetch(url: String): String = when (url) {
+                p4 -> {
+                    p4Calls++
+                    throw HttpStatusException(503, url)
+                }
+                p5 -> page(9, entry("五", "5"))
+                else -> throw IllegalStateException("unexpected url $url")
+            }
+        }
+        val repository = SearchRepository(api)
+
+        val added = repository.loadMore(sourceA, "x", fromPage = 4, toPage = 5)
+
+        // 本批失败页忽略，仅保留成功页内容
+        assertEquals(listOf("五"), added.map { it.title })
+        assertEquals(1, p4Calls)
+        // 失败页不缓存：再次请求同一页仍会真实发请求
+        assertTrue(repository.loadMore(sourceA, "x", fromPage = 4, toPage = 4).isEmpty())
+        assertEquals(2, p4Calls)
+    }
+
+    @Test
+    fun loadMoreStopsAtTenPagesCap() = runTest {
+        val responses = (1..10).associate { pg ->
+            pageUrl(sourceA.api, page = pg) to page(20, entry("第${pg}页", "$pg"))
+        }
+        val api = ScriptedSourceApi(responses = responses)
+        val repository = SearchRepository(api)
+
+        var group = repository.search(listOf(sourceA), "x").toList().last().groups.single()
+        assertEquals(20, group.pageCount)
+        assertEquals(3, group.loadedPages)
+        assertTrue(group.canLoadMore)
+
+        var batches = 0
+        while (group.canLoadMore) {
+            val from = group.loadedPages + 1
+            val to = minOf(from + SearchRepository.LOAD_MORE_PAGE_BATCH - 1, group.pageCount, SearchRepository.LOAD_MORE_MAX_PAGES)
+            val added = repository.loadMore(sourceA, "x", from, to)
+            group = group.copy(
+                movies = mergeLoadedMovies(group.movies, added),
+                loadedPages = to,
+            )
+            batches++
+        }
+
+        // 首屏 3 页后四批：4–5、6–7、8–9、10
+        assertEquals(4, batches)
+        assertEquals(10, group.loadedPages)
+        assertFalse(group.canLoadMore)
+        assertEquals(10, api.fetchedUrls.size)
+        assertTrue(api.fetchedUrls.none { it.contains("pg=11") })
     }
 
     @Test
@@ -124,6 +275,9 @@ class SearchRepositoryPagingAndCacheTest {
         assertNull(group.failureReason)
         // 第 2 页 HTTP 失败被忽略，保留第 1、3 页结果
         assertEquals(listOf("一", "三"), group.movies.map { it.title })
+        // 失败页不重试：首屏游标仍推进到本批末页 min(3, 3)
+        assertEquals(3, group.pageCount)
+        assertEquals(3, group.loadedPages)
     }
 
     @Test
@@ -164,6 +318,10 @@ class SearchRepositoryPagingAndCacheTest {
 
         assertFalse(group.failed)
         assertEquals(listOf("旧契约影片"), group.movies.map { it.title })
+        // 旧契约回退源不分页：pageCount = 1 / loadedPages = 1，不可加载更多
+        assertEquals(1, group.pageCount)
+        assertEquals(1, group.loadedPages)
+        assertFalse(group.canLoadMore)
         // 仅第 1 页主请求 + 旧契约回退，不请求 pg=2
         assertEquals(
             listOf(pageUrl(sourceA.api, page = 1), legacyUrl(sourceA.api)),

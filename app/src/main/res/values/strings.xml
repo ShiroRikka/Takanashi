@@ -78,6 +78,8 @@
     <string name="search_no_results">未找到相关影片</string>
     <string name="search_no_sources">没有可用播放源，请先添加并启用规则</string>
     <string name="search_all_failed">全部播放源查询失败，可展开“失败”列表查看原因并重试单个源</string>
+    <string name="search_load_more">加载更多</string>
+    <string name="search_loading_more">正在加载…</string>
     <string name="search_failed_count">失败 %1$d</string>
     <string name="search_empty_result_sources">返回 0 条结果的源：%1$s</string>
     <string name="search_unplayable_sources">无法播放的源（仅返回网页播放页线路）：%1$s</string>
