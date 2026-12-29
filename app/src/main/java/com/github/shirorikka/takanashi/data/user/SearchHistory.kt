@@ -19,14 +19,16 @@ data class SearchHistoryEntry(
 const val SEARCH_HISTORY_LIMIT: Int = 20
 
 /**
- * 搜索历史的关键词规整键：沿用聚合搜索的片名规整规则
- * （全角转半角、去首尾空白并合并连续空白、ASCII 拉丁字母统一小写），
- * 用于去重、置顶与移除时的等价判断。
+ * 搜索历史的关键词规整键：沿用聚合搜索的 **规整片名** 规则（见
+ * `docs/specs/cms-source-handling.md` §1.7：全角转半角、ASCII 字母小写、
+ * 删除全部空白与显式标点闭集），用于去重、置顶与移除时的等价判断。
+ * 纯标点/纯空白关键词规整为空串，[recordSearch] 与 [removeSearchKeyword] 均忽略。
  */
 fun normalizeSearchKeyword(keyword: String): String = SearchAggregation.normalizeTitle(keyword)
 
 /**
- * 记录一次有效搜索：关键词去首尾空白；空白关键词忽略（原样返回 [history]）。
+ * 记录一次有效搜索：关键词去首尾空白；规整后为空（空白或纯标点）的关键词忽略
+ * （原样返回 [history]）。
  * 已存在相同规整键的旧条目被移除，新条目使用最新输入的写法与 [nowMillis] 排到最前；
  * 结果最多保留 [SEARCH_HISTORY_LIMIT] 条。
  */
@@ -43,7 +45,7 @@ fun recordSearch(
         .take(SEARCH_HISTORY_LIMIT)
 }
 
-/** 移除单条搜索历史：按规整键匹配（大小写/全半角/空白差异均可命中）。 */
+/** 移除单条搜索历史：按规整键匹配（大小写/全半角/空白/标点差异均可命中）。 */
 fun removeSearchKeyword(
     history: List<SearchHistoryEntry>,
     keyword: String,
@@ -57,7 +59,7 @@ fun removeSearchKeyword(
 fun clearSearchHistory(): List<SearchHistoryEntry> = emptyList()
 
 /**
- * 清洗持久化/传入的搜索历史：去除空白条目，按规整键去重保留首次出现的条目
+ * 清洗持久化/传入的搜索历史：去除规整后为空的条目，按规整键去重保留首次出现的条目
  * （保留原写法、仅去首尾空白），并截断到 [SEARCH_HISTORY_LIMIT] 条。
  */
 fun sanitizeSearchHistory(history: List<SearchHistoryEntry>): List<SearchHistoryEntry> {

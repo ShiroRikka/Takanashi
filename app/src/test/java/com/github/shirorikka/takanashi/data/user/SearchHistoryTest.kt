@@ -6,8 +6,9 @@ import org.junit.Test
 
 /**
  * 搜索历史纯函数契约（issue #28）：
- * - 记录时去首尾空白并忽略空白关键词，新搜索排在最前；
- * - 按规整关键词（全角转半角、合并空白、拉丁字母小写）去重：重复搜索移到最前、
+ * - 记录时去首尾空白并忽略空白/纯标点关键词，新搜索排在最前；
+ * - 按规整关键词（见 `GLOSSARY.md`「规整片名」：全角转半角、ASCII 小写、
+ *   删全部空白与显式标点闭集）去重：重复搜索移到最前、
  *   展示用户最新输入的写法与时间；
  * - 最多保留 20 条；
  * - 按规整关键词移除单条、清空全部；读取损坏数据时清洗空白/重复/超限条目。
@@ -58,10 +59,30 @@ class SearchHistoryTest {
         val afterFullWidth = recordSearch(afterCase, "ＡＢＣ", 20L)
         assertEquals(listOf("ＡＢＣ", "其他影片", "a b"), keys(afterFullWidth))
 
-        // 连续空白不同：同样去重（"a  b" 规整为 "a b"）
+        // 空白与标点差异：同样去重（"a  b" / "a b" 规整为 "ab"）
         val afterWhitespace = recordSearch(afterFullWidth, "  a   b  ", 30L)
         assertEquals(listOf("a   b", "ＡＢＣ", "其他影片"), keys(afterWhitespace))
         assertEquals(3, afterWhitespace.size)
+    }
+
+    @Test
+    fun purePunctuationKeywordsAreIgnoredAndPunctuationVariantsDedupe() {
+        val existing = listOf(SearchHistoryEntry("Re:Zero", 1L))
+        // 规整为空的关键词不入历史
+        assertEquals(existing, recordSearch(existing, "？！", 2L))
+        assertEquals(existing, recordSearch(existing, " - - ", 3L))
+        assertEquals(emptyList<SearchHistoryEntry>(), recordSearch(emptyList(), "？！", 1L))
+        // 标点/空白差异不同写法共用同一规整键
+        assertEquals(listOf("ReZero"), keys(recordSearch(existing, "ReZero", 4L)))
+        assertEquals(
+            listOf("其他影片"),
+            keys(removeSearchKeyword(listOf(SearchHistoryEntry("Re:Zero", 1L), SearchHistoryEntry("其他影片", 2L)), "re zero")),
+        )
+        // "a b" 与 "ab" 视为同一关键词（§1.7）
+        assertEquals(
+            listOf("ab"),
+            keys(recordSearch(listOf(SearchHistoryEntry("a b", 1L)), "ab", 2L)),
+        )
     }
 
     @Test

@@ -8,9 +8,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 跨源聚合（issue #22）纯函数测试：聚合键规整（去首尾空白、合并空白、全角转半角、
- * 拉丁字母大小写统一）、缺失年份只按片名、多源合并字段与最大集数、默认源选择
- * （含并列按配置顺序）、按源过滤与点击目标。
+ * 跨源聚合（issue #22）纯函数测试：聚合键规整（见 `docs/specs/cms-source-handling.md` §1.7
+ * 与 `GLOSSARY.md`「规整片名」：全角转半角、ASCII 小写、删全部空白与显式标点闭集）、
+ * 缺失年份只按片名、多源合并字段与最大集数、默认源选择（含并列按配置顺序）、
+ * 按源过滤与点击目标。
  */
 class SearchAggregationTest {
 
@@ -39,15 +40,140 @@ class SearchAggregationTest {
     private fun ok(source: PlaySource, vararg movies: SearchMovie) =
         SourceSearchResult(source = source, movies = movies.toList())
 
+    /** 必须合并（`docs/specs/cms-source-handling.md` §1.7 表 1，14 组）。 */
+    private val mustMergeGroups: List<Pair<List<String>, String>> = listOf(
+        listOf("进击的巨人·最终季", "进击的巨人 最终季", "进击的巨人：最终季", "进击的巨人最终季") to "进击的巨人最终季",
+        listOf("「凡人」修仙传", "（凡人）修仙传", "《凡人》修仙传", "凡人修仙传") to "凡人修仙传",
+        listOf("Spider Man", "Spider-Man", "SpiderMan", "ＳＰＩＤＥＲ－ＭＡＮ") to "spiderman",
+        listOf("谍影 重启", "谍影重启") to "谍影重启",
+        listOf("Re:Zero", "ReZero", "Re：Zero") to "rezero",
+        listOf("Dr. STONE", "Dr.STONE", "Ｄｒ．ＳＴＯＮＥ") to "drstone",
+        listOf("流浪地球 2", "流浪地球2") to "流浪地球2",
+        listOf("A & B", "A&B") to "a&b",
+        listOf("1／2", "1/2") to "1/2",
+        listOf("Movie （２０２４）") to "movie2024",
+        listOf("  ＡＢＣ　１２３  ") to "abc123",
+        listOf("  电影   名  ") to "电影名",
+        listOf("Pokémon") to "pokémon",
+        listOf("第1季", "第 1 季") to "第1季",
+    )
+
+    /** 必须不合并（§1.7 表 2，12 组）：同组两侧规整结果不同。 */
+    private val mustNotMergeGroups: List<Pair<List<String>, List<String>>> = listOf(
+        listOf("流浪地球", "流浪地球2") to listOf("流浪地球", "流浪地球2"),
+        listOf("1/2", "12") to listOf("1/2", "12"),
+        listOf("A&B", "AB") to listOf("a&b", "ab"),
+        listOf("C#", "C") to listOf("c#", "c"),
+        listOf("100%", "100") to listOf("100%", "100"),
+        listOf("x+y", "xy") to listOf("x+y", "xy"),
+        listOf("Don't", "Dont") to listOf("don't", "dont"),
+        listOf("进击的巨人", "进击的巨人最终季") to listOf("进击的巨人", "进击的巨人最终季"),
+        listOf("名侦探柯南", "名侦探柯南 剧场版") to listOf("名侦探柯南", "名侦探柯南剧场版"),
+        listOf("第2季", "Season 2") to listOf("第2季", "season2"),
+        listOf("第2季", "第二季") to listOf("第2季", "第二季"),
+        listOf("龙珠", "龍珠") to listOf("龙珠", "龍珠"),
+        listOf("某片 国语", "某片 粤语") to listOf("某片国语", "某片粤语"),
+    )
+
     @Test
-    fun normalizeTitleTrimsCollapsesWhitespaceConvertsFullWidthAndLowercasesLatin() {
-        assertEquals("电影 名", SearchAggregation.normalizeTitle("  电影   名  "))
-        assertEquals("电影 名", SearchAggregation.normalizeTitle("电影\u3000\u3000名"))
-        assertEquals("abc 123", SearchAggregation.normalizeTitle("  ＡＢＣ　１２３  "))
-        assertEquals("movie (2024)", SearchAggregation.normalizeTitle("Movie （２０２４）"))
-        assertEquals("凡人修仙传", SearchAggregation.normalizeTitle("凡人修仙传"))
-        // 非拉丁字母（如带重音符号）不做大小写折叠，只统一 ASCII 拉丁字母
+    fun normalizeTitleFollowsSpecStepOrderAndKeepsUnlistedSymbols() {
+        // 四步：全角转半角 → ASCII 小写 → 删全部空白 → 删显式标点闭集
+        assertEquals("进击的巨人最终季", SearchAggregation.normalizeTitle("进击的巨人·最终季"))
+        assertEquals("电影名", SearchAggregation.normalizeTitle("  电影   名  "))
+        assertEquals("电影名", SearchAggregation.normalizeTitle("电影\u3000\u3000名"))
+        assertEquals("abc123", SearchAggregation.normalizeTitle("  ＡＢＣ　１２３  "))
+        assertEquals("movie2024", SearchAggregation.normalizeTitle("Movie （２０２４）"))
         assertEquals("pokémon", SearchAggregation.normalizeTitle("Pokémon"))
+        // 未列入的符号 / + & # % * ' " … 一律保留，不按 Unicode 标点类别通杀
+        assertEquals("1/2", SearchAggregation.normalizeTitle("1／2"))
+        assertEquals("a&b", SearchAggregation.normalizeTitle("A & B"))
+        assertEquals("c#", SearchAggregation.normalizeTitle("C#"))
+        assertEquals("100%", SearchAggregation.normalizeTitle("100%"))
+        assertEquals("x+y", SearchAggregation.normalizeTitle("x+y"))
+        assertEquals("don't", SearchAggregation.normalizeTitle("Don't"))
+        assertEquals("等…", SearchAggregation.normalizeTitle("等 …"))
+        // 全角标点与中文标点（toHalfWidth 不转换的那些）按原字符删
+        assertEquals("凡人修仙传", SearchAggregation.normalizeTitle("「凡人」修仙传"))
+        assertEquals("凡人修仙传", SearchAggregation.normalizeTitle("《凡人》修仙传"))
+        assertEquals("abc", SearchAggregation.normalizeTitle("a—b–c"))
+        // 纯空白/纯标点标题规整为空串
+        assertEquals("", SearchAggregation.normalizeTitle("？！"))
+        assertEquals("", SearchAggregation.normalizeTitle("  \t\n "))
+    }
+
+    @Test
+    fun mustMergeTableGroupsNormalizeToSameResultAndAggregateIntoSingleCard() {
+        mustMergeGroups.forEach { (inputs, expected) ->
+            inputs.forEach { input ->
+                assertEquals("input=$input", expected, SearchAggregation.normalizeTitle(input))
+            }
+            // 同一年份时聚成一张卡片（不同源给出不同写法）
+            val groups = inputs.mapIndexed { index, input ->
+                val source = PlaySource(
+                    ruleId = "https://s$index.example/api.php/provide/vod",
+                    name = "源$index",
+                    api = "https://s$index.example/api.php/provide/vod",
+                )
+                ok(source, movie(title = input, year = "2024", vodId = "id-$index"))
+            }
+            val cards = SearchAggregation.aggregate(groups, groups.map { it.source })
+            assertEquals("inputs=$inputs", 1, cards.size)
+            assertEquals("inputs=$inputs", inputs.size, cards.single().sourceCount)
+        }
+    }
+
+    @Test
+    fun mustNotMergeTableGroupsStayDistinctAndNeverShareACard() {
+        mustNotMergeGroups.forEach { (inputs, expected) ->
+            inputs.forEachIndexed { index, input ->
+                assertEquals("input=$input", expected[index], SearchAggregation.normalizeTitle(input))
+            }
+            val groups = inputs.mapIndexed { index, input ->
+                val source = PlaySource(
+                    ruleId = "https://n$index.example/api.php/provide/vod",
+                    name = "源$index",
+                    api = "https://n$index.example/api.php/provide/vod",
+                )
+                ok(source, movie(title = input, year = "2024", vodId = "id-$index"))
+            }
+            val cards = SearchAggregation.aggregate(groups, groups.map { it.source })
+            assertEquals("inputs=$inputs", 2, cards.size)
+            cards.forEach { card -> assertEquals(1, card.sourceCount) }
+            assertNotEquals(
+                SearchAggregation.aggregationKey(inputs[0], "2024"),
+                SearchAggregation.aggregationKey(inputs[1], "2024"),
+            )
+        }
+    }
+
+    @Test
+    fun knownAcceptableCollisionsAreLockedIn() {
+        assertEquals(SearchAggregation.normalizeTitle("A1"), SearchAggregation.normalizeTitle("A-1"))
+        assertEquals("a1", SearchAggregation.normalizeTitle("A-1"))
+        assertEquals(SearchAggregation.normalizeTitle("xy"), SearchAggregation.normalizeTitle("x_y"))
+        assertEquals("xy", SearchAggregation.normalizeTitle("x_y"))
+        assertEquals(SearchAggregation.normalizeTitle("12"), SearchAggregation.normalizeTitle("1 2"))
+        assertEquals("12", SearchAggregation.normalizeTitle("1 2"))
+    }
+
+    @Test
+    fun keyLevelSamplesKeepYearInKeyAndDropEmptyNormalizedTitles() {
+        // 同规整片名 + 不同年份 → 不同聚合键
+        assertNotEquals(
+            SearchAggregation.aggregationKey("影片", "2024"),
+            SearchAggregation.aggregationKey("影片", "2025"),
+        )
+        // 纯标点片名 → 规整为空 → 聚合直接丢弃该条目（不参与任何卡片）
+        val cards = SearchAggregation.aggregate(
+            groups = listOf(
+                ok(sourceA, movie(title = "？！", year = "2024", vodId = "a1")),
+                ok(sourceB, movie(title = "影片", year = "2024", vodId = "b1")),
+            ),
+            sourceOrder = configuredOrder,
+        )
+        assertEquals(1, cards.size)
+        assertEquals("影片", cards.single().title)
+        assertEquals(1, cards.single().sourceCount)
     }
 
     @Test

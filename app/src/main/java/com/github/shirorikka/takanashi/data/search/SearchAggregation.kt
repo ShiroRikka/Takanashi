@@ -131,25 +131,43 @@ data class AggregatedMovie(
  * 跨源聚合的纯函数层（issue #22）：把各播放源返回的影片按「规整片名 + 年份」
  * 合并成一张张聚合卡片（见 GLOSSARY.md「搜索结果」「影片」）。
  *
- * 规整规则：全角 ASCII 字符与全角空格转半角；去首尾空白并把连续空白合并为单个
- * 半角空格；ASCII 拉丁字母统一为小写（中文等非拉丁字符保持原样）。
+ * 规整规则（见 `docs/specs/cms-source-handling.md` §1.7、`GLOSSARY.md`「规整片名」）：
+ * 全角 ASCII 字符与全角空格转半角；ASCII 字母统一为小写（中文等非 ASCII 字符保持原样）；
+ * 删除全部空白；删除显式标点闭集 [REMOVED_PUNCTUATION]（保留 `/ + & # % * ' " …`）；
+ * 不归一季名、不做繁简转换、不剥「剧场版」与音轨后缀。
+ * 规整结果只用于匹配（聚合键、评分、精确匹配、搜索历史去重），展示仍用原始 `title`。
  */
 object SearchAggregation {
 
-    private val WHITESPACE = Regex("\\s+")
+    /**
+     * 规整片名要删除的显式标点闭集（`docs/specs/cms-source-handling.md` §1.7）：
+     * - 半角 `. , : ; ! ? - _ ( ) ~`（全角形式先经 [toHalfWidth] 转成这些半角字符）；
+     * - 中文/全角标点 `· ・ 、 。 「 」 『 』 《 》 〈 〉 【 】 〔 〕 — –`（[toHalfWidth] 不转换，按原字符删）。
+     *
+     * 为什么这些标点可以删：采集站对同一部片的分隔符、引号、破折号写法不统一
+     * （`Spider-Man` / `Spider Man`、`Re:Zero` / `Re：Zero`、`「凡人」修仙传` / `凡人修仙传`），
+     * 删掉才能把同一部片聚成一张卡。未列入的 `/ + & # % * ' " …` 一律保留，因为它们
+     * 参与片名语义（`1/2` 与 `12`、`A&B` 与 `AB`、`C#` 与 `C`、`Don't` 与 `Dont` 不得合并）；
+     * 不按 Unicode 标点类别通杀。
+     */
+    private val REMOVED_PUNCTUATION = Regex("[.,:;!?\\-_()~·・、。「」『』《》〈〉【】〔〕—–]")
 
     /**
-     * 规整片名：全角转半角 → 去首尾空白/合并空白 → 拉丁字母小写。
-     * 例：`"  ＡＢＣ　１２３  "` → `"abc 123"`。
+     * 规整片名：全角 ASCII/全角空格转半角 → ASCII 字母小写 → 删除全部空白
+     * → 删除 [REMOVED_PUNCTUATION] 显式标点。
+     * 例：`"  ＡＢＣ　１２３  "` → `"abc123"`；`"Movie （２０２４）"` → `"movie2024"`。
      */
     fun normalizeTitle(title: String): String {
         val halfWidth = buildString(title.length) {
             title.forEach { ch -> append(toHalfWidth(ch)) }
         }
-        val collapsed = halfWidth.trim().replace(WHITESPACE, " ")
-        return buildString(collapsed.length) {
-            collapsed.forEach { ch -> append(if (ch in 'A'..'Z') ch + ('a' - 'A') else ch) }
+        val lowercased = buildString(halfWidth.length) {
+            halfWidth.forEach { ch -> append(if (ch in 'A'..'Z') ch + ('a' - 'A') else ch) }
         }
+        val withoutWhitespace = buildString(lowercased.length) {
+            lowercased.forEach { ch -> if (!ch.isWhitespace()) append(ch) }
+        }
+        return REMOVED_PUNCTUATION.replace(withoutWhitespace, "")
     }
 
     /** 规整年份：全角转半角并去空白；空白视为缺失（null）。 */

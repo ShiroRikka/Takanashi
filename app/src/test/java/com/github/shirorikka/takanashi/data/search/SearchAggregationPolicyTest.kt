@@ -104,4 +104,80 @@ class SearchAggregationPolicyTest {
             ).isEmpty(),
         )
     }
+
+    @Test
+    fun exactMatchUsesEnhancedTitleNormalization() {
+        val a = source("a")
+        val card = AggregatedMovie(
+            key = "k",
+            title = "Spider-Man",
+            posterUrl = null,
+            year = null,
+            remarks = null,
+            episodeCount = 1,
+            sources = listOf(AggregatedSource(a, movie("Spider-Man", vodId = "a1"))),
+        )
+        // 规整后 "spiderman"：连字符/大小写/全角差异不再影响匹配
+        assertEquals(
+            listOf(card),
+            SearchRelevance.sortAndFilter(listOf(card), query = "spider man", exactMatch = true, currentYear = 2026),
+        )
+        assertEquals(
+            listOf(card),
+            SearchRelevance.sortAndFilter(listOf(card), query = "ＳＰＩＤＥＲ－ＭＡＮ", exactMatch = true, currentYear = 2026),
+        )
+        assertTrue(
+            SearchRelevance.sortAndFilter(listOf(card), query = "1/2", exactMatch = true, currentYear = 2026).isEmpty(),
+        )
+    }
+
+    @Test
+    fun blankOrPurePunctuationQueryKeepsAllCardsWhenExactMatchIsOn() {
+        val a = source("a")
+        val card = AggregatedMovie(
+            key = "k",
+            title = "无关影片",
+            posterUrl = null,
+            year = null,
+            remarks = null,
+            episodeCount = 1,
+            sources = listOf(AggregatedSource(a, movie("无关影片", vodId = "a1"))),
+        )
+        for (query in listOf("", "  ", "？！", "--")) {
+            assertEquals(
+                "query=$query",
+                listOf(card),
+                SearchRelevance.sortAndFilter(listOf(card), query = query, exactMatch = true, currentYear = 2026),
+            )
+        }
+    }
+
+    @Test
+    fun purePunctuationTitlesAreDroppedFromAggregation() {
+        val a = source("a"); val b = source("b")
+        val cards = SearchAggregation.aggregate(
+            listOf(
+                SourceSearchResult(a, listOf(movie("？！", vodId = "a1"), movie("--", vodId = "a2"))),
+                SourceSearchResult(b, listOf(movie("影片", vodId = "b1"))),
+            ),
+            sourceOrder = listOf(a, b),
+        )
+        assertEquals(listOf("影片"), cards.map { it.title })
+        assertEquals(1, cards.single().sourceCount)
+    }
+
+    @Test
+    fun aggregatedCardDisplayTitleStaysOriginalTrimmedNotNormalized() {
+        val a = source("a"); val b = source("b")
+        val card = SearchAggregation.aggregate(
+            listOf(
+                SourceSearchResult(a, listOf(SearchMovie("  Spider-Man  ", null, vodId = "a1", episodeCount = 1))),
+                SourceSearchResult(b, listOf(SearchMovie("Spider Man", null, vodId = "b1", episodeCount = 1))),
+            ),
+            sourceOrder = listOf(a, b),
+        ).single()
+        assertEquals(2, card.sourceCount)
+        // 展示仍用原文（去首尾空白），不展示规整结果
+        assertEquals("Spider-Man", card.title)
+    }
 }

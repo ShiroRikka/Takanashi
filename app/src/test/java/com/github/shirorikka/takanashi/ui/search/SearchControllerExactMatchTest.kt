@@ -70,7 +70,7 @@ class SearchControllerExactMatchTest {
         assertEquals("凡人修仙传", state.keyword)
         // 聚合结果本身不受精确匹配影响（仍含全部 3 张卡片）
         assertEquals(3, state.aggregatedMovies.size)
-        // 默认精确匹配：只保留规整标题包含规整查询的卡片，并按相关性排序
+        // 默认精确匹配：只保留规整片名包含规整查询的卡片，并按相关性排序
         assertEquals(listOf("凡人修仙传", "新凡人修仙传"), state.visibleMovies.map { it.title })
     }
 

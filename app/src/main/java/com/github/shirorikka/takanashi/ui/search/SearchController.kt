@@ -43,7 +43,7 @@ data class SearchUiState(
     val sources: List<PlaySource> = emptyList(),
     /** 最近一次搜索的关键词（去首尾空白）；尚未搜索时为空串。用于相关性评分与精确匹配过滤。 */
     val keyword: String = "",
-    /** 精确匹配开关（issue #23）：开启时 [visibleMovies] 只保留规整标题包含规整查询的卡片；默认开启。 */
+    /** 精确匹配开关（issue #23）：开启时 [visibleMovies] 只保留规整片名包含规整查询的卡片；默认开启。 */
     val exactMatchEnabled: Boolean = UserData.DEFAULT_EXACT_MATCH_ENABLED,
     /** 本次搜索用于“近 N 年”加分的基准年份。 */
     val currentYear: Int = Year.now().value,
@@ -109,8 +109,8 @@ data class SearchUiState(
 
     /**
      * 实际展示的卡片（issue #23）：在 [aggregatedMovies] 基础上按 [keyword] 与
-     * [currentYear] 做相关性评分排序（分数降序 → 年份降序 → 规整标题升序，稳定排序），
-     * 并在 [exactMatchEnabled] 开启时只保留规整标题包含规整查询的条目。
+     * [currentYear] 做相关性评分排序（分数降序 → 年份降序 → 规整片名升序，稳定排序），
+     * 并在 [exactMatchEnabled] 开启时只保留规整片名包含规整查询的条目。
      */
     val visibleMovies: List<AggregatedMovie>
         get() = SearchRelevance.sortAndFilter(

@@ -6,7 +6,8 @@ import org.junit.Test
 
 /**
  * 相关性评分（issue #23）纯函数测试：
- * 规整片名/查询后 完全匹配 100 / 前缀匹配 80 / 包含 60 / 编辑距离相似度 20–40；
+ * 规整片名/查询（§1.7：全角转半角、ASCII 小写、删全部空白与显式标点闭集）后
+ * 完全匹配 100 / 前缀匹配 80 / 包含 60 / 编辑距离相似度 20–40；
  * 年份近 5 年 +10、近 10 年 +5、近 20 年 +2（取最高一档、不叠加）。
  */
 class SearchRelevanceTest {
@@ -22,11 +23,17 @@ class SearchRelevanceTest {
 
     @Test
     fun scoreNormalizesTitleAndQueryBeforeMatching() {
-        // 首尾空白、连续空白、全角转半角、拉丁字母大小写折叠后命中完全匹配
+        // 全角转半角、ASCII 字母小写、删空白/显式标点后命中完全匹配
         assertEquals(100, SearchRelevance.score("  ＡＢＣ　Movie  ", null, "abc movie", 2026))
         assertEquals(100, SearchRelevance.score("Movie (2024)", null, "ＭＯＶＩＥ （２０２４）", 2026))
+        assertEquals(100, SearchRelevance.score("Spider-Man", null, "spider man", 2026))
+        assertEquals(100, SearchRelevance.score("Re:Zero", null, "Ｒｅ：ＺＥＲＯ", 2026))
         assertEquals(80, SearchRelevance.score("The Matrix", null, "the mat", 2026))
         assertEquals(60, SearchRelevance.score("影片 ＡＢＣ", null, "abc", 2026))
+        // 保留符号参与匹配："1/2" 不因规整变成 "12"
+        assertEquals(80, SearchRelevance.score("1/2", null, "1", 2026))
+        // "12" vs "1/2"：编辑距离 1 / 最长 3，相似度 2/3 → 20 + round(20 * 2/3) = 33
+        assertEquals(33, SearchRelevance.score("12", null, "1/2", 2026))
     }
 
     @Test

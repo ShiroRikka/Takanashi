@@ -6,8 +6,9 @@ import kotlin.math.roundToInt
 /**
  * 相关性评分纯函数层（issue #23）。
  *
- * 片名与查询先经 [SearchAggregation.normalizeTitle] 规整（去首尾空白、合并空白、
- * 全角转半角、ASCII 拉丁字母小写），再按以下规则得到基础分：
+ * 片名与查询先经 [SearchAggregation.normalizeTitle] 规整为 **规整片名**（全角转半角、
+ * ASCII 字母小写、删除全部空白与显式标点闭集，见 `docs/specs/cms-source-handling.md` §1.7），
+ * 再按以下规则得到基础分：
  * - 完全匹配（规整片名 == 规整查询）：[SCORE_EXACT_MATCH]（100）；
  * - 前缀匹配（规整片名以规整查询开头）：[SCORE_PREFIX_MATCH]（80）；
  * - 包含匹配（规整片名包含规整查询）：[SCORE_CONTAINS_MATCH]（60）；
