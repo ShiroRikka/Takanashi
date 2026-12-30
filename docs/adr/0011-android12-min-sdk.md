@@ -1,6 +1,7 @@
 # 最低支持 Android 12（API 31）与分级支持承诺
 
 > **修订（2026-12-29，地图 #159 / 票 #172）**：`lintDebug` 已接入 CI（`.github/workflows/ci.yml` 的 PR 门禁，以及 `android-release.yml` / `android-official-release.yml` 的构建前门禁），`#119` 修掉两条 `LocalContextGetResourceValueCall` 后「恢复门禁效力」已兑现：今后 33+ API 的 `NewApi` 由 CI 上的 `./gradlew lintDebug` 拦截。下方「当前 lint 门禁不可用」是写 ADR 当时的现状记录，现以本修订为准；lint 当前 0 error、32 warning，warning 不在门禁内。
+> **修订（2026-12-30，地图 #182 / 票 #189）**：`compileSdk` 后续为对齐 Compose 1.13 从 **37** 升至 **37.1**；`minSdk = 31` 与 `targetSdk = 37` 的决定不变。下方 Context 段「`compileSdk` 与 `targetSdk` 保持 **37** 不动」是写 ADR 当时的记录，平台基线以 Consequences 段的 `compileSdk = 37.1` 为准。
 
 应用此前的最低支持系统是 Android 15（API 35）：手上只有 Android 12（API 31）机器的用户从 GitHub 正式 Release 下载 APK 后会被系统直接拒绝安装，连首启都不会发生，搜索、**影片详情**、播放、**收藏**、**播放记录** 对这批设备等于不存在。35 这个基线没有技术必要性：依赖元数据核查没有任何依赖要求高于 31，代码里也没有无条件使用 31 以上才有的能力。现在确定：`minSdk` 从 35 下调到 **31**（自动覆盖 Android 12 与 12L / API 32），`compileSdk` 与 `targetSdk` 保持 **37** 不动。`minSdk` 决定「能不能装」，`targetSdk` 决定「装上去按哪一代系统规则跑」，两者职责不同，不联动下调。
 
