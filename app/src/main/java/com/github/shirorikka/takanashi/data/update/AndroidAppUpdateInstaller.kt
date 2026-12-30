@@ -2,9 +2,9 @@ package com.github.shirorikka.takanashi.data.update
 
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.provider.Settings
 import androidx.core.content.FileProvider
+import androidx.core.net.toUri
 import java.io.File
 
 /**
@@ -35,7 +35,7 @@ class AndroidAppUpdateInstaller(
             InstallLaunch.OpenUnknownSourcesSettings -> {
                 val intent = Intent(
                     Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                    Uri.parse(InstallLaunchPolicy.settingsPackageUri(appContext.packageName)),
+                    InstallLaunchPolicy.settingsPackageUri(appContext.packageName).toUri(),
                 ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 try {
                     appContext.startActivity(intent)

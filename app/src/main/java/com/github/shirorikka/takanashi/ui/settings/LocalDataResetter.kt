@@ -50,6 +50,7 @@ class LocalDataResetter(
         runStep(failed, LocalDataResetStep.CancelUpdateDownload) { cancelUpdateDownload() }
 
         // 3. commit 清空三份 SharedPreferences 整文件；任一份 commit 返回 false 视为失败
+        // （需保留 commit() 的布尔结果，不能用返回 Unit 的 KTX edit(commit = true) 丢失失败检测）
         var prefsFailed = false
         listOf(userPrefs, rulePrefs, updatePrefs).forEach { prefs ->
             val cleared = try {

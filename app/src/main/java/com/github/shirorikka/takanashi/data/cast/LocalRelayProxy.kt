@@ -21,10 +21,10 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.util.Base64
 import java.util.Collections
-import java.util.UUID
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import kotlin.uuid.Uuid
 
 /**
  * [RelayProxy] 的生产实现：手机本机起一个局域网 HTTP 代理，仅转发播放流
@@ -205,7 +205,7 @@ private class RelayServer(
     private val adFilterEnabledProvider: () -> Boolean,
 ) {
 
-    private val token = UUID.randomUUID().toString().replace("-", "")
+    private val token = Uuid.random().toHexString()
     private val serverSocket = ServerSocket(0)
     private val baseUrl = "http://$host:${serverSocket.localPort}"
     private val workers: ExecutorService = Executors.newCachedThreadPool { runnable ->
@@ -402,10 +402,6 @@ private class RelayServer(
             .build()
         client.newCall(request).execute().use { response ->
             val body = response.body
-            if (body == null) {
-                writeSimple(output, 502, emptyList(), ByteArray(0), headOnly)
-                return
-            }
             val finalUrl = response.request.url.toString()
             if (isPlaylist(target, finalUrl, response.header("Content-Type"))) {
                 // 先过滤再代理改写（广告分片 URL 不进入白名单）；开关每次请求实时读取，

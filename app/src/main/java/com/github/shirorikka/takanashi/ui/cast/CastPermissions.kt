@@ -18,7 +18,7 @@ object CastPermissions {
         if (sdkInt >= Build.VERSION_CODES.TIRAMISU) {
             add(Manifest.permission.NEARBY_WIFI_DEVICES)
         }
-        if (sdkInt >= 37) {
+        if (sdkInt >= Build.VERSION_CODES.CINNAMON_BUN) {
             add(Manifest.permission.ACCESS_LOCAL_NETWORK)
         }
     }

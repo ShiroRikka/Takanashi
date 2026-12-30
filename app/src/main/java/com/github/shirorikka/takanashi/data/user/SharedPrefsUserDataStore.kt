@@ -1,6 +1,7 @@
 package com.github.shirorikka.takanashi.data.user
 
 import android.content.SharedPreferences
+import androidx.core.content.edit
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -46,7 +47,7 @@ class SharedPrefsUserDataStore(
 
     private fun persist(data: UserData) {
         val encoded = USER_DATA_JSON.encodeToString(UserData.serializer(), data)
-        prefs.edit().putString(KEY_USER_DATA, encoded).commit()
+        prefs.edit(commit = true) { putString(KEY_USER_DATA, encoded) }
     }
 
     companion object {
