@@ -85,7 +85,7 @@ class DownloadStatePolicyTest {
     fun restartingFromFailedOrCancelledStartsFreshDownloading() {
         val failed = DownloadStatePolicy.failed("2.0.0", "网络错误")
         val retried = DownloadStatePolicy.started("2.0.0", "app.apk", totalBytes = 1000L)
-        assertEquals(0L, (retried as AppUpdateDownloadState.Downloading).bytesDownloaded)
+        assertEquals(0L, retried.bytesDownloaded)
         assertEquals(1000L, retried.totalBytes)
         assertEquals("2.0.0", failed.versionName)
 

@@ -194,7 +194,7 @@ class AppUpdateCheckerTest {
         val apk = failure.release!!.assets.first { it.isApk }
         assertEquals(apkUrl, apk.downloadUrl)
         assertNull(apk.digest)
-        assertNull(failure.release!!.buildMetadata)
+        assertNull(failure.release.buildMetadata)
     }
 
     @Test
@@ -221,7 +221,7 @@ class AppUpdateCheckerTest {
         assertEquals(AppUpdateFailureReason.MirrorOnly, failure.reason)
         assertEquals(listOf(api, proxyOrg), source.fetchedUrls)
         assertTrue(failure.release!!.assets.none { it.isApk })
-        assertEquals(listOf("build-metadata.json"), failure.release!!.assets.map { it.name })
+        assertEquals(listOf("build-metadata.json"), failure.release.assets.map { it.name })
     }
 
     @Test

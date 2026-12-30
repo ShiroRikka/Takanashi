@@ -166,14 +166,14 @@ class SearchControllerTest {
         assertTrue(after.aggregate!!.failedGroups.isEmpty())
         assertEquals(
             listOf("A恢复影片"),
-            after.aggregate!!.groups.first { it.source == sourceA }.movies.map { it.title },
+            after.aggregate.groups.first { it.source == sourceA }.movies.map { it.title },
         )
         assertEquals(
             before.groups.first { it.source == sourceB },
-            after.aggregate!!.groups.first { it.source == sourceB },
+            after.aggregate.groups.first { it.source == sourceB },
         )
-        assertEquals(2, after.aggregate!!.completed)
-        assertEquals(2, after.aggregate!!.total)
+        assertEquals(2, after.aggregate.completed)
+        assertEquals(2, after.aggregate.total)
     }
 
     @Test
@@ -247,7 +247,7 @@ class SearchControllerTest {
         assertEquals(listOf("新A影片"), bySource.getValue(sourceA).movies.map { it.title })
         assertEquals(listOf("新B影片"), bySource.getValue(sourceB).movies.map { it.title })
         assertTrue(state.retryingSources.isEmpty())
-        assertTrue(state.aggregate!!.failedGroups.isEmpty())
+        assertTrue(state.aggregate.failedGroups.isEmpty())
     }
 
     @Test
@@ -554,7 +554,7 @@ class SearchControllerTest {
         assertEquals(listOf("新A影片"), bySource.getValue(sourceA).movies.map { it.title })
         assertEquals(listOf("新B影片"), bySource.getValue(sourceB).movies.map { it.title })
         assertTrue(state.retryingSources.isEmpty())
-        assertTrue(state.aggregate!!.failedGroups.isEmpty())
+        assertTrue(state.aggregate.failedGroups.isEmpty())
     }
 
     @Test
