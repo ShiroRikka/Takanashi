@@ -18,7 +18,7 @@
 
 ## Consequences
 
-- 平台基线：`minSdk = 31`、`compileSdk = 37`、`targetSdk = 37`。`aapt2 dump badging` 为 `minSdkVersion:'31'` / `targetSdkVersion:'37'`；`PendingIntent` 的 `FLAG_IMMUTABLE`、`android:exported`、`enableEdgeToEdge()` 与两份备份规则在 12 上均已就绪，无需额外处理。
+- 平台基线：`minSdk = 31`、`compileSdk = 37.1`、`targetSdk = 37`。`aapt2 dump badging` 为 `minSdkVersion:'31'` / `targetSdkVersion:'37'`；`PendingIntent` 的 `FLAG_IMMUTABLE`、`android:exported`、`enableEdgeToEdge()` 与两份备份规则在 12 上均已就绪，无需额外处理。
 - 通知权限按版本申请：33 及以上才请求 `POST_NOTIFICATIONS`；32 及以下不请求（该权限不存在，逐次请求只会被系统静默拒绝）。判定下沉到与投屏权限策略同形的纯函数，调用点只问策略再发起请求。其中 `NEARBY_WIFI_DEVICES`、`ACCESS_LOCAL_NETWORK` 等 33+ 权限在 12 上不会被请求，清单里的 33/34/37 新权限被系统忽略。
 - 恒真版本判断清理：主题动态取色处的 `Build.VERSION.SDK_INT >= S`（`S` 即 31）与播放页无障碍推荐超时处的 `>= Q` 去掉；**应用更新** 安装动作策略里的 `sdkInt >= 26` 分支与 `sdkInt` 参数去掉（简化为只吃 `canRequestPackageInstalls` 的纯函数，pre-O 单测删除）；「minSdk 为 35」的注释改成与新基线一致。
 - 平台新增回调的保留原则：`Service.onTimeout(startId, fgsType)` 是 API 35 新增、在 31/32 上永不触发的回调，**保留不删**——删掉会让 33/34 设备失去 dataSync 前台服务的 6 小时兜底，且它在 31 上无害。
