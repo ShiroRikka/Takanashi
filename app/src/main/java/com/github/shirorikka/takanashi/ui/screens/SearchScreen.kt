@@ -157,7 +157,7 @@ fun SearchScreen(
     var keywordText by rememberSaveable { mutableStateOf("") }
     val searchFocusRequester = remember { FocusRequester() }
     LaunchedEffect(focusTrigger) {
-        if (focusTrigger > 0) runCatching { searchFocusRequester.requestFocus() }
+        if (focusTrigger > 0) searchFocusRequester.requestFocus()
     }
     var failuresExpanded by rememberSaveable { mutableStateOf(false) }
     var resumingKey by remember { mutableStateOf<String?>(null) }

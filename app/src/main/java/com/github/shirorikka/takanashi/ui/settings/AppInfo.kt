@@ -17,8 +17,8 @@ fun loadAppInfo(context: Context): AppInfo = try {
     val packageManager = context.packageManager
     val packageInfo = packageManager.getPackageInfo(context.packageName, 0)
     AppInfo(
-        name = context.applicationInfo.loadLabel(packageManager)?.toString()
-            ?.takeIf { it.isNotBlank() }
+        name = context.applicationInfo.loadLabel(packageManager).toString()
+            .takeIf { it.isNotBlank() }
             ?: context.packageName,
         versionName = packageInfo.versionName.orEmpty(),
         versionCode = packageInfo.longVersionCode,

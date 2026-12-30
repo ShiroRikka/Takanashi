@@ -108,7 +108,7 @@ object PlayProgress {
             isSameEpisode(existing, position.episodeIndex, position.episodeName)
         val completed = ended ||
             isCompleted(safePosition, safeDuration) ||
-            (safePosition == 0L && sameEpisode && existing?.completed == true)
+            (safePosition == 0L && sameEpisode && existing.completed == true)
         return buildRecord(
             position = position,
             positionMs = if (ended && safeDuration > 0L) safeDuration else safePosition,

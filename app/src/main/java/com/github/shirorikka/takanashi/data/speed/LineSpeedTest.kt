@@ -186,7 +186,7 @@ private fun parseMaster(lines: List<String>, base: HttpUrl?): ParsedPlaylist.Mas
                     url = resolveUri(base, entry),
                     bandwidthBps = bandwidth,
                     // 仅当该变体给出 BANDWIDTH 时才记录 RESOLUTION
-                    resolution = if (bandwidth != null) info?.resolution else null,
+                    resolution = if (bandwidth != null) info.resolution else null,
                 ),
             )
         }

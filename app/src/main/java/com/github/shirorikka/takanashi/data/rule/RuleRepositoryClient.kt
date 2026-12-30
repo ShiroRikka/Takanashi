@@ -72,7 +72,7 @@ class RuleRepositoryClient(
         val custom = customRaw != null
         val baseUrl: String
         if (custom) {
-            baseUrl = when (val result = RuleRepositoryUrl.validate(customRaw!!)) {
+            baseUrl = when (val result = RuleRepositoryUrl.validate(customRaw)) {
                 is RepositoryUrlResult.Valid -> result.baseUrl
                 is RepositoryUrlResult.Invalid -> return RuleIndexLoadResult.Failure(
                     customRepository = true,
