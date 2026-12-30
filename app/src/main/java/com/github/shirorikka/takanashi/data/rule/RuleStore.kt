@@ -1,6 +1,7 @@
 package com.github.shirorikka.takanashi.data.rule
 
 import android.content.SharedPreferences
+import androidx.core.content.edit
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -38,7 +39,7 @@ class SharedPrefsRuleStore(
     override suspend fun saveRules(rules: List<InstalledRule>) = mutex.withLock {
         withContext(ioDispatcher) {
             val encoded = RULE_JSON.encodeToString(ListSerializer(InstalledRule.serializer()), rules)
-            prefs.edit().putString(KEY_RULES, encoded).commit()
+            prefs.edit(commit = true) { putString(KEY_RULES, encoded) }
             Unit
         }
     }
@@ -49,9 +50,9 @@ class SharedPrefsRuleStore(
 
     override suspend fun saveCustomRepositoryUrl(url: String?) = mutex.withLock {
         withContext(ioDispatcher) {
-            val editor = prefs.edit()
-            if (url.isNullOrBlank()) editor.remove(KEY_CUSTOM_REPOSITORY_URL) else editor.putString(KEY_CUSTOM_REPOSITORY_URL, url)
-            editor.commit()
+            prefs.edit(commit = true) {
+                if (url.isNullOrBlank()) remove(KEY_CUSTOM_REPOSITORY_URL) else putString(KEY_CUSTOM_REPOSITORY_URL, url)
+            }
             Unit
         }
     }
