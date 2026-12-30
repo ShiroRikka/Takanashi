@@ -340,24 +340,6 @@ private fun SettingsPanelContent(
     val brightnessDescription = stringResource(R.string.player_brightness)
     val minBrightness = PlayerGestureLogic.MIN_BRIGHTNESS
     val maxBrightness = PlayerGestureLogic.MAX_BRIGHTNESS
-    // 音量/亮度唯一真源仍是播放器状态（与手势 HUD 共用）；SliderState 只保存滑杆交互状态，
-    // 每次重组把外部值同步进来，拖动时先更新 SliderState 再回调控制器保证即时响应。
-    val volumeValue = volume.coerceIn(0f, 1f)
-    val volumeSliderState = rememberSliderState(
-        value = volumeValue,
-        trackRange = 0f..1f,
-    )
-    if (volumeSliderState.value != volumeValue) {
-        volumeSliderState.value = volumeValue
-    }
-    val brightnessValue = brightness.coerceIn(minBrightness, maxBrightness)
-    val brightnessSliderState = rememberSliderState(
-        value = brightnessValue,
-        trackRange = minBrightness..maxBrightness,
-    )
-    if (brightnessSliderState.value != brightnessValue) {
-        brightnessSliderState.value = brightnessValue
-    }
     val iconTint = MaterialTheme.colorScheme.onSurfaceVariant
     Column(
         modifier = Modifier
@@ -377,15 +359,12 @@ private fun SettingsPanelContent(
                 tint = iconTint,
                 contentDescription = null,
             )
-            Slider(
-                state = volumeSliderState,
-                onValueChange = { value ->
-                    volumeSliderState.value = value
-                    onVolumeChange(value)
-                },
-                modifier = Modifier
-                    .weight(1f)
-                    .semantics { contentDescription = volumeDescription },
+            PlayerSettingSlider(
+                value = volume,
+                trackRange = 0f..1f,
+                contentDescription = volumeDescription,
+                onValueChange = onVolumeChange,
+                modifier = Modifier.weight(1f),
             )
         }
         // 亮度：MIN_BRIGHTNESS..1；显示值为生效亮度（未手动调过时跟随系统）
@@ -400,15 +379,12 @@ private fun SettingsPanelContent(
                 tint = iconTint,
                 contentDescription = null,
             )
-            Slider(
-                state = brightnessSliderState,
-                onValueChange = { value ->
-                    brightnessSliderState.value = value
-                    onBrightnessChange(value)
-                },
-                modifier = Modifier
-                    .weight(1f)
-                    .semantics { contentDescription = brightnessDescription },
+            PlayerSettingSlider(
+                value = brightness,
+                trackRange = minBrightness..maxBrightness,
+                contentDescription = brightnessDescription,
+                onValueChange = onBrightnessChange,
+                modifier = Modifier.weight(1f),
             )
         }
         // 自动下一集：两行文字 + Switch；切换立即经控制器落盘
@@ -460,6 +436,38 @@ private fun SettingsPanelContent(
             )
         }
     }
+}
+
+/**
+ * 播放设置滑杆：交互状态由 `rememberSliderState` 保存，外部值 [value] 先收敛到 [trackRange]，
+ * 每次重组比较并同步进 `SliderState`；拖动时先更新 `SliderState` 再回调 [onValueChange] 保证即时响应。
+ * 音量/亮度唯一真源仍在 `PlayerUiState`（与手势 HUD 共用），本组件不持有外部状态。
+ */
+@Composable
+private fun PlayerSettingSlider(
+    value: Float,
+    trackRange: ClosedFloatingPointRange<Float>,
+    contentDescription: String,
+    onValueChange: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val sliderValue = value.coerceIn(trackRange)
+    val state = rememberSliderState(
+        value = sliderValue,
+        trackRange = trackRange,
+    )
+    if (state.value != sliderValue) {
+        state.value = sliderValue
+    }
+    val sliderDescription = contentDescription
+    Slider(
+        state = state,
+        onValueChange = { newValue ->
+            state.value = newValue
+            onValueChange(newValue)
+        },
+        modifier = modifier.semantics { this.contentDescription = sliderDescription },
+    )
 }
 
 /**
