@@ -37,9 +37,8 @@ class OkHttpSourceApi(
                             Result.failure(HttpStatusException(result.code, url))
                         } else {
                             val body = result.body
-                            val bytes = body?.bytes()
-                                ?: throw IOException("Empty response body for $url")
-                            val contentType = result.header("Content-Type") ?: body?.contentType()?.toString()
+                            val bytes = body.bytes()
+                            val contentType = result.header("Content-Type") ?: body.contentType()?.toString()
                             Result.success(CmsTextDecoder.decode(bytes, contentType))
                         }
                     } catch (cause: Exception) {
