@@ -402,10 +402,6 @@ private class RelayServer(
             .build()
         client.newCall(request).execute().use { response ->
             val body = response.body
-            if (body == null) {
-                writeSimple(output, 502, emptyList(), ByteArray(0), headOnly)
-                return
-            }
             val finalUrl = response.request.url.toString()
             if (isPlaylist(target, finalUrl, response.header("Content-Type"))) {
                 // 先过滤再代理改写（广告分片 URL 不进入白名单）；开关每次请求实时读取，
