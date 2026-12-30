@@ -21,10 +21,10 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.util.Base64
 import java.util.Collections
-import java.util.UUID
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import kotlin.uuid.Uuid
 
 /**
  * [RelayProxy] 的生产实现：手机本机起一个局域网 HTTP 代理，仅转发播放流
@@ -205,7 +205,7 @@ private class RelayServer(
     private val adFilterEnabledProvider: () -> Boolean,
 ) {
 
-    private val token = UUID.randomUUID().toString().replace("-", "")
+    private val token = Uuid.random().toHexString()
     private val serverSocket = ServerSocket(0)
     private val baseUrl = "http://$host:${serverSocket.localPort}"
     private val workers: ExecutorService = Executors.newCachedThreadPool { runnable ->

@@ -1,6 +1,7 @@
 package com.github.shirorikka.takanashi.data.update
 
 import android.content.SharedPreferences
+import androidx.core.content.edit
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -57,7 +58,7 @@ class SharedPrefsAppUpdateStore(
 
     override suspend fun saveAutoCheckEnabled(enabled: Boolean) = mutex.withLock {
         withContext(ioDispatcher) {
-            prefs.edit().putBoolean(KEY_AUTO_CHECK_ENABLED, enabled).commit()
+            prefs.edit(commit = true) { putBoolean(KEY_AUTO_CHECK_ENABLED, enabled) }
             Unit
         }
     }
@@ -74,9 +75,9 @@ class SharedPrefsAppUpdateStore(
     override suspend fun saveSkippedVersion(version: String?) = mutex.withLock {
         withContext(ioDispatcher) {
             val normalized = normalizeSkippedVersion(version)
-            val editor = prefs.edit()
-            if (normalized == null) editor.remove(KEY_SKIPPED_VERSION) else editor.putString(KEY_SKIPPED_VERSION, normalized)
-            editor.commit()
+            prefs.edit(commit = true) {
+                if (normalized == null) remove(KEY_SKIPPED_VERSION) else putString(KEY_SKIPPED_VERSION, normalized)
+            }
             Unit
         }
     }
@@ -117,36 +118,35 @@ class SharedPrefsAppUpdateStore(
 
     override suspend fun saveDownloadState(state: AppUpdateDownloadState) = mutex.withLock {
         withContext(ioDispatcher) {
-            val editor = prefs.edit()
-            if (state is AppUpdateDownloadState.Idle) {
-                DOWNLOAD_STATE_KEYS.forEach(editor::remove)
-                editor.commit()
-                return@withContext
+            prefs.edit(commit = true) {
+                if (state is AppUpdateDownloadState.Idle) {
+                    DOWNLOAD_STATE_KEYS.forEach(::remove)
+                    return@edit
+                }
+                putString(KEY_DOWNLOAD_VERSION, state.versionName.orEmpty())
+                when (state) {
+                    is AppUpdateDownloadState.Downloading -> {
+                        putString(KEY_DOWNLOAD_STATE, STATE_DOWNLOADING)
+                        putString(KEY_DOWNLOAD_FILE_NAME, state.fileName)
+                        putLong(KEY_DOWNLOAD_BYTES, state.bytesDownloaded)
+                        putLong(KEY_DOWNLOAD_TOTAL, state.totalBytes)
+                    }
+                    is AppUpdateDownloadState.Completed -> {
+                        putString(KEY_DOWNLOAD_STATE, STATE_COMPLETED)
+                        putString(KEY_DOWNLOAD_FILE_PATH, state.filePath)
+                        putString(KEY_DOWNLOAD_SHA256, state.sha256)
+                        putLong(KEY_DOWNLOAD_BYTES, state.sizeBytes)
+                    }
+                    is AppUpdateDownloadState.Failed -> {
+                        putString(KEY_DOWNLOAD_STATE, STATE_FAILED)
+                        putString(KEY_DOWNLOAD_MESSAGE, state.message)
+                    }
+                    is AppUpdateDownloadState.Cancelled -> {
+                        putString(KEY_DOWNLOAD_STATE, STATE_CANCELLED)
+                    }
+                    AppUpdateDownloadState.Idle -> Unit
+                }
             }
-            editor.putString(KEY_DOWNLOAD_VERSION, state.versionName.orEmpty())
-            when (state) {
-                is AppUpdateDownloadState.Downloading -> {
-                    editor.putString(KEY_DOWNLOAD_STATE, STATE_DOWNLOADING)
-                    editor.putString(KEY_DOWNLOAD_FILE_NAME, state.fileName)
-                    editor.putLong(KEY_DOWNLOAD_BYTES, state.bytesDownloaded)
-                    editor.putLong(KEY_DOWNLOAD_TOTAL, state.totalBytes)
-                }
-                is AppUpdateDownloadState.Completed -> {
-                    editor.putString(KEY_DOWNLOAD_STATE, STATE_COMPLETED)
-                    editor.putString(KEY_DOWNLOAD_FILE_PATH, state.filePath)
-                    editor.putString(KEY_DOWNLOAD_SHA256, state.sha256)
-                    editor.putLong(KEY_DOWNLOAD_BYTES, state.sizeBytes)
-                }
-                is AppUpdateDownloadState.Failed -> {
-                    editor.putString(KEY_DOWNLOAD_STATE, STATE_FAILED)
-                    editor.putString(KEY_DOWNLOAD_MESSAGE, state.message)
-                }
-                is AppUpdateDownloadState.Cancelled -> {
-                    editor.putString(KEY_DOWNLOAD_STATE, STATE_CANCELLED)
-                }
-                AppUpdateDownloadState.Idle -> Unit
-            }
-            editor.commit()
             Unit
         }
     }
