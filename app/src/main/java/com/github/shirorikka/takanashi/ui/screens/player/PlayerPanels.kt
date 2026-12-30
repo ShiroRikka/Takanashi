@@ -41,6 +41,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberSliderState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -286,7 +287,8 @@ internal fun PlayerSidebarBackdrop(
 
 /**
  * 播放设置面板（规格 §5.2）：音量滑杆、亮度滑杆、自动下一集、广告过滤四行，顺序固定、间距 12dp；
- * 无倍速记忆区块。滑杆为 M3 原生 `Slider`，音量/亮度真源在 `PlayerUiState`（与手势 HUD 共用）；
+ * 无倍速记忆区块。滑杆为 M3 `Slider`（`rememberSliderState` 保存交互状态），音量/亮度真源在
+ * `PlayerUiState`（与手势 HUD 共用），每次重组将外部值同步进滑杆状态；
  * 广告过滤开关顺序在自动下一集之后，绑定全局单一真源（切换由控制器即时重载本机媒体源）。
  */
 @Composable
@@ -338,6 +340,24 @@ private fun SettingsPanelContent(
     val brightnessDescription = stringResource(R.string.player_brightness)
     val minBrightness = PlayerGestureLogic.MIN_BRIGHTNESS
     val maxBrightness = PlayerGestureLogic.MAX_BRIGHTNESS
+    // 音量/亮度唯一真源仍是播放器状态（与手势 HUD 共用）；SliderState 只保存滑杆交互状态，
+    // 每次重组把外部值同步进来，拖动时先更新 SliderState 再回调控制器保证即时响应。
+    val volumeValue = volume.coerceIn(0f, 1f)
+    val volumeSliderState = rememberSliderState(
+        value = volumeValue,
+        trackRange = 0f..1f,
+    )
+    if (volumeSliderState.value != volumeValue) {
+        volumeSliderState.value = volumeValue
+    }
+    val brightnessValue = brightness.coerceIn(minBrightness, maxBrightness)
+    val brightnessSliderState = rememberSliderState(
+        value = brightnessValue,
+        trackRange = minBrightness..maxBrightness,
+    )
+    if (brightnessSliderState.value != brightnessValue) {
+        brightnessSliderState.value = brightnessValue
+    }
     val iconTint = MaterialTheme.colorScheme.onSurfaceVariant
     Column(
         modifier = Modifier
@@ -358,9 +378,11 @@ private fun SettingsPanelContent(
                 contentDescription = null,
             )
             Slider(
-                value = volume.coerceIn(0f, 1f),
-                onValueChange = onVolumeChange,
-                valueRange = 0f..1f,
+                state = volumeSliderState,
+                onValueChange = { value ->
+                    volumeSliderState.value = value
+                    onVolumeChange(value)
+                },
                 modifier = Modifier
                     .weight(1f)
                     .semantics { contentDescription = volumeDescription },
@@ -379,9 +401,11 @@ private fun SettingsPanelContent(
                 contentDescription = null,
             )
             Slider(
-                value = brightness.coerceIn(minBrightness, maxBrightness),
-                onValueChange = onBrightnessChange,
-                valueRange = minBrightness..maxBrightness,
+                state = brightnessSliderState,
+                onValueChange = { value ->
+                    brightnessSliderState.value = value
+                    onBrightnessChange(value)
+                },
                 modifier = Modifier
                     .weight(1f)
                     .semantics { contentDescription = brightnessDescription },
