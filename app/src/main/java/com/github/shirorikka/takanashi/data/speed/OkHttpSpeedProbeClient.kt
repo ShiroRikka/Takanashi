@@ -56,7 +56,7 @@ class OkHttpSpeedProbeClient(
                     SegmentProbeResult.Unreachable
                 } else {
                     val body = response.body
-                    if (body == null) SegmentProbeResult.Unreachable else readProbe(body, startedAtNanos)
+                    readProbe(body, startedAtNanos)
                 }
             },
         )
@@ -103,7 +103,7 @@ class OkHttpSpeedProbeClient(
 
     private fun readPlaylist(response: Response): PlaylistFetchResult {
         if (!response.isSuccessful) return PlaylistFetchResult.Unreachable
-        val body = response.body ?: return PlaylistFetchResult.Unreachable
+        val body = response.body
         val bytes = readCapped(body, MAX_PLAYLIST_BYTES) ?: return PlaylistFetchResult.Unreachable
         return PlaylistFetchResult.Success(
             text = bytes.toString(Charsets.UTF_8),
