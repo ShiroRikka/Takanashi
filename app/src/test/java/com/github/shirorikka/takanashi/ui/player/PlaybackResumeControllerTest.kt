@@ -144,7 +144,7 @@ class PlaybackResumeControllerTest {
 
         assertEquals(ResumeResult.Success, secondOutcome)
         assertEquals(1, startedOnSecond!!.lineIndex)
-        assertEquals("other", startedOnSecond!!.lines[1].displayName)
+        assertEquals("other", startedOnSecond.lines[1].displayName)
     }
 
     @Test
@@ -355,7 +355,7 @@ class PlaybackResumeControllerTest {
 
         assertEquals(ResumeResult.Success, outcome)
         assertEquals(apiA, started!!.movie.ruleId)
-        assertEquals("vod-1", started!!.movie.vodId)
+        assertEquals("vod-1", started.movie.vodId)
     }
 
     @Test

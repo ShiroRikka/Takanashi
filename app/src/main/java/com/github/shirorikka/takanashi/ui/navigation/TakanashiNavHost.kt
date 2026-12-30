@@ -376,8 +376,8 @@ fun TakanashiNavHost(
                     },
                 ) {
                     TopLevelDestination.entries.forEach { destination ->
-                        val selected = currentDestination?.hierarchy
-                            ?.any { it.route == destination.route } == true
+                        val selected = currentDestination.hierarchy
+                            .any { it.route == destination.route }
                         NavigationRailItem(
                             selected = selected,
                             onClick = { navigateToTopLevel(destination.route) },
@@ -404,8 +404,8 @@ fun TakanashiNavHost(
                     if (showNavigation) {
                         NavigationBar {
                             TopLevelDestination.entries.forEach { destination ->
-                                val selected = currentDestination?.hierarchy
-                                    ?.any { it.route == destination.route } == true
+                                val selected = currentDestination.hierarchy
+                                    .any { it.route == destination.route }
                                 NavigationBarItem(
                                     selected = selected,
                                     onClick = { navigateToTopLevel(destination.route) },

@@ -117,7 +117,7 @@ class SearchControllerLoadMoreTest {
         val mid = controller.state.value
         assertTrue(mid.loadingMore)
         val aMid = mid.aggregate!!.groups.first { it.source == sourceA }
-        val bMid = mid.aggregate!!.groups.first { it.source == sourceB }
+        val bMid = mid.aggregate.groups.first { it.source == sourceB }
         assertEquals(5, aMid.loadedPages)
         // 跨批去重：旧条目 a1 先到先留（不覆盖为「A1重复」），空 ID 新条目保留
         assertEquals(
@@ -138,8 +138,8 @@ class SearchControllerLoadMoreTest {
             listOf(sourceA, sourceB),
             afterFirstBatch.aggregate!!.groups.map { it.source },
         )
-        val afterA = afterFirstBatch.aggregate!!.groups.first { it.source == sourceA }
-        val afterB = afterFirstBatch.aggregate!!.groups.first { it.source == sourceB }
+        val afterA = afterFirstBatch.aggregate.groups.first { it.source == sourceA }
+        val afterB = afterFirstBatch.aggregate.groups.first { it.source == sourceB }
         assertEquals(5, afterA.loadedPages)
         assertEquals(5, afterB.loadedPages)
         assertEquals(listOf("B1", "B2", "B3", "B4", "B5"), afterB.movies.map { it.title })
@@ -152,7 +152,7 @@ class SearchControllerLoadMoreTest {
         val afterSecondBatch = controller.state.value
         assertFalse(afterSecondBatch.loadingMore)
         assertEquals(6, afterSecondBatch.aggregate!!.groups.first { it.source == sourceA }.loadedPages)
-        assertEquals(6, afterSecondBatch.aggregate!!.groups.first { it.source == sourceB }.loadedPages)
+        assertEquals(6, afterSecondBatch.aggregate.groups.first { it.source == sourceB }.loadedPages)
         assertFalse(afterSecondBatch.canLoadMore)
         // 首屏 6 次 + 第 4–5 页 4 次 + 第 6 页 2 次；首屏第 2–3 页不重发
         assertEquals(12, api.fetchedUrls.size)
@@ -195,7 +195,7 @@ class SearchControllerLoadMoreTest {
         val after = controller.state.value
         assertFalse(after.loadingMore)
         assertEquals(5, after.aggregate!!.groups.first { it.source == sourceA }.loadedPages)
-        assertEquals(5, after.aggregate!!.groups.first { it.source == sourceB }.loadedPages)
+        assertEquals(5, after.aggregate.groups.first { it.source == sourceB }.loadedPages)
         assertTrue(after.canLoadMore)
 
         controller.loadMore()
@@ -203,7 +203,7 @@ class SearchControllerLoadMoreTest {
         assertFalse(atEnd.loadingMore)
         assertFalse(atEnd.canLoadMore)
         assertEquals(6, atEnd.aggregate!!.groups.first { it.source == sourceA }.loadedPages)
-        assertEquals(6, atEnd.aggregate!!.groups.first { it.source == sourceB }.loadedPages)
+        assertEquals(6, atEnd.aggregate.groups.first { it.source == sourceB }.loadedPages)
     }
 
     @Test
@@ -234,7 +234,7 @@ class SearchControllerLoadMoreTest {
         val after = controller.state.value
         assertFalse(after.loadingMore)
         assertEquals(5, after.aggregate!!.groups.first { it.source == sourceB }.loadedPages)
-        assertEquals(1, after.aggregate!!.groups.first { it.source == sourceA }.loadedPages)
+        assertEquals(1, after.aggregate.groups.first { it.source == sourceA }.loadedPages)
         val requested = api.fetchedUrls.drop(before)
         // A 已到底不参与，只有 B 请求第 4–5 页
         assertEquals(2, requested.size)
@@ -370,7 +370,7 @@ class SearchControllerLoadMoreTest {
         assertEquals(failedA, aAfter)
         assertTrue(aAfter.movies.isEmpty())
         assertEquals(listOf(sourceA), after.failedSources.map { it.source })
-        assertEquals(5, after.aggregate!!.groups.first { it.source == sourceB }.loadedPages)
+        assertEquals(5, after.aggregate.groups.first { it.source == sourceB }.loadedPages)
         val requested = api.fetchedUrls.drop(before)
         assertTrue(requested.all { it.startsWith(sourceB.api) })
         assertEquals(setOf(4, 5), requested.map { pageOf(it)!! }.toSet())
@@ -449,7 +449,7 @@ class SearchControllerLoadMoreTest {
         assertEquals(5, afterLoadMore.aggregate!!.groups.first { it.source == sourceA }.loadedPages)
         assertEquals(
             listOf("B1"),
-            afterLoadMore.aggregate!!.groups.first { it.source == sourceB }.movies.map { it.title },
+            afterLoadMore.aggregate.groups.first { it.source == sourceB }.movies.map { it.title },
         )
     }
 

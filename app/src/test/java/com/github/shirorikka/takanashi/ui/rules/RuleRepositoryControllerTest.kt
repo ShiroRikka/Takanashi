@@ -146,7 +146,6 @@ class RuleRepositoryControllerTest {
         val (repo2, _) = controllers(okApi)
         repo2.load()
         advanceUntilIdle()
-        okApi.fetchedUrls.size
         // 已有列表后刷新失败：保留列表并提示 stale
         okApi.let { }
         val failingAfter = ScriptedSourceApi(
