@@ -1,7 +1,6 @@
 package com.github.shirorikka.takanashi.data.user
 
 import kotlinx.serialization.EncodeDefault
-import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 
 /**
@@ -11,51 +10,36 @@ import kotlinx.serialization.Serializable
 @Serializable
 data class UserData(
     val themeMode: ThemeMode = ThemeMode.System,
-    @OptIn(ExperimentalSerializationApi::class)
     @EncodeDefault(EncodeDefault.Mode.NEVER)
     val playerSpeed: Float = DEFAULT_PLAYER_SPEED,
-    @OptIn(ExperimentalSerializationApi::class)
     @EncodeDefault(EncodeDefault.Mode.NEVER)
     val exactMatchEnabled: Boolean = DEFAULT_EXACT_MATCH_ENABLED,
-    @OptIn(ExperimentalSerializationApi::class)
     @EncodeDefault(EncodeDefault.Mode.NEVER)
     val enabledBySourceApi: Map<String, Boolean> = emptyMap(),
-    @OptIn(ExperimentalSerializationApi::class)
     @EncodeDefault(EncodeDefault.Mode.NEVER)
     val sourceOrder: List<String> = emptyList(),
-    @OptIn(ExperimentalSerializationApi::class)
     @EncodeDefault(EncodeDefault.Mode.NEVER)
     val autoNextEpisode: Boolean = DEFAULT_AUTO_NEXT_EPISODE,
-    @OptIn(ExperimentalSerializationApi::class)
     @EncodeDefault(EncodeDefault.Mode.NEVER)
     val adFilterEnabled: Boolean = DEFAULT_AD_FILTER_ENABLED,
-    @OptIn(ExperimentalSerializationApi::class)
     @EncodeDefault(EncodeDefault.Mode.NEVER)
     @Serializable(with = FavoritesSerializer::class)
     val favorites: List<Favorite> = emptyList(),
-    @OptIn(ExperimentalSerializationApi::class)
     @EncodeDefault(EncodeDefault.Mode.NEVER)
     val searchHistory: List<SearchHistoryEntry> = emptyList(),
-    @OptIn(ExperimentalSerializationApi::class)
     @EncodeDefault(EncodeDefault.Mode.NEVER)
     val playRecords: List<PlayRecord> = emptyList(),
-    @OptIn(ExperimentalSerializationApi::class)
     @EncodeDefault(EncodeDefault.Mode.NEVER)
     val seedPresetId: String = SeedPreset.DEFAULT.id,
-    @OptIn(ExperimentalSerializationApi::class)
     @EncodeDefault(EncodeDefault.Mode.NEVER)
     val dynamicColor: Boolean = DEFAULT_DYNAMIC_COLOR,
-    @OptIn(ExperimentalSerializationApi::class)
     @EncodeDefault(EncodeDefault.Mode.NEVER)
     val oledOptimized: Boolean = DEFAULT_OLED_OPTIMIZED,
-    @OptIn(ExperimentalSerializationApi::class)
     @EncodeDefault(EncodeDefault.Mode.NEVER)
     val useSystemFont: Boolean = DEFAULT_USE_SYSTEM_FONT,
-    @OptIn(ExperimentalSerializationApi::class)
     @EncodeDefault(EncodeDefault.Mode.NEVER)
     val onboardingCompleted: Boolean = false,
     /** 持久化数据版本标记；低于 [CURRENT_USER_DATA_VERSION] 的旧数据读取时一次性清空旧播放记录。 */
-    @OptIn(ExperimentalSerializationApi::class)
     @EncodeDefault(EncodeDefault.Mode.ALWAYS)
     val userDataVersion: Int = CURRENT_USER_DATA_VERSION,
 ) {

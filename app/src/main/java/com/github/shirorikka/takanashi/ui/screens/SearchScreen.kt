@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -573,7 +572,6 @@ private fun AllRulesDisabledCard(onOpenRuleManagement: () -> Unit) {
  * “最近搜索”区：标题 + “清空”按钮，下方流式排列历史 chips。
  * 每个 chip 的关键词区域点击发起搜索，右侧独立关闭按钮移除该条（两个独立点击目标）。
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RecentSearchesSection(
     history: List<SearchHistoryEntry>,

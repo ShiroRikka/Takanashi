@@ -6,7 +6,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -354,7 +353,6 @@ private fun DetailContent(
  * Hero 头图：整宽封面做背景并叠加渐变压暗（底部过渡到页面背景色），
  * 顶部悬浮返回与标题，底部为圆角前景海报、标题与元信息标签。
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DetailHero(
     detail: MovieDetail,
