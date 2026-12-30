@@ -50,17 +50,12 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      # v3 默认 packages 是 "tools platform-tools"，而 Google 已从 SDK 索引里移除 tools，
-      # sdkmanager 会以 exit 1 失败并中断本步；这里显式只装仍存在的 platform-tools。
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
-        with:
-          packages: 'platform-tools'
 
       - name: Install required Android SDK packages
         run: |
-          yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager --install "platforms;android-37.1" "build-tools;36.0.0" "platform-tools"
+          sdkmanager --install "platforms;android-37.1" "build-tools;36.0.0"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -200,7 +195,6 @@ jobs:
       - name: Publish official GitHub Release
         uses: softprops/action-gh-release@v3
         with:
-          token: ${{ secrets.GITHUB_TOKEN }}
           tag_name: ${{ steps.version.outputs.tag }}
           target_commitish: ${{ steps.commit.outputs.commit_sha || github.sha }}
           name: Takanashi ${{ steps.version.outputs.version_name }}
