@@ -283,7 +283,7 @@ class AppUpdateDownloadWorker(
                 return DownloadFailure("下载失败，请重试")
             }
             val total = DownloadResumePolicy.parseContentRangeTotal(result.header("Content-Range"))
-                ?: result.body?.contentLength()?.takeIf { it > 0L }
+                ?: result.body.contentLength().takeIf { it > 0L }
             DownloadVerificationPolicy.checkTotalSize(total)?.let { reason ->
                 partFile.delete()
                 return failureFor(reason)
@@ -293,7 +293,7 @@ class AppUpdateDownloadWorker(
             }
             val append = disposition == DownloadResumePolicy.ResponseDisposition.APPEND_FROM_EXISTING &&
                 partFile.exists()
-            val body = result.body ?: return DownloadFailure("下载失败，请重试")
+            val body = result.body
             var written = if (append) partFile.length() else 0L
             var lastReported = -1L
             var lastPercent: Int? = null
