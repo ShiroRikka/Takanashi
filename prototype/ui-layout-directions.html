@@ -1,0 +1,1758 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Takanashi · 全应用 UI 布局方向原型（A / B / C）</title>
+<!--
+  PROTOTYPE (throwaway) — #202 布局方向原型：三套骨架方向
+  分支：prototype/ui-layout-directions（不合并、不开 PR）
+  用法：浏览器直接打开；顶部控制条切方向 / 屏幕 / 状态 / 浅深色；URL 参数可分享：
+    ?variant=A|B|C&screen=search|results|detail|mine|favorites|rules|appearance&state=&theme=light|dark&compare=1
+    ?shot=1（仅渲染 360×780 手机屏，供 playwright 截图） / ?shot=full（手机屏自动高度全页截图）
+  约束：只变布局骨架；视觉皮沿用现有 tokens（种子 #22C55E、Mi Sans、8/12/16/20/28/32 圆角与现有字号令牌）。
+  说明：三套方向各自 7 屏：搜索首屏、搜索结果、详情、我的、收藏/历史、规则管理、外观。
+-->
+<style>
+@font-face {
+  font-family: "Mi Sans";
+  src: url("../app/src/main/res/font/misans_regular.ttf") format("truetype");
+  font-weight: 100 500;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Mi Sans";
+  src: url("../app/src/main/res/font/misans_semibold.ttf") format("truetype");
+  font-weight: 600 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { min-height: 100%; }
+body {
+  background: #0d1013;
+  color: #e7ece8;
+  font-family: "Mi Sans", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Noto Sans SC", Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ============ Desktop chrome ============ */
+.chrome {
+  position: sticky; top: 0; z-index: 50;
+  background: rgba(13,16,19,.94);
+  backdrop-filter: blur(14px);
+  border-bottom: 1px solid #22272c;
+}
+.chrome-in { max-width: 1320px; margin: 0 auto; padding: 10px 20px; display: flex; flex-direction: column; gap: 8px; }
+.chrome-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.brand { font-size: 13px; font-weight: 700; color: #f2f6f3; letter-spacing: .2px; white-space: nowrap; }
+.brand small { color: #7d8882; font-weight: 400; margin-left: 8px; font-size: 11px; }
+.lab { font-size: 11px; color: #7d8882; margin-right: 1px; white-space: nowrap; }
+.seg { display: flex; gap: 2px; background: #181d21; padding: 3px; border-radius: 9px; }
+.seg button {
+  border: 0; background: transparent; color: #a9b3ad; font-family: inherit; font-size: 12px; line-height: 1;
+  padding: 7px 10px; border-radius: 6px; cursor: pointer; white-space: nowrap;
+}
+.seg button:hover { color: #eef3ef; }
+.seg button.on { background: #2f3a35; color: #fff; }
+.seg button.on[data-v="A"] { background: #1d6843; }
+.seg button.on[data-v="B"] { background: #33476b; }
+.seg button.on[data-v="C"] { background: #67334f; }
+.seg button.on[data-theme="light"] { background: #4b5a53; }
+.seg button.on[data-theme="dark"] { background: #4b5a53; }
+.chk { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: #a9b3ad; cursor: pointer; user-select: none; padding: 5px 8px; border-radius: 7px; }
+.chk:hover { color: #eef3ef; background: #181d21; }
+
+.stage { display: flex; justify-content: center; align-items: flex-start; gap: 30px; padding: 26px 20px 110px; overflow-x: auto; }
+.device-wrap { display: flex; flex-direction: column; align-items: center; gap: 10px; flex: none; }
+.device-cap { font-size: 12px; color: #9aa59f; text-align: center; line-height: 1.5; }
+.device-cap b { color: #e8eee9; font-weight: 700; }
+.device {
+  padding: 10px; border-radius: 44px; background: #161a1d;
+  box-shadow: 0 24px 70px rgba(0,0,0,.55), inset 0 0 0 1px #2b3236;
+}
+
+/* floating switcher (prototype chrome, not part of the design) */
+.fswitcher {
+  position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%);
+  z-index: 80; display: flex; align-items: center; gap: 4px;
+  background: #f4f7f5; color: #10140f; border-radius: 999px; padding: 5px 6px;
+  box-shadow: 0 12px 34px rgba(0,0,0,.45), 0 0 0 1px rgba(0,0,0,.12);
+  font-size: 12.5px; font-weight: 600; user-select: none;
+}
+.fswitcher button {
+  border: 0; background: transparent; color: #10140f; width: 30px; height: 30px; border-radius: 50%;
+  font-family: inherit; font-size: 15px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
+}
+.fswitcher button:hover { background: #e2e9e4; }
+.fswitcher .f-label { padding: 0 6px; min-width: 190px; text-align: center; white-space: nowrap; }
+.fswitcher .f-label small { display: block; font-weight: 400; font-size: 10.5px; opacity: .62; margin-top: 1px; }
+.fswitcher .f-label small a { color: inherit; }
+
+/* shot mode */
+body.shot { background: transparent; }
+body.shot .chrome, body.shot .fswitcher, body.shot .device-cap { display: none; }
+body.shot .stage { display: block; padding: 0; margin: 0; overflow: visible; }
+body.shot .device { padding: 0; background: transparent; border-radius: 0; box-shadow: none; }
+body.shot .phone { width: 360px; height: 780px; border-radius: 0; }
+body.shot-full { background: transparent; }
+body.shot-full .chrome, body.shot-full .fswitcher, body.shot-full .device-cap { display: none; }
+body.shot-full .stage { display: block; padding: 0; margin: 0; overflow: visible; }
+body.shot-full .device { padding: 0; background: transparent; border-radius: 0; box-shadow: none; }
+body.shot-full .phone { width: 360px; height: auto; min-height: 0; border-radius: 0; overflow: visible; }
+body.shot-full .app { overflow: visible; flex: none; }
+body.shot-full .phone.has-nav .navbar { display: none; }
+
+/* ============ Phone / app tokens ============ */
+.phone {
+  width: 360px; height: 780px; position: relative; display: flex; flex-direction: column;
+  overflow: hidden; border-radius: 34px; background: var(--bg); color: var(--onSurface);
+  font-family: "Mi Sans", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Noto Sans SC", Roboto, sans-serif;
+  font-size: 13px; line-height: 20px; text-align: left;
+}
+.phone.light {
+  --primary: #22C55E; --onPrimary: #FFFFFF; --primaryContainer: #D2F3DE; --onPrimaryContainer: #0A3B1C;
+  --secondary: #438F5F; --onSecondary: #FFFFFF; --secondaryContainer: #DBF5E5; --onSecondaryContainer: #0B4420;
+  --tertiary: #2B9C42; --tertiaryContainer: #CEF2DB; --onTertiaryContainer: #09371A;
+  --error: #BA1A1A; --onError: #FFFFFF; --errorContainer: #FFDAD6; --onErrorContainer: #410002;
+  --bg: #F5FCF7; --surface: #F5FCF7; --onSurface: #191D17; --onSurfaceVariant: #414941; --surfaceVariant: #E0F6E8;
+  --scLowest: #F9FDFA; --scLow: #EFFAF3; --sc: #EBF9F0; --scHigh: #E5F8EC; --scHighest: #E0F6E8;
+  --outline: #52765F; --outlineVariant: #C1EED1;
+  --invSurface: #062712; --invOnSurface: #E8F9EE; --invPrimary: #64D68E;
+  --fav: #FF5A6E;
+}
+.phone.dark {
+  --primary: #64D68E; --onPrimary: #051D0E; --primaryContainer: #0F582A; --onPrimaryContainer: #D2F3DE;
+  --secondary: #9BE4B6; --onSecondary: #062712; --secondaryContainer: #0F582A; --onSecondaryContainer: #D2F3DE;
+  --tertiary: #7ADC9E; --tertiaryContainer: #0D4E25; --onTertiaryContainer: #D7F4E2;
+  --error: #FFB4AB; --onError: #690005; --errorContainer: #93000A; --onErrorContainer: #FFDAD6;
+  --bg: #020F07; --surface: #020F07; --onSurface: #E0E4DC; --onSurfaceVariant: #C1C9BE; --surfaceVariant: #083117;
+  --scLowest: #010904; --scLow: #031309; --sc: #04190C; --scHigh: #062310; --scHighest: #072B14;
+  --outline: #85DFA6; --outlineVariant: #0A3B1C;
+  --invSurface: #E0F6E8; --invOnSurface: #062712; --invPrimary: #22C55E;
+  --fav: #FF5A6E;
+}
+.phone h1, .phone h2, .phone h3, .phone p { margin: 0; font-weight: inherit; }
+.phone button { font-family: inherit; color: inherit; cursor: default; }
+.ic { display: inline-block; vertical-align: middle; flex: none; }
+
+.statusbar {
+  height: 24px; flex: none; display: flex; align-items: center; justify-content: space-between;
+  padding: 0 16px; font-size: 11px; line-height: 14px; font-weight: 600; color: var(--onSurface);
+  background: var(--bg); position: relative; z-index: 30;
+}
+.statusbar .sb-r { display: inline-flex; align-items: center; gap: 5px; }
+.statusbar svg { display: block; }
+
+.app { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; background: var(--bg); position: relative; scrollbar-width: none; }
+.app::-webkit-scrollbar { display: none; }
+
+/* typography tokens (TakanashiTypeTokens) */
+.f-dl { font-size: 28px; line-height: 36px; font-weight: 800; }
+.f-hl { font-size: 26px; line-height: 32px; font-weight: 800; }
+.f-hm { font-size: 24px; line-height: 30px; font-weight: 800; }
+.f-hs { font-size: 20px; line-height: 26px; font-weight: 700; }
+.f-tl { font-size: 17px; line-height: 24px; font-weight: 800; }
+.f-tm { font-size: 15px; line-height: 22px; font-weight: 700; }
+.f-ts { font-size: 14px; line-height: 20px; font-weight: 700; }
+.f-bm { font-size: 13px; line-height: 20px; font-weight: 400; }
+.f-bs { font-size: 11.5px; line-height: 16px; font-weight: 400; }
+.f-ll { font-size: 13px; line-height: 18px; font-weight: 500; }
+.f-lm { font-size: 11.5px; line-height: 16px; font-weight: 500; }
+.f-ls { font-size: 10.5px; line-height: 14px; font-weight: 500; }
+
+.row { display: flex; align-items: center; }
+.col { display: flex; flex-direction: column; }
+.grow { flex: 1; min-width: 0; }
+.wrap { flex-wrap: wrap; }
+.muted { color: var(--onSurfaceVariant); }
+.pri { color: var(--primary); }
+.err { color: var(--error); }
+.pad { padding-left: 16px; padding-right: 16px; }
+.pad20 { padding-left: 20px; padding-right: 20px; }
+.pad24 { padding-left: 24px; padding-right: 24px; }
+.clamp1, .clamp2, .clamp3 { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; }
+.clamp1 { -webkit-line-clamp: 1; }
+.clamp2 { -webkit-line-clamp: 2; }
+.clamp3 { -webkit-line-clamp: 3; }
+.ellipsis { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hr { height: 1px; background: var(--outlineVariant); opacity: .6; flex: none; }
+.hscroll { display: flex; overflow-x: auto; scrollbar-width: none; }
+.hscroll::-webkit-scrollbar { display: none; }
+
+/* shared controls */
+.btn {
+  appearance: none; border: 0; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  height: 40px; padding: 0 18px; border-radius: 20px; background: var(--primary); color: var(--onPrimary);
+  font-size: 13px; line-height: 18px; font-weight: 500; white-space: nowrap; flex: none;
+}
+.btn.sm { height: 32px; padding: 0 12px; font-size: 13px; line-height: 18px; border-radius: 16px; }
+.btn.lg { height: 48px; padding: 0 22px; font-size: 14px; font-weight: 700; border-radius: 24px; }
+.btn.full { width: 100%; }
+.btn.tonal { background: var(--secondaryContainer); color: var(--onSecondaryContainer); }
+.btn.outline { background: transparent; color: var(--primary); box-shadow: inset 0 0 0 1px var(--outline); }
+.btn.text { background: transparent; color: var(--primary); padding: 0 12px; }
+.btn.errfill { background: var(--errorContainer); color: var(--onErrorContainer); }
+.btn.disabled { background: var(--scHigh); color: var(--onSurfaceVariant); }
+.icon-btn {
+  appearance: none; border: 0; background: transparent; color: var(--onSurface); width: 40px; height: 40px;
+  border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; padding: 0; flex: none;
+}
+.icon-btn.sm { width: 32px; height: 32px; }
+.icon-btn.on-scrim { background: rgba(0,0,0,.32); color: #fff; }
+.text-btn {
+  appearance: none; border: 0; background: transparent; color: var(--primary); height: 36px; padding: 0 10px;
+  border-radius: 18px; display: inline-flex; align-items: center; gap: 3px; font-size: 13px; line-height: 18px;
+  font-weight: 500; white-space: nowrap; flex: none;
+}
+.text-btn.sm { height: 32px; padding: 0 7px; font-size: 13px; line-height: 18px; }
+.chip {
+  display: inline-flex; align-items: center; gap: 5px; height: 36px; padding: 0 12px; border-radius: 8px;
+  border: 1px solid var(--outlineVariant); color: var(--onSurfaceVariant); background: transparent;
+  font-size: 13px; line-height: 18px; font-weight: 500; white-space: nowrap; flex: none;
+}
+.chip.sel { background: var(--secondaryContainer); color: var(--onSecondaryContainer); border-color: transparent; }
+.chip.sm { height: 32px; padding: 0 10px; font-size: 13px; line-height: 18px; }
+.chip.pill { border-radius: 20px; }
+.chip.err { border-color: var(--error); color: var(--error); }
+.sw {
+  width: 52px; height: 32px; border-radius: 16px; background: var(--scHighest); box-shadow: inset 0 0 0 2px var(--outline);
+  position: relative; flex: none; display: inline-block;
+}
+.sw .sw-thumb { position: absolute; top: 6px; left: 6px; width: 16px; height: 16px; border-radius: 50%; background: var(--outline); }
+.sw.on { background: var(--primary); box-shadow: inset 0 0 0 2px var(--primary); }
+.sw.on .sw-thumb { left: 24px; top: 4px; width: 24px; height: 24px; background: var(--onPrimary); }
+.progress { height: 3px; border-radius: 2px; background: var(--surfaceVariant); overflow: hidden; flex: none; }
+.progress > i { display: block; height: 100%; background: var(--primary); border-radius: 2px; }
+.progress.lg { height: 4px; }
+
+/* poster */
+.poster { position: relative; display: block; width: 100%; aspect-ratio: 2 / 3; overflow: hidden; background: var(--scHigh); }
+.poster svg.art { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.poster svg text { font-family: "Mi Sans", -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; }
+
+/* bottom navigation (shell unchanged across directions) */
+.navbar {
+  flex: none; height: 64px; display: flex; align-items: center; justify-content: space-around;
+  background: var(--sc); border-top: 1px solid var(--outlineVariant); padding: 4px 8px 6px; z-index: 20;
+}
+.nav-item { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px; color: var(--onSurfaceVariant); font-size: 11.5px; line-height: 16px; font-weight: 500; }
+.nav-item .nav-ind { width: 60px; height: 30px; border-radius: 15px; display: flex; align-items: center; justify-content: center; }
+.nav-item.on { color: var(--onSurface); font-weight: 700; }
+.nav-item.on .nav-ind { background: var(--secondaryContainer); color: var(--onSecondaryContainer); }
+
+/* ============ A · 内容优先 / 紧凑流 ============ */
+.a-sticky { position: sticky; top: 0; z-index: 12; background: var(--bg); border-bottom: 1px solid var(--outlineVariant); }
+.a-titlebar { height: 44px; gap: 8px; }
+.a-toggle { display: inline-flex; align-items: center; gap: 4px; height: 30px; padding: 0 10px; border-radius: 15px; background: var(--scHigh); color: var(--onSurfaceVariant); font-size: 11.5px; line-height: 16px; font-weight: 500; }
+.a-toggle.on { background: var(--primaryContainer); color: var(--onPrimaryContainer); }
+.a-searchrow { display: flex; gap: 8px; padding-bottom: 10px; }
+.a-field { flex: 1; min-width: 0; height: 48px; border-radius: 16px; background: var(--scHigh); display: flex; align-items: center; gap: 8px; padding: 0 12px; color: var(--onSurfaceVariant); }
+.a-field .val { color: var(--onSurface); font-size: 13px; }
+.a-searchbtn { height: 48px; border-radius: 16px; padding: 0 16px; font-weight: 700; }
+.a-filterrow { display: flex; gap: 6px; align-items: center; overflow-x: auto; padding: 0 16px 10px; scrollbar-width: none; }
+.a-filterrow::-webkit-scrollbar { display: none; }
+.a-sep { width: 1px; height: 20px; background: var(--outlineVariant); flex: none; margin: 0 2px; }
+
+.a-home { padding-top: 14px; padding-bottom: 26px; display: flex; flex-direction: column; gap: 20px; }
+.a-sec-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.a-continue { gap: 8px; margin: 0 -16px; padding: 0 16px; }
+.a-cw { width: 104px; flex: none; display: flex; flex-direction: column; gap: 4px; }
+.a-cw .poster { border-radius: 16px; }
+.a-rchips { display: flex; flex-wrap: wrap; gap: 8px; }
+.a-rchip { display: inline-flex; align-items: center; gap: 1px; height: 36px; padding: 0 4px 0 12px; border-radius: 12px; background: var(--scHigh); color: var(--onSurface); font-size: 13px; line-height: 18px; font-weight: 500; }
+.a-rchip .ic { color: var(--onSurfaceVariant); margin-left: 2px; }
+.a-notice { background: var(--scLow); border-radius: 16px; padding: 12px; }
+.a-notice .ico { width: 34px; height: 34px; border-radius: 12px; background: var(--primaryContainer); color: var(--onPrimaryContainer); display: flex; align-items: center; justify-content: center; flex: none; }
+.a-hint { color: var(--onSurfaceVariant); }
+
+.a-fail { margin: 10px 16px 0; background: var(--scLow); border-radius: 12px; padding: 2px 4px 4px 10px; }
+.a-failrow { height: 34px; gap: 8px; display: flex; align-items: center; }
+.a-status { padding: 8px 16px 0; display: flex; flex-direction: column; gap: 1px; }
+.a-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px 8px; padding: 10px 16px 14px; }
+.a-tile-poster { position: relative; }
+.a-tile .poster { border-radius: 12px; }
+.a-badge { position: absolute; top: 4px; right: 4px; height: 18px; padding: 0 5px; border-radius: 8px; background: var(--primaryContainer); color: var(--onPrimaryContainer); font-size: 10.5px; line-height: 14px; font-weight: 500; display: inline-flex; align-items: center; }
+.a-tile-t { margin-top: 5px; }
+.a-skel { aspect-ratio: 2 / 3; border-radius: 12px; background: var(--scHigh); }
+.a-progwrap { display: flex; flex-direction: column; gap: 6px; padding: 12px 16px 0; }
+.a-state { padding: 40px 24px; display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; }
+.a-state .ico-lg { width: 48px; height: 48px; border-radius: 50%; background: var(--scHigh); color: var(--onSurfaceVariant); display: flex; align-items: center; justify-content: center; }
+
+.a-topbar { height: 48px; display: flex; align-items: center; padding: 0 4px; flex: none; }
+.a-hero { display: flex; gap: 12px; padding-top: 4px; padding-bottom: 12px; }
+.a-hero-poster { width: 92px; flex: none; }
+.a-hero-poster .poster { border-radius: 16px; }
+.a-meta { display: inline-flex; height: 22px; padding: 0 7px; border-radius: 8px; background: var(--scHigh); color: var(--onSurfaceVariant); font-size: 11.5px; line-height: 16px; font-weight: 500; align-items: center; }
+.a-chips { padding: 0 16px; gap: 6px; }
+.a-cta { height: 48px; border-radius: 16px; font-size: 15px; line-height: 22px; font-weight: 700; }
+.a-sec { padding-top: 18px; }
+.a-sec .sec-head { padding: 0 16px; margin-bottom: 8px; display: flex; align-items: center; gap: 6px; }
+.a-epgrid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; padding: 0 16px; }
+.a-ep { height: 48px; border-radius: 12px; background: var(--scHigh); display: flex; align-items: center; justify-content: center; font-size: 13px; line-height: 18px; font-weight: 500; color: var(--onSurface); }
+.a-ep.sel { background: var(--primary); color: var(--onPrimary); font-weight: 700; }
+.a-lines { padding: 0 16px; display: flex; flex-direction: column; gap: 6px; }
+.a-line { display: flex; align-items: center; height: 48px; padding: 0 12px; border-radius: 12px; background: var(--scLow); gap: 8px; font-size: 13px; line-height: 20px; }
+.a-line.sel { background: var(--primaryContainer); color: var(--onPrimaryContainer); }
+.a-line .nm { font-weight: 400; }
+.a-line.sel .nm { font-weight: 700; }
+.a-line .spd { font-size: 10.5px; line-height: 14px; font-weight: 500; color: var(--onSurfaceVariant); }
+.a-line.sel .spd { color: var(--primary); }
+.a-line.dim .spd { color: var(--error); }
+.a-fold { display: flex; align-items: center; height: 44px; padding: 0 12px; font-size: 12px; line-height: 16px; font-weight: 500; color: var(--onSurfaceVariant); gap: 4px; }
+.a-synopsis { padding: 0 16px; }
+.a-info-row { display: flex; gap: 8px; padding: 0 16px; }
+
+.a-pagehead { height: 48px; display: flex; align-items: center; }
+.a-mine { padding-bottom: 26px; display: flex; flex-direction: column; gap: 14px; }
+.a-footprint { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; background: var(--scLow); border-radius: 12px; padding: 10px 12px; }
+.a-rulelink { display: flex; align-items: center; gap: 8px; background: var(--primaryContainer); color: var(--onPrimaryContainer); border-radius: 16px; padding: 12px 14px; }
+.a-group { display: flex; flex-direction: column; gap: 6px; }
+.a-gtitle { padding-left: 2px; }
+.a-card16 { border-radius: 16px; background: var(--scLow); overflow: hidden; }
+.a-row { display: flex; align-items: center; gap: 10px; padding: 11px 12px; }
+.a-row .sw { margin-left: 2px; }
+
+.a-favhead { padding-top: 10px; padding-bottom: 10px; }
+.a-seg2 { display: inline-flex; background: var(--scHigh); border-radius: 12px; padding: 2px; }
+.a-seg2 span { height: 30px; padding: 0 13px; display: inline-flex; align-items: center; border-radius: 10px; font-size: 13px; line-height: 18px; font-weight: 500; color: var(--onSurfaceVariant); }
+.a-seg2 .on { background: var(--secondaryContainer); color: var(--onSecondaryContainer); font-weight: 700; }
+.poster-heart { position: absolute; top: 4px; right: 4px; width: 30px; height: 30px; border-radius: 50%; background: rgba(0,0,0,.45); color: var(--fav); display: flex; align-items: center; justify-content: center; }
+.a-hlist { display: flex; flex-direction: column; }
+.a-hrow { display: flex; align-items: center; gap: 12px; padding: 10px 0; }
+.a-hrow .poster { width: 48px; border-radius: 8px; flex: none; }
+
+.a-sechead { height: 48px; display: flex; align-items: center; gap: 2px; }
+.a-sechead .acts { margin-left: auto; display: flex; align-items: center; }
+.a-tools { display: flex; align-items: center; gap: 6px; padding-top: 2px; padding-bottom: 10px; }
+.a-rulegroup { border-radius: 16px; background: var(--scLow); margin: 0 16px 22px; overflow: hidden; }
+.a-rule { padding: 11px 12px 6px; }
+.a-ruleacts { display: flex; align-items: center; gap: 0; margin: 2px 0 0 -7px; }
+
+.a-head { height: 48px; display: flex; align-items: center; gap: 2px; }
+.a-appear { padding-bottom: 26px; display: flex; flex-direction: column; gap: 16px; padding-top: 4px; }
+.a-agroup { display: flex; flex-direction: column; gap: 6px; }
+.a-seedgrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; padding: 12px; }
+.a-seed { height: 44px; border-radius: 12px; background: var(--scHigh); display: flex; align-items: center; gap: 7px; padding: 0 9px; font-size: 11.5px; line-height: 16px; font-weight: 500; color: var(--onSurface); }
+.a-seed.sel { background: var(--primaryContainer); color: var(--onPrimaryContainer); }
+.a-dot { width: 14px; height: 14px; border-radius: 50%; flex: none; }
+.a-preview { border-radius: 28px; background: var(--primaryContainer); color: var(--onPrimaryContainer); padding: 14px 16px; }
+
+/* ============ CSS-B ============ */
+/* B · 分区卡片：28dp 大圆角卡片 + 强分区标题 + 主次层级 */
+.b-head { padding-top: 14px; padding-bottom: 10px; }
+.b-card { border-radius: 28px; background: var(--scLow); }
+.b-searchcard { padding: 14px; }
+.b-field { flex: 1; min-width: 0; height: 48px; border-radius: 16px; background: var(--scHigh); display: flex; align-items: center; gap: 8px; padding: 0 12px; color: var(--onSurfaceVariant); }
+.b-field .val { color: var(--onSurface); font-size: 13px; line-height: 20px; font-weight: 400; }
+.b-searchcard .btn { height: 48px; border-radius: 16px; padding: 0 18px; font-weight: 700; }
+.b-sectionhead { display: flex; align-items: center; justify-content: space-between; margin: 20px 2px 10px; }
+.b-cw { width: 156px; flex: none; border-radius: 28px; background: var(--scLow); overflow: hidden; }
+.b-cw-body { padding: 8px; display: flex; flex-direction: column; gap: 4px; }
+.b-rchips { display: flex; flex-wrap: wrap; gap: 8px; }
+.b-rchip { display: inline-flex; align-items: center; height: 36px; padding: 0 4px 0 12px; border-radius: 12px; background: var(--scHigh); gap: 2px; font-size: 13px; line-height: 18px; font-weight: 500; }
+.b-rchip .ic { color: var(--onSurfaceVariant); margin-left: 2px; }
+.b-emptycard { padding: 20px; display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
+.b-emptycard .ico { width: 40px; height: 40px; border-radius: 14px; background: var(--primaryContainer); color: var(--onPrimaryContainer); display: flex; align-items: center; justify-content: center; }
+.b-filtercard { margin-top: 2px; padding: 12px 14px; }
+.b-chips { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
+.b-chips::-webkit-scrollbar { display: none; }
+.b-failbox { padding: 2px 0 2px; }
+.b-failhead { display: flex; align-items: center; gap: 6px; height: 30px; }
+.b-failrow { display: flex; align-items: center; gap: 8px; height: 34px; }
+.b-statlines { display: flex; flex-direction: column; gap: 2px; }
+.b-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 14px 12px; padding: 14px 16px 4px; }
+.b-mcard { border-radius: 28px; background: var(--scLow); overflow: hidden; }
+.b-mcard-body { padding: 9px 10px 11px; }
+.b-mcard-body .t { margin-bottom: 2px; }
+.b-mcard-poster { position: relative; }
+.b-badge { position: absolute; top: 8px; right: 8px; height: 22px; padding: 0 7px; border-radius: 8px; background: var(--primaryContainer); color: var(--onPrimaryContainer); font-size: 10.5px; line-height: 14px; font-weight: 500; display: inline-flex; align-items: center; }
+.poster-heart { position: absolute; top: 6px; right: 6px; width: 32px; height: 32px; border-radius: 50%; background: rgba(0,0,0,.45); color: var(--fav); display: flex; align-items: center; justify-content: center; }
+.b-skel { border-radius: 28px; background: var(--scLow); overflow: hidden; }
+.b-skel .ph { aspect-ratio: 2 / 3; background: var(--scHigh); }
+.b-skel .ln { height: 12px; margin: 10px 10px 0; border-radius: 4px; background: var(--scHigh); }
+.b-skel .ln.short { width: 55%; margin-bottom: 12px; }
+.b-loadingcard { margin: 14px 16px 0; padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; }
+.b-emptycent { margin: 16px; padding: 28px 20px; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; }
+.b-emptycent .ico-lg { width: 52px; height: 52px; border-radius: 50%; background: var(--scHigh); color: var(--onSurfaceVariant); display: flex; align-items: center; justify-content: center; margin-bottom: 4px; }
+.b-loadmore { padding: 12px 16px 22px; }
+
+/* B detail */
+.b-hero { position: relative; height: 300px; overflow: hidden; flex: none; }
+.b-hero > .poster { position: absolute; inset: 0; width: 100%; height: 100%; aspect-ratio: auto; }
+.b-hero .shade { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(0,0,0,.34) 0%, rgba(0,0,0,.52) 52%, rgba(0,0,0,.62) 82%, var(--bg) 100%); }
+.b-topbar { position: absolute; top: 6px; left: 4px; right: 4px; height: 48px; display: flex; align-items: center; z-index: 3; }
+.b-hero-content { position: absolute; left: 16px; right: 16px; bottom: 34px; display: flex; align-items: flex-end; gap: 14px; z-index: 3; }
+.b-hero-poster { width: 96px; flex: none; }
+.b-hero-poster .poster { position: relative; border-radius: 16px; }
+.b-hchip { display: inline-flex; align-items: center; height: 24px; padding: 0 8px; border-radius: 12px; background: rgba(255,255,255,.18); color: #fff; font-size: 11.5px; line-height: 16px; font-weight: 500; }
+.b-actionwrap { padding: 0 16px; margin-top: -20px; position: relative; z-index: 4; }
+.b-actioncard { padding: 14px 16px 16px; box-shadow: 0 2px 10px rgba(0,0,0,.06); }
+.b-sh { font-size: 15px; line-height: 22px; font-weight: 700; margin: 20px 2px 8px; }
+.b-padcard { padding: 14px 16px; }
+.b-kv { display: flex; gap: 10px; padding: 8px 0; }
+.b-kv .k { width: 58px; flex: none; }
+.b-linerow { display: flex; align-items: center; height: 52px; padding: 0 12px; border-radius: 12px; background: var(--scHigh); gap: 8px; font-size: 13px; line-height: 20px; }
+.b-linerow.sel { background: var(--primaryContainer); color: var(--onPrimaryContainer); }
+.b-linerow .nm { font-weight: 400; }
+.b-linerow.sel .nm { font-weight: 700; }
+.b-linerow .spd { font-size: 10.5px; line-height: 14px; font-weight: 500; color: var(--onSurfaceVariant); }
+.b-linerow.sel .spd { color: var(--primary); }
+.b-linerow.dim .spd { color: var(--error); }
+.b-lines { display: flex; flex-direction: column; gap: 6px; padding: 0 12px 8px; }
+.b-fold { display: flex; align-items: center; gap: 4px; height: 42px; padding: 0 12px; font-size: 12px; font-weight: 500; color: var(--onSurfaceVariant); }
+.b-epgrid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; padding: 12px 12px 14px; }
+.b-ep { height: 48px; border-radius: 12px; background: var(--scHigh); display: flex; align-items: center; justify-content: center; font-size: 13px; line-height: 18px; font-weight: 500; }
+.b-ep.sel { background: var(--primary); color: var(--onPrimary); font-weight: 700; }
+.b-footspace { height: 26px; }
+
+/* B mine */
+.b-herotile { border-radius: 28px 28px 62px 28px; background: var(--primaryContainer); color: var(--onPrimaryContainer); padding: 18px; }
+.b-herotile .arrow { width: 32px; height: 32px; border-radius: 50%; background: rgba(0,0,0,.08); display: flex; align-items: center; justify-content: center; }
+.b-group { margin-top: 18px; }
+.b-gtitle { font-size: 15px; line-height: 22px; font-weight: 700; margin: 0 2px 8px; }
+.b-gcard { padding: 0 16px; }
+.b-grow { display: flex; align-items: center; gap: 12px; padding: 14px 0; min-height: 56px; }
+.b-grow .sw { margin-left: 2px; }
+.b-btncard { padding: 14px 16px; }
+.b-abouthint { margin-top: 3px; }
+
+/* B favorites */
+.b-tabs { display: flex; border-bottom: 1px solid var(--outlineVariant); margin-top: 12px; }
+.b-tab { flex: 1; height: 44px; display: flex; align-items: center; justify-content: center; font-size: 14px; line-height: 20px; font-weight: 700; color: var(--onSurfaceVariant); position: relative; }
+.b-tab.on { color: var(--primary); }
+.b-tab.on::after { content: ''; position: absolute; left: 50%; transform: translateX(-50%); bottom: 0; width: 48px; height: 3px; border-radius: 3px 3px 0 0; background: var(--primary); }
+.b-hlist { padding: 12px 16px 22px; display: flex; flex-direction: column; gap: 10px; }
+.b-hrow { display: flex; align-items: center; gap: 12px; padding: 8px; border-radius: 28px; background: var(--scLow); }
+.b-hrow .poster { width: 72px; border-radius: 16px; flex: none; }
+
+/* B secondary */
+.b-pagebar { height: 56px; display: flex; align-items: center; gap: 2px; padding: 0 8px 0 4px; }
+.b-toolcard { margin: 2px 16px 0; padding: 12px 14px; }
+.b-toolrow { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.b-rulecard { margin: 0 16px 10px; padding: 14px 16px 8px; border-radius: 28px; background: var(--scLow); }
+.b-ruleacts { display: flex; align-items: center; gap: 0; margin: 2px 0 0 -7px; }
+.b-seedgrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; padding: 12px; }
+.b-seed { height: 46px; border-radius: 16px; background: var(--scHigh); display: flex; align-items: center; gap: 7px; padding: 0 9px; font-size: 11.5px; line-height: 16px; font-weight: 500; }
+.b-seed.sel { background: var(--primaryContainer); color: var(--onPrimaryContainer); }
+.b-dot { width: 16px; height: 16px; border-radius: 50%; flex: none; }
+.b-preview { border-radius: 28px; background: var(--primaryContainer); color: var(--onPrimaryContainer); padding: 16px; }
+.b-cardpad { padding: 14px 16px; }
+
+/* ============ CSS-C ============ */
+/* C · 编辑式 / 沉浸式：大图 Hero、留白、大字排版、无卡片容器、常驻 FAB */
+.c-pad { padding-left: 24px; padding-right: 24px; }
+.c-masthead { padding-top: 22px; padding-bottom: 12px; }
+.c-searchpill { height: 52px; border-radius: 28px; background: var(--scHigh); display: flex; align-items: center; gap: 10px; padding: 0 6px 0 16px; margin: 0 24px; color: var(--onSurfaceVariant); }
+.c-searchpill .val { color: var(--onSurface); font-size: 13px; line-height: 20px; font-weight: 400; }
+.c-go { width: 40px; height: 40px; border-radius: 50%; background: var(--primary); color: var(--onPrimary); display: flex; align-items: center; justify-content: center; flex: none; }
+.c-exact { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 8px 24px 0; }
+.c-sechead { display: flex; align-items: baseline; justify-content: space-between; margin: 26px 24px 12px; }
+.c-continue { display: flex; gap: 14px; overflow-x: auto; padding: 0 24px 4px; scrollbar-width: none; }
+.c-continue::-webkit-scrollbar { display: none; }
+.c-cw { position: relative; width: 208px; flex: none; border-radius: 28px; overflow: hidden; background: var(--scHigh); }
+.c-cw .poster { aspect-ratio: 2 / 3; }
+.c-cw-info { position: absolute; left: 0; right: 0; bottom: 0; padding: 40px 14px 14px; background: linear-gradient(180deg, transparent, rgba(0,0,0,.76)); color: #fff; display: flex; flex-direction: column; gap: 4px; }
+.c-cw-info .progress { background: rgba(255,255,255,.28); }
+.c-cw-info .progress > i { background: #fff; }
+.c-recent { padding: 0 24px; }
+.c-rrow { display: flex; align-items: center; gap: 12px; height: 50px; border-bottom: 1px solid var(--outlineVariant); }
+.c-emptybig { padding: 34px 24px 30px; display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; }
+.c-emptybig .ico-lg { width: 72px; height: 72px; border-radius: 50%; background: var(--scHigh); color: var(--onSurfaceVariant); display: flex; align-items: center; justify-content: center; margin-bottom: 6px; }
+
+/* C results */
+.c-resbar { display: flex; align-items: center; gap: 6px; padding: 10px 16px 0 8px; }
+.c-resbar .c-searchpill { margin: 0; flex: 1; height: 48px; }
+.c-reshead { padding: 18px 24px 0; }
+.c-chips { display: flex; gap: 8px; overflow-x: auto; padding: 14px 24px 2px; scrollbar-width: none; }
+.c-chips::-webkit-scrollbar { display: none; }
+.c-fail { padding: 0 24px; margin-top: 10px; }
+.c-failrow { display: flex; align-items: center; gap: 8px; height: 42px; border-bottom: 1px solid var(--outlineVariant); }
+.c-statlines { padding: 10px 0 2px; display: flex; flex-direction: column; gap: 2px; }
+.c-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 22px 16px; padding: 16px 24px 6px; }
+.c-tile-poster { position: relative; }
+.c-tile .poster { border-radius: 20px; }
+.c-badge { position: absolute; top: 8px; right: 8px; height: 22px; padding: 0 8px; border-radius: 11px; background: rgba(0,0,0,.5); color: #fff; font-size: 10.5px; line-height: 14px; font-weight: 500; display: inline-flex; align-items: center; }
+.c-tile-t { margin-top: 8px; }
+.c-more { padding: 14px 24px 28px; display: flex; justify-content: center; }
+.c-skel .ph { aspect-ratio: 2 / 3; border-radius: 20px; background: var(--scHigh); }
+.c-skel .ln { height: 12px; margin-top: 9px; border-radius: 4px; background: var(--scHigh); }
+.c-skel .ln.short { width: 55%; }
+.c-prog { padding: 18px 24px 0; display: flex; flex-direction: column; gap: 8px; }
+
+/* C detail */
+.c-hero { position: relative; height: 420px; overflow: hidden; flex: none; }
+.c-hero > .poster { position: absolute; inset: 0; width: 100%; height: 100%; aspect-ratio: auto; }
+.c-hero .shade { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(0,0,0,.28) 0%, rgba(0,0,0,.12) 34%, rgba(0,0,0,.5) 70%, rgba(0,0,0,.78) 100%); }
+.c-herobar { position: absolute; top: 8px; left: 8px; right: 8px; height: 48px; display: flex; align-items: center; z-index: 3; }
+.c-heroinfo { position: absolute; left: 24px; right: 24px; bottom: 26px; z-index: 3; color: #fff; }
+.c-body { padding: 2px 24px 0; }
+.c-sec { margin-top: 24px; }
+.c-sh { font-size: 20px; line-height: 26px; font-weight: 700; margin-bottom: 8px; }
+.c-line { display: flex; align-items: center; gap: 8px; height: 48px; border-bottom: 1px solid var(--outlineVariant); }
+.c-line .nm { font-size: 13px; line-height: 20px; font-weight: 400; }
+.c-line.sel .nm { color: var(--primary); font-weight: 700; }
+.c-line .spd { font-size: 11.5px; line-height: 16px; font-weight: 500; color: var(--onSurfaceVariant); }
+.c-line.sel .spd { color: var(--primary); }
+.c-line.dim .spd { color: var(--error); }
+.c-fold { display: flex; align-items: center; gap: 4px; height: 44px; border-bottom: 1px solid var(--outlineVariant); font-size: 12px; line-height: 16px; font-weight: 500; color: var(--onSurfaceVariant); }
+.c-epgrid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+.c-ep { height: 52px; border-radius: 12px; background: var(--scLow); display: flex; align-items: center; justify-content: center; font-size: 13px; line-height: 18px; font-weight: 500; }
+.c-ep.sel { background: var(--primary); color: var(--onPrimary); font-weight: 700; }
+.c-kv { display: flex; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--outlineVariant); }
+.c-kv .k { width: 58px; flex: none; }
+.c-fab { position: absolute; right: 18px; bottom: 22px; z-index: 25; display: inline-flex; align-items: center; gap: 8px; height: 56px; padding: 0 22px 0 18px; border-radius: 28px; border: 0; background: var(--primary); color: var(--onPrimary); font-size: 14px; line-height: 20px; font-weight: 700; box-shadow: 0 6px 18px rgba(0,0,0,.28); }
+.c-footspace { height: 112px; }
+
+/* C mine */
+.c-stats { display: flex; gap: 28px; padding: 6px 0 2px; }
+.c-stat .num { font-size: 28px; line-height: 36px; font-weight: 800; }
+.c-banner { margin: 16px 24px 0; border-radius: 28px 28px 62px 28px; background: var(--primaryContainer); color: var(--onPrimaryContainer); padding: 20px 18px; }
+.c-sec-head { font-size: 15px; line-height: 22px; font-weight: 700; margin: 22px 0 2px; }
+.c-row { display: flex; align-items: center; gap: 12px; padding: 13px 0; border-bottom: 1px solid var(--outlineVariant); }
+.c-row .sw { margin-left: 2px; }
+.c-rows { border-top: 1px solid var(--outlineVariant); }
+.c-btnpad { padding: 12px 0 2px; }
+
+/* C favorites */
+.c-tabs { display: flex; gap: 24px; padding: 0 24px; }
+.c-tab { font-size: 20px; line-height: 26px; font-weight: 700; color: var(--onSurfaceVariant); padding-bottom: 8px; position: relative; }
+.c-tab.on { color: var(--onSurface); }
+.c-tab.on::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 3px; border-radius: 3px; background: var(--primary); }
+.c-hlist { padding: 2px 24px 28px; }
+.c-hrow { display: flex; align-items: center; gap: 14px; padding: 14px 0; border-bottom: 1px solid var(--outlineVariant); }
+.c-hrow .poster { width: 64px; border-radius: 12px; flex: none; }
+
+/* C secondary */
+.c-pagehead { padding-top: 8px; }
+.c-pagehead-row { display: flex; align-items: center; padding: 0 20px 0 12px; height: 48px; }
+.c-pagehead .title { padding: 2px 24px 0; }
+.c-toolrow { display: flex; align-items: center; gap: 4px; padding: 14px 24px 4px; flex-wrap: wrap; }
+.c-rules { padding: 0 24px 28px; }
+.c-rule { padding: 14px 0 8px; border-bottom: 1px solid var(--outlineVariant); }
+.c-ruleacts { display: flex; align-items: center; gap: 0; margin: 2px 0 0 -7px; }
+.c-appear { padding-bottom: 28px; }
+.c-agroup { margin-top: 20px; }
+.c-agtitle { font-size: 15px; line-height: 22px; font-weight: 700; margin-bottom: 8px; }
+.c-seedgrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px 8px; padding: 4px 0 2px; }
+.c-seed { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.c-seedsw { width: 42px; height: 42px; border-radius: 50%; }
+.c-seed.sel .c-seedsw { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--primary); }
+.c-seed .nm { font-size: 11.5px; line-height: 16px; font-weight: 500; color: var(--onSurfaceVariant); }
+.c-seed.sel .nm { color: var(--onSurface); font-weight: 700; }
+.c-optrows { border-top: 1px solid var(--outlineVariant); }
+.c-opt { display: flex; align-items: center; gap: 12px; padding: 13px 0; border-bottom: 1px solid var(--outlineVariant); }
+.c-preview { border-radius: 28px; background: var(--primaryContainer); color: var(--onPrimaryContainer); padding: 18px; }
+</style>
+</head>
+<body class="desk">
+<div class="chrome" id="chrome">
+  <div class="chrome-in">
+    <div class="chrome-row">
+      <span class="brand">Takanashi · UI 布局方向原型 <small>#202 · 仅布局骨架 · 沿用现有 tokens · 360×780 手机竖屏</small></span>
+      <span style="flex:1"></span>
+      <label class="chk"><input type="checkbox" id="cmp"> 三方向并排对照</label>
+    </div>
+    <div class="chrome-row">
+      <span class="lab">方向</span>
+      <div class="seg" id="seg-variant">
+        <button data-v="A">A · 内容优先 / 紧凑流</button>
+        <button data-v="B">B · 分区卡片</button>
+        <button data-v="C">C · 编辑式 / 沉浸式</button>
+      </div>
+      <span class="lab">屏幕</span>
+      <div class="seg" id="seg-screen">
+        <button data-s="search">搜索首屏</button>
+        <button data-s="results">搜索结果</button>
+        <button data-s="detail">详情</button>
+        <button data-s="mine">我的</button>
+        <button data-s="favorites">收藏 / 历史</button>
+        <button data-s="rules">规则管理</button>
+        <button data-s="appearance">外观</button>
+      </div>
+      <span class="lab">状态</span>
+      <div class="seg" id="seg-state"></div>
+      <span class="lab">主题</span>
+      <div class="seg" id="seg-theme">
+        <button data-theme="light">浅色</button>
+        <button data-theme="dark">深色</button>
+      </div>
+    </div>
+  </div>
+</div>
+<div class="stage" id="stage"></div>
+<div class="fswitcher" id="fswitcher">
+  <button id="f-prev" title="上一个方向（←）">‹</button>
+  <div class="f-label" id="f-label"></div>
+  <button id="f-next" title="下一个方向（→）">›</button>
+</div>
+
+<script>
+/* =====================================================================
+   PROTOTYPE STATE + DATA
+   ===================================================================== */
+const PARAMS = new URLSearchParams(location.search);
+const SHOT = PARAMS.get('shot'); // null | '1' | 'full'
+const S = {
+  variant: (PARAMS.get('variant') || 'A').toUpperCase(),
+  screen: PARAMS.get('screen') || 'search',
+  state: PARAMS.get('state') || '',
+  theme: PARAMS.get('theme') || 'light',
+  compare: PARAMS.get('compare') === '1',
+};
+if (!['A','B','C'].includes(S.variant)) S.variant = 'A';
+if (!['light','dark'].includes(S.theme)) S.theme = 'light';
+if (SHOT) S.compare = false;
+
+const STATES = {
+  search: [['default','默认'],['no-rules','无规则空态']],
+  results: [['default','默认（含加载更多）'],['loading','加载中'],['more','加载更多'],['empty','空结果'],['failed','全部失败'],['exact','精确匹配无结果']],
+  detail: [['default','默认'],['speed','测速中']],
+  mine: [['default','默认']],
+  favorites: [['fav','收藏网格'],['history','历史列表']],
+  rules: [['default','默认']],
+  appearance: [['default','默认']],
+};
+function defaultState(screen) {
+  if (screen === 'favorites') return 'fav';
+  return 'default';
+}
+if (!STATES[S.screen]) S.screen = 'search';
+if (S.state === '') S.state = defaultState(S.screen);
+if (!STATES[S.screen].some(x => x[0] === S.state)) S.state = defaultState(S.screen);
+
+/* ---------- icons (Material Symbols-like paths) ---------- */
+const ICONS = {
+  search: 'M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5A6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z',
+  favorite: 'M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z',
+  fav_border: 'M16.5 3c-1.74 0-3.41.81-4.5 2.09C10.91 3.81 9.24 3 7.5 3 4.42 3 2 5.42 2 8.5c0 3.78 3.4 6.86 8.55 11.54L12 21.35l1.45-1.32C18.6 15.36 22 12.28 22 8.5 22 5.42 19.58 3 16.5 3zm-4.4 15.55l-.1.1-.1-.1C7.14 14.24 4 11.39 4 8.5 4 6.5 5.5 5 7.5 5c1.54 0 3.04.99 3.57 2.36h1.87C13.46 5.99 14.96 5 16.5 5c2 0 3.5 1.5 3.5 3.5 0 2.89-3.14 5.74-7.9 10.05z',
+  person: 'M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z',
+  arrow_back: 'M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z',
+  close: 'M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z',
+  delete: 'M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z',
+  refresh: 'M17.65 6.35A7.99 7.99 0 0 0 12 4a8 8 0 0 0-8 8 8 8 0 0 0 8 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0 1 12 18a6 6 0 1 1 0-12c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z',
+  play: 'M8 5v14l11-7z',
+  chevron_right: 'M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z',
+  expand: 'M16.59 8.59L12 13.17 7.41 8.59 6 10l6 6 6-6z',
+  tune: 'M3 17v2h6v-2H3zM3 5v2h10V5H3zm10 16v-2h8v-2h-8v-2h-2v6h2zM7 9v2H3v2h4v2h2V9H7zm14 4v-2H11v2h10zm-6-4h2V7h4V5h-4V3h-2v6z',
+  check: 'M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z',
+  more: 'M12 8c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm0 2c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0 6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z',
+  movie: 'M18 3v2h-2V3H8v2H6V3H4v18h2v-2h2v2h8v-2h2v2h2V3h-2zM8 17H6v-2h2v2zm0-4H6v-2h2v2zm0-4H6V7h2v2zm10 8h-2v-2h2v2zm0-4h-2v-2h2v2zm0-4h-2V7h2v2z',
+};
+function icon(name, size = 24, style = '') {
+  return `<svg class="ic" width="${size}" height="${size}" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"${style ? ` style="${style}"` : ''}><path d="${ICONS[name]}"/></svg>`;
+}
+function sw(on) { return `<span class="sw${on ? ' on' : ''}"><span class="sw-thumb"></span></span>`; }
+
+/* ---------- poster art (offline, token-independent decorative imagery) ---------- */
+const MOVIES = {
+  santi: { title: '三体', sub: 'THREE-BODY', pal: ['#071E2B', '#0E4C63', '#6FE3FF'], art: 'orbit' },
+  santi24: { title: '三体', sub: '3 BODY PROBLEM', pal: ['#0D0B1F', '#2B2463', '#FFB86B'], art: 'stars' },
+  santiAnime: { title: '三体·动画', sub: 'ANIMATION', pal: ['#141024', '#3A1B5C', '#FF7AD9'], art: 'grid' },
+  santiExtra: { title: '三体·番外', sub: 'SIDE STORY', pal: ['#0A1F1A', '#14523C', '#8FE3B0'], art: 'waves' },
+  mySanti: { title: '我的三体', sub: 'MY THREE-BODY', pal: ['#12202B', '#274B63', '#FFD27A'], art: 'peaks' },
+  santiGuide: { title: '三体漫游指南', sub: 'THE GUIDE', pal: ['#1F1408', '#5C3B11', '#FFC46B'], art: 'sun' },
+  santiMovie: { title: '三体·剧场版', sub: 'THE MOVIE', pal: ['#1A0B0B', '#5A1616', '#FF8A7A'], art: 'noir' },
+  wandering2: { title: '流浪地球2', sub: 'THE WANDERING EARTH II', pal: ['#0B1A33', '#1F3F7A', '#FFB35C'], art: 'sun' },
+  oppenheimer: { title: '奥本海默', sub: 'OPPENHEIMER', pal: ['#141414', '#3B2414', '#FF8B3D'], art: 'noir' },
+  blossoms: { title: '繁花', sub: 'BLOSSOMS SHANGHAI', pal: ['#2A0B12', '#6B1B2A', '#F5C16C'], art: 'floral' },
+  longSeason: { title: '漫长的季节', sub: 'THE LONG SEASON', pal: ['#10241F', '#28503F', '#D9C27A'], art: 'waves' },
+  dune2: { title: '沙丘2', sub: 'DUNE PART TWO', pal: ['#2A1A0E', '#7A4A1F', '#F0C27A'], art: 'dunes' },
+};
+function artShapes(m) {
+  const [a, b, c] = m.pal;
+  switch (m.art) {
+    case 'orbit': return `
+      <circle cx="138" cy="92" r="66" fill="none" stroke="${c}" stroke-width="1.5" opacity=".55"/>
+      <circle cx="138" cy="92" r="44" fill="none" stroke="${c}" stroke-width="1" opacity=".32"/>
+      <circle cx="138" cy="92" r="20" fill="${c}" opacity=".9"/>
+      <circle cx="54" cy="178" r="88" fill="${c}" opacity=".1"/>
+      <circle cx="42" cy="48" r="1.8" fill="${c}" opacity=".9"/><circle cx="70" cy="30" r="1.2" fill="#fff" opacity=".7"/><circle cx="170" cy="200" r="1.5" fill="${c}" opacity=".7"/><circle cx="28" cy="120" r="1.3" fill="#fff" opacity=".55"/>`;
+    case 'stars': return `
+      <circle cx="128" cy="110" r="92" fill="${c}" opacity=".12"/>
+      <circle cx="128" cy="110" r="56" fill="${c}" opacity=".14"/>
+      <circle cx="150" cy="84" r="30" fill="${c}" opacity=".9"/>
+      <circle cx="60" cy="190" r="4" fill="${c}" opacity=".7"/>
+      <circle cx="36" cy="60" r="1.8" fill="#fff" opacity=".8"/><circle cx="78" cy="34" r="1.4" fill="${c}" opacity=".9"/><circle cx="170" cy="184" r="2" fill="#fff" opacity=".7"/><circle cx="44" cy="130" r="1.4" fill="#fff" opacity=".6"/><circle cx="90" cy="86" r="1.2" fill="${c}" opacity=".8"/>`;
+    case 'grid': return `
+      <rect x="34" y="54" width="132" height="140" fill="none" stroke="${c}" stroke-width="1.2" opacity=".5"/>
+      <rect x="52" y="78" width="96" height="92" fill="${c}" opacity=".18"/>
+      <path d="M34 194 L166 54 M34 154 L126 54 M34 114 L86 54 M74 194 L166 94 M114 194 L166 134" stroke="${c}" stroke-width="1" opacity=".45"/>
+      <circle cx="136" cy="96" r="12" fill="${c}" opacity=".95"/>`;
+    case 'waves': return `
+      <path d="M0 180 Q 50 150 100 178 T 200 174 L200 300 L0 300Z" fill="${c}" opacity=".38"/>
+      <path d="M0 210 Q 55 182 105 208 T 200 200 L200 300 L0 300Z" fill="${c}" opacity=".28"/>
+      <path d="M0 240 Q 50 220 110 244 T 200 230 L200 300 L0 300Z" fill="${c}" opacity=".22"/>
+      <circle cx="142" cy="82" r="26" fill="none" stroke="${c}" stroke-width="1.5" opacity=".65"/>`;
+    case 'peaks': return `
+      <polygon points="0,246 68,118 132,246" fill="${c}" opacity=".55"/>
+      <polygon points="84,246 152,86 226,246" fill="${c}" opacity=".32"/>
+      <polygon points="0,246 68,118 104,164 68,164 40,214" fill="#fff" opacity=".18"/>
+      <circle cx="146" cy="62" r="18" fill="${c}" opacity=".9"/>`;
+    case 'sun': return `
+      <circle cx="100" cy="108" r="64" fill="${c}" opacity=".92"/>
+      <rect x="0" y="124" width="200" height="5" fill="${a}"/>
+      <rect x="0" y="142" width="200" height="6" fill="${a}"/>
+      <rect x="0" y="162" width="200" height="8" fill="${a}"/>
+      <rect x="0" y="186" width="200" height="9" fill="${a}"/>
+      <circle cx="100" cy="108" r="34" fill="${a}" opacity=".85"/>
+      <path d="M0 242 Q 80 214 200 236 L200 300 L0 300Z" fill="${c}" opacity=".38"/>`;
+    case 'noir': return `
+      <circle cx="100" cy="142" r="86" fill="none" stroke="${c}" stroke-width="16" opacity=".2"/>
+      <circle cx="100" cy="142" r="52" fill="none" stroke="${c}" stroke-width="5" opacity=".5"/>
+      <circle cx="100" cy="142" r="26" fill="${c}" opacity=".92"/>
+      <path d="M100 6 L100 62 M100 222 L100 292 M0 142 L46 142 M154 142 L200 142" stroke="${c}" stroke-width="1.2" opacity=".55"/>`;
+    case 'floral': return `
+      <circle cx="82" cy="104" r="58" fill="${c}" opacity=".2"/>
+      <circle cx="140" cy="148" r="66" fill="${c}" opacity=".15"/>
+      <circle cx="118" cy="90" r="34" fill="none" stroke="${c}" stroke-width="2" opacity=".6"/>
+      <circle cx="60" cy="176" r="22" fill="${c}" opacity=".35"/>
+      <circle cx="146" cy="62" r="9" fill="${c}" opacity=".8"/>`;
+    case 'dunes': return `
+      <path d="M0 196 Q 60 158 120 186 T 200 178 L200 300 L0 300Z" fill="${c}" opacity=".5"/>
+      <path d="M0 228 Q 70 196 140 224 T 200 214 L200 300 L0 300Z" fill="${c}" opacity=".3"/>
+      <circle cx="142" cy="78" r="34" fill="${c}" opacity=".92"/>
+      <path d="M0 150 Q 60 136 110 152 T 200 146" fill="none" stroke="${c}" stroke-width="1" opacity=".4"/>`;
+    default: return '';
+  }
+}
+function artSVG(m, showTitle = true) {
+  return `<svg class="art" viewBox="0 0 200 300" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+    <defs>
+      <linearGradient id="pg-${m.title.length}-${m.art}" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0" stop-color="${m.pal[0]}"/><stop offset="1" stop-color="${m.pal[1]}"/>
+      </linearGradient>
+      <linearGradient id="sh-${m.title.length}-${m.art}" x1="0" y1="0.45" x2="0" y2="1">
+        <stop offset="0" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".62"/>
+      </linearGradient>
+    </defs>
+    <rect width="200" height="300" fill="url(#pg-${m.title.length}-${m.art})"/>
+    ${artShapes(m)}
+    ${showTitle ? `<rect x="0" y="196" width="200" height="104" fill="url(#sh-${m.title.length}-${m.art})"/>
+    <text x="16" y="252" font-size="${m.title.length > 6 ? 24 : 28}" font-weight="800" fill="#ffffff">${m.title}</text>
+    <text x="17" y="274" font-size="8.5" font-weight="500" letter-spacing="2" fill="#ffffff" fill-opacity=".78">${m.sub}</text>` : ''}
+  </svg>`;
+}
+function poster(key, extra = '') {
+  const m = MOVIES[key];
+  return `<div class="poster ${extra}" style="background:linear-gradient(140deg,${m.pal[0]},${m.pal[1]})">${artSVG(m, true)}</div>`;
+}
+function posterBackdrop(key) {
+  const m = MOVIES[key];
+  return `<div class="poster" style="aspect-ratio:auto;background:linear-gradient(140deg,${m.pal[0]},${m.pal[1]})">${artSVG(m, false)}</div>`;
+}
+
+/* ---------- real page content (from #200 inventory / strings.xml / TakanashiRules index) ---------- */
+const CONTINUE = [
+  { m: 'santi', title: '三体', line: 'hhyun|hhm3u8', ep: '第 5 集', pos: '12:34', dur: '45:20', pct: 28 },
+  { m: 'longSeason', title: '漫长的季节', line: 'ffm3u8', ep: '第 2 集', pos: '08:15', dur: '52:10', pct: 16 },
+  { m: 'wandering2', title: '流浪地球2', line: 'hhm3u8', ep: '第 1 集', pos: '35:02', dur: '2:53:00', pct: 20 },
+];
+CONTINUE.forEach(c => c.text = `看到 ${c.pos} / ${c.dur}`);
+const RECENT = ['三体', '流浪地球2', '奥本海默', '繁花', '漫长的季节', '沙丘2'];
+
+const RESULT_CARDS = [
+  { m: 'santi', title: '三体', year: '2023', ep: '30 集', sources: 6 },
+  { m: 'santi24', title: '三体', year: '2024', ep: '8 集', sources: 3 },
+  { m: 'santiAnime', title: '三体·动画', year: '2022', ep: '15 集', sources: 2 },
+  { m: 'santiExtra', title: '三体·番外', year: '2023', ep: '3 集', sources: 2 },
+  { m: 'mySanti', title: '我的三体', year: '2014', ep: '11 集', sources: 1 },
+  { m: 'santiGuide', title: '三体漫游指南', year: '2023', ep: '1 集', sources: 1 },
+  { m: 'santiMovie', title: '三体·剧场版', year: '2025', ep: '1 集', sources: 1 },
+];
+const SOURCES = [
+  { name: '360 资源', ep: 30, sel: true }, { name: '豆瓣资源', ep: 30 }, { name: '暴风资源', ep: 30 },
+  { name: '非凡资源', ep: 30 }, { name: '光速资源', ep: 30 }, { name: '豪华资源', failed: true },
+];
+const FAILED = [
+  { name: '电影天堂', reason: '请求超时' },
+  { name: '百度云zy', reason: 'HTTP 错误' },
+];
+const STATUS_LINES = [
+  '返回 0 条结果的源：如意资源',
+  '疑似搜索不可用（返回结果均不含关键词）：新浪资源',
+  '无法播放的源（仅返回网页播放页线路）：U酷影视',
+];
+
+const DETAIL = {
+  m: 'santi', title: '三体', year: '2023', cat: '剧集', remark: '全30集',
+  synopsis: '2007年，地球基础科学出现了异常的扰动，纳米材料科学家汪淼被警官史强带到联合作战中心，协助调查一个名为“科学边界”的组织。随着调查深入，汪淼发现一款名为《三体》的游戏，以及一个跨越三个世纪的宇宙文明图景。\n\n该剧改编自刘慈欣同名科幻小说。',
+  info: [['导演', '杨磊'], ['主演', '张鲁一 / 于和伟 / 陈瑾 / 王子文'], ['地区', '中国大陆'], ['语言', '国语'], ['上映日期', '2023-01-15']],
+  lines: [
+    { name: 'hhyun|hhm3u8', badge: '最快 · 142ms', sel: true },
+    { name: 'ffm3u8', badge: '快速 · 286ms' },
+    { name: 'dbm3u8', badge: '可用 · 520ms' },
+    { name: 'gsm3u8', badge: '超时', dim: true },
+    { name: 'lzm3u8', badge: '无法访问', dim: true },
+  ],
+  unplayable: ['wjm3u8'],
+  episodes: Array.from({ length: 30 }, (_, i) => i + 1),
+  selectedEp: 1,
+};
+function epLabel(n) { return '第' + String(n).padStart(2, '0') + '集'; }
+
+const FAVS = [
+  { key: 'santi', title: '三体', meta: '2023 · 全30集' },
+  { key: 'wandering2', title: '流浪地球2', meta: '2023 · 电影' },
+  { key: 'oppenheimer', title: '奥本海默', meta: '2023 · 电影' },
+  { key: 'blossoms', title: '繁花', meta: '2023 · 全30集' },
+  { key: 'dune2', title: '沙丘2', meta: '2024 · 电影' },
+  { key: 'longSeason', title: '漫长的季节', meta: '2023 · 全12集' },
+];
+const HISTORY = [
+  { key: 'santi', title: '三体', lineEp: 'hhyun|hhm3u8 · 第 5 集', pct: 28, text: '看到 12:34 / 45:20' },
+  { key: 'longSeason', title: '漫长的季节', lineEp: 'ffm3u8 · 第 2 集', pct: 16, text: '看到 08:15 / 52:10' },
+  { key: 'wandering2', title: '流浪地球2', lineEp: 'hhm3u8 · 第 1 集', pct: 20, text: '看到 35:02 / 2:53:00' },
+  { key: 'blossoms', title: '繁花', lineEp: 'dbm3u8 · 第 30 集', pct: 100, text: '已看完' },
+  { key: 'dune2', title: '沙丘2', lineEp: 'hhm3u8 · 第 1 集', pct: 0, text: '未开始' },
+];
+
+const RULES = [
+  { name: '360 资源', host: '360zyzz.com', ver: 1, on: true },
+  { name: '艾旦影视', host: 'pz.v88.qzz.io', ver: 1, on: true },
+  { name: '爱奇艺', host: 'iqiyizyapi.com', ver: 1, on: true },
+  { name: '暴风资源', host: 'bfzyapi.com', ver: 2, on: true, updatable: true },
+  { name: '豆瓣资源', host: 'caiji.dbzy5.com', ver: 1, on: true },
+  { name: '非凡资源', host: 'api.ffzyapi.com', ver: 1, on: true },
+  { name: '光速资源', host: 'api.guangsuapi.com', ver: 1, on: true },
+  { name: '豪华资源', host: 'hhzyapi.com', ver: 1, on: true },
+  { name: '电影天堂', host: 'caiji.dyttzyapi.com', ver: 1, on: true },
+  { name: '红牛资源', host: 'hongniuzy2.com', ver: 1, on: false, deprecated: '2026-12-20' },
+  { name: '极速资源', host: 'jszyapi.com', ver: 1, on: false },
+  { name: '魔都资源', host: 'mdzyapi.com', ver: 1, on: false },
+];
+const SEEDS = [
+  ['清爽绿', '#22C55E'], ['青色', '#009688'], ['蓝色', '#2196F3'], ['靛蓝', '#3F51B5'],
+  ['紫罗兰', '#6750A4'], ['粉色', '#E91E63'], ['黄色', '#FFEB3B'], ['橙色', '#FF9800'], ['深橙', '#FF5722'],
+];
+
+/* ---------- shared shell ---------- */
+function statusBar() {
+  return `<div class="statusbar">
+    <span>9:41</span>
+    <span class="sb-r">
+      <svg width="15" height="11" viewBox="0 0 15 11" fill="currentColor"><rect x="0" y="7" width="2.4" height="4" rx=".6"/><rect x="4" y="5" width="2.4" height="6" rx=".6"/><rect x="8" y="2.5" width="2.4" height="8.5" rx=".6"/><rect x="12" y="0" width="2.4" height="11" rx="0"/></svg>
+      <svg width="14" height="11" viewBox="0 0 14 11" fill="currentColor"><path d="M7 10.5 4.7 7.9a3.6 3.6 0 0 1 4.6 0L7 10.5zm0-4.2a6.2 6.2 0 0 0-4.4 1.8L1 6.4a8.4 8.4 0 0 1 12 0l-1.6 1.7A6.2 6.2 0 0 0 7 6.3z"/></svg>
+      <svg width="22" height="11" viewBox="0 0 22 11" fill="none"><rect x=".5" y=".5" width="18" height="10" rx="2.5" stroke="currentColor" opacity=".5"/><rect x="2" y="2" width="13" height="7" rx="1.4" fill="currentColor"/><rect x="19.5" y="3.4" width="2" height="4.2" rx="1" fill="currentColor" opacity=".5"/></svg>
+    </span>
+  </div>`;
+}
+function bottomNav(active) {
+  const items = [
+    ['search', '搜索', 'search'],
+    ['favorites', '收藏', 'fav_border'],
+    ['mine', '我的', 'person'],
+  ];
+  return `<nav class="navbar">${items.map(([key, label, ic]) => {
+    const on = active === key;
+    return `<div class="nav-item${on ? ' on' : ''}"><span class="nav-ind">${icon(on && key === 'favorites' ? 'favorite' : ic, 22)}</span><span>${label}</span></div>`;
+  }).join('')}</nav>`;
+}
+function phone(variant, screen, state, theme) {
+  const top = ['search', 'results', 'favorites', 'mine'].includes(screen);
+  const render = { A: renderA, B: renderB, C: renderC }[variant];
+  const body = render(screen, state);
+  const nav = top ? bottomNav(screen === 'results' ? 'search' : screen) : '';
+  const fab = (screen === 'detail' && variant === 'C') ? `<button class="c-fab">${icon('play', 20)}<span>播放第 ${DETAIL.selectedEp} 集</span></button>` : '';
+  return `<div class="phone ${theme}${top ? ' has-nav' : ''}" data-variant="${variant}" data-screen="${screen}">
+    ${statusBar()}
+    <div class="app">${body}</div>
+    ${nav}${fab}
+  </div>`;
+}
+
+/* =====================================================================
+   DIRECTION A · 内容优先 / 紧凑流
+   ===================================================================== */
+function aMetaChips(list) {
+  return list.map(t => `<span class="a-meta">${t}</span>`).join('');
+}
+
+function aSearchHome(state) {
+  const noRules = state === 'no-rules';
+  const cards = CONTINUE.map(c => `
+    <div class="a-cw">
+      ${poster(c.m)}
+      <div class="f-ts clamp2" style="margin-top:2px">${c.title}</div>
+      <div class="f-bs muted ellipsis">${c.line} · ${c.ep}</div>
+      <div class="progress"><i style="width:${c.pct}%"></i></div>
+      <div class="f-bs muted ellipsis">${c.text}</div>
+    </div>`).join('');
+  const chips = RECENT.map(k => `<span class="a-rchip">${k}${icon('close', 14)}</span>`).join('');
+  const emptyRule = `
+    <div class="a-notice">
+      <div class="row" style="align-items:flex-start;gap:10px">
+        <span class="ico">${icon('search', 18)}</span>
+        <div class="grow">
+          <div class="f-ts">还没有可用的播放规则</div>
+          <div class="f-bm muted" style="margin-top:2px">应用不内置任何规则，去规则仓库挑几个播放源，或粘贴单条规则 JSON 导入。</div>
+        </div>
+      </div>
+      <div class="row" style="gap:4px;margin-top:8px;margin-left:44px">
+        <button class="btn sm">去添加规则</button><button class="btn text sm">粘贴 JSON</button>
+      </div>
+    </div>`;
+  return `
+  <div class="a-sticky">
+    <div class="pad">
+      <div class="a-titlebar row">
+        <span class="f-tl">聚合搜索</span>
+        <span class="grow"></span>
+        <span class="a-toggle">精确匹配：关</span>
+      </div>
+      <div class="a-searchrow">
+        <div class="a-field">${icon('search', 20)}<span class="grow ellipsis">搜索全部已启用播放源</span></div>
+        <button class="btn a-searchbtn">搜索</button>
+      </div>
+    </div>
+  </div>
+  <div class="a-home pad">
+    ${noRules ? emptyRule : ''}
+    ${noRules ? `
+      <section>
+        <div class="a-sec-head"><span class="f-ts">最近搜索</span><span class="grow"></span><button class="text-btn sm">清空</button></div>
+        <div class="a-rchips">${chips}</div>
+      </section>` : `
+      <section>
+        <div class="a-sec-head"><span class="f-ts">继续观看</span><span class="f-lm muted">3 条</span></div>
+        <div class="hscroll a-continue">${cards}</div>
+      </section>
+      <section>
+        <div class="a-sec-head"><span class="f-ts">最近搜索</span><span class="grow"></span><button class="text-btn sm">清空</button></div>
+        <div class="a-rchips">${chips}</div>
+      </section>`}
+  </div>`;
+}
+
+function aResults(state) {
+  const header = `
+  <div class="a-sticky">
+    <div class="pad">
+      <div class="a-titlebar row">
+        <span class="f-tl">聚合搜索</span>
+        <span class="grow"></span>
+        <span class="a-toggle">精确匹配：关</span>
+      </div>
+      <div class="a-searchrow">
+        <div class="a-field">${icon('search', 20)}<span class="val grow ellipsis">三体</span>${icon('close', 18)}</div>
+        <button class="btn a-searchbtn">搜索</button>
+      </div>
+    </div>
+    <div class="a-filterrow">
+      <span class="chip sm sel">全部</span>
+      ${SOURCES.filter(s => !s.failed).map(s => `<span class="chip sm">${s.name}</span>`).join('')}
+      <span class="a-sep"></span>
+      <span class="chip sm">精确匹配：关</span>
+    </div>
+  </div>`;
+  const failPanel = `
+    <div class="a-fail">
+      <div class="row" style="height:30px;gap:6px">
+        <span class="f-lm" style="color:var(--error)">失败 2</span>
+        <span class="grow"></span>
+        <button class="text-btn sm">全部重试</button>
+      </div>
+      ${FAILED.map(f => `<div class="a-failrow"><span class="f-bm grow">${f.name}</span><span class="f-bs muted">${f.reason}</span><button class="text-btn sm">重试</button></div>`).join('')}
+    </div>`;
+  const statusLines = `<div class="a-status">${STATUS_LINES.map(l => `<div class="f-bs muted">${l}</div>`).join('')}</div>`;
+  const grid = (cards, withHeart = false, showSource = true) => `<div class="a-grid">${cards.map(c => `
+    <div class="a-tile">
+      <div class="a-tile-poster">${poster(c.m)}${showSource ? `<span class="a-badge">${c.sources} 源</span>` : ''}${withHeart ? `<span class="poster-heart">${icon('favorite', 16)}</span>` : ''}</div>
+      <div class="f-ts clamp2 a-tile-t">${c.title}</div>
+      <div class="f-bs muted ellipsis" style="margin-top:1px">${c.year} · ${c.ep}</div>
+    </div>`).join('')}</div>`;
+  const skel = `<div class="a-grid">${Array.from({ length: 6 }).map(() => `<div><div class="a-skel"></div><div class="a-skel" style="aspect-ratio:auto;height:14px;margin-top:6px;border-radius:4px"></div><div class="a-skel" style="aspect-ratio:auto;height:10px;margin-top:5px;width:60%;border-radius:4px"></div></div>`).join('')}</div>`;
+  let body = '';
+  if (state === 'loading') {
+    body = `
+      <div class="a-progwrap"><div class="progress lg"><i style="width:50%"></i></div><div class="f-bs muted" style="text-align:center">已返回 3/6 源…</div></div>
+      ${skel}`;
+  } else if (state === 'failed') {
+    body = `${failPanel}
+      <div class="a-state"><span class="ico-lg">${icon('close', 24)}</span><div class="f-tm">全部播放源查询失败</div><div class="f-bm muted">全部播放源查询失败，可展开“失败”列表查看原因并重试单个源</div></div>`;
+  } else if (state === 'empty') {
+    body = `${failPanel}${statusLines}
+      <div class="a-state"><span class="ico-lg">${icon('search', 24)}</span><div class="f-bm muted">未找到相关影片</div></div>`;
+  } else if (state === 'exact') {
+    body = `
+      <div class="a-state"><span class="ico-lg">${icon('search', 24)}</span><div class="f-bm muted">未找到精确匹配的影片，可关闭“精确匹配”查看全部结果</div><button class="btn tonal sm">关闭精确匹配</button></div>`;
+  } else if (state === 'more') {
+    body = `${failPanel}${statusLines}${grid(RESULT_CARDS)}
+      <div class="pad" style="padding-bottom:18px"><button class="btn disabled full">正在加载…</button></div>`;
+  } else {
+    body = `${failPanel}${statusLines}${grid(RESULT_CARDS)}
+      <div class="pad" style="padding-bottom:18px"><button class="btn tonal full">加载更多</button></div>`;
+  }
+  return header + body;
+}
+
+function aDetail(state) {
+  const D = DETAIL;
+  const eps = D.episodes.map(n => `<div class="a-ep${n === D.selectedEp ? ' sel' : ''}">${epLabel(n)}</div>`).join('');
+  const sources = SOURCES.map((s, i) => `<span class="chip sm${i === 0 ? ' sel' : ''}">${s.name}${s.failed ? '（加载失败）' : ' · ' + s.ep + ' 集'}</span>`).join('');
+  const lines = D.lines.map(l => `<div class="a-line${l.sel ? ' sel' : ''}${l.dim ? ' dim' : ''}"><span class="nm grow ellipsis">${l.name}</span><span class="spd">${l.badge}</span></div>`).join('');
+  return `
+  <div class="a-topbar">
+    <button class="icon-btn">${icon('arrow_back', 22)}</button>
+    <span class="f-tl grow ellipsis">${D.title}</span>
+    <button class="icon-btn" style="color:var(--fav)">${icon('favorite', 22)}</button>
+  </div>
+  <div class="pad a-hero">
+    <div class="a-hero-poster">${poster(D.m)}</div>
+    <div class="grow col" style="gap:6px;justify-content:center">
+      <div class="f-hs">${D.title}</div>
+      <div class="row wrap" style="gap:6px">${aMetaChips([D.year, D.cat, D.remark])}</div>
+      <div class="f-bs muted">默认源：360 资源 · 30 集</div>
+    </div>
+  </div>
+  <div class="a-sources">
+    <div class="f-lm muted pad" style="margin-bottom:6px">播放源</div>
+    <div class="hscroll a-chips">${sources}</div>
+  </div>
+  <div class="pad" style="padding-top:10px">
+    <button class="btn full a-cta">${icon('play', 20)}播放第 ${D.selectedEp} 集</button>
+  </div>
+  <section class="a-sec">
+    <div class="sec-head"><span class="f-tm">选集</span><span class="f-bs muted">共 30 集</span></div>
+    <div class="a-epgrid">${eps}</div>
+  </section>
+  <section class="a-sec">
+    <div class="sec-head"><span class="f-tm">线路</span><span class="grow"></span>${state === 'speed' ? '<span class="f-lm muted">测速中 2/5</span><button class="text-btn sm">取消测速</button>' : `<button class="text-btn sm">${icon('refresh', 16)}测速</button>`}</div>
+    <div class="a-lines">
+      ${lines}
+      <div class="a-fold">${icon('expand', 18)}无法播放的线路（1）</div>
+    </div>
+  </section>
+  <section class="a-sec a-synopsis">
+    <div class="f-tm">简介</div>
+    <p class="f-bm muted clamp3" style="margin-top:4px">${D.synopsis.replace(/\n/g, '<br>')}</p>
+    <button class="text-btn sm" style="margin-left:-7px">展开</button>
+  </section>
+  <section class="a-sec pad" style="padding-bottom:26px">
+    <div class="row"><span class="f-tm">详细信息</span><span class="grow"></span><button class="text-btn sm">展开</button></div>
+  </section>`;
+}
+
+function aMine() {
+  const group = (title, rows) => `<div class="a-group"><div class="a-gtitle f-lm muted">${title}</div><div class="a-card16">${rows.join('<div class="hr"></div>')}</div></div>`;
+  const row = (title, sub, trailing = '') => `<div class="a-row"><div class="grow"><div class="f-ts">${title}</div>${sub ? `<div class="f-bs muted" style="margin-top:1px">${sub}</div>` : ''}</div>${trailing}</div>`;
+  return `
+  <div class="a-pagehead pad"><span class="f-tl">我的</span></div>
+  <div class="a-mine pad">
+    <div class="a-footprint"><div class="f-ts">观看足迹</div><div class="f-bs muted grow">已安装 12 条规则 · 收藏 9 部 · 播放记录 23 条</div></div>
+    <div class="a-rulelink">
+      <div class="grow">
+        <div class="f-tm">规则管理</div>
+        <div class="f-bs" style="opacity:.85;margin-top:1px">已安装 12 条 · 已启用 9 条</div>
+        <div class="f-bs" style="opacity:.75;margin-top:1px">管理启用、排序、删除、导入与更新 →</div>
+      </div>
+      ${icon('chevron_right', 20)}
+    </div>
+    ${group('外观', [row('外观设置', '跟随系统 · 清爽绿', icon('chevron_right', 18, 'color:var(--onSurfaceVariant)'))])}
+    ${group('播放', [
+      row('播放设置', '倍速记忆、自动下一集、手势控制（在播放页内调整）'),
+      row('广告过滤', '过滤 HLS 播放列表中的广告分片（本机播放与中转投屏）', sw(true)),
+    ])}
+    ${group('投屏', [row('直投 / 中转投屏', '在播放器控制层选择投屏设备与方式')])}
+    ${group('缓存', [`<div class="a-row"><button class="btn tonal sm">清理图片缓存</button></div>`])}
+    ${group('危险操作', [`<div class="a-row"><span class="f-ts err">清除全部本地数据</span></div>`])}
+    ${group('关于', [
+      row('Takanashi', '规则仓库驱动的 Android 影视聚合播放器：不内置任何规则与播放源，由用户从独立规则仓库安装规则后搜索与播放。'),
+      row('检查更新', '检查是否有新版本', `<span class="f-bs muted">版本 1.2.1 (14)</span>`),
+      row('自动检查更新', '冷启动后自动检查新版本，失败时不打扰', sw(true)),
+    ])}
+  </div>`;
+}
+
+function aFavorites(state) {
+  const fav = state !== 'history';
+  const head = `
+  <div class="a-sticky pad a-favhead">
+    <div class="row" style="gap:8px">
+      <span class="f-tl">收藏</span>
+      <span class="grow"></span>
+      <div class="a-seg2"><span class="${fav ? 'on' : ''}">收藏</span><span class="${fav ? '' : 'on'}">历史</span></div>
+    </div>
+  </div>`;
+  if (fav) {
+    const cards = FAVS.map(c => `
+      <div class="a-tile">
+        <div class="a-tile-poster">${poster(c.key)}<span class="poster-heart">${icon('favorite', 16)}</span></div>
+        <div class="f-ts clamp2 a-tile-t">${c.title}</div>
+        <div class="f-bs muted ellipsis" style="margin-top:1px">${c.meta}</div>
+      </div>`).join('');
+    return head + `<div class="a-grid" style="padding-top:12px">${cards}</div>`;
+  }
+  const rows = HISTORY.map(h => `
+    <div class="a-hrow">
+      ${poster(h.key)}
+      <div class="grow col" style="gap:3px">
+        <div class="f-ts clamp2">${h.title}</div>
+        <div class="f-bs muted ellipsis">${h.lineEp}</div>
+        ${h.pct > 0 ? `<div class="progress"><i style="width:${h.pct}%"></i></div>` : ''}
+        <div class="f-bs muted ellipsis">${h.text}</div>
+      </div>
+      <button class="icon-btn sm">${icon('delete', 20, 'color:var(--onSurfaceVariant)')}</button>
+    </div>`).join('<div class="hr"></div>');
+  return head + `
+  <div class="pad" style="padding-bottom:20px">
+    <div class="row" style="justify-content:flex-end;padding-top:2px"><button class="text-btn sm">清空历史</button></div>
+    <div class="a-hlist">${rows}</div>
+  </div>`;
+}
+
+function aRules() {
+  const rows = RULES.map((r, i) => `
+    <div class="a-rule">
+      <div class="row" style="gap:8px">
+        <div class="grow">
+          <div class="f-tm">${r.name}</div>
+          <div class="f-bs muted">${r.host} · v${r.ver}</div>
+        </div>
+        ${sw(r.on)}
+      </div>
+      ${r.updatable ? `<div class="f-lm pri" style="margin-top:4px">可更新</div>` : ''}
+      ${r.deprecated ? `<div class="f-lm err" style="margin-top:4px">已下架 · ${r.deprecated}</div>` : ''}
+      <div class="a-ruleacts">
+        <button class="text-btn sm">上移</button><button class="text-btn sm">下移</button><button class="text-btn sm">检查更新</button><button class="text-btn sm" style="color:var(--error)">删除</button>
+      </div>
+    </div>${i < RULES.length - 1 ? '<div class="hr" style="margin:0 12px"></div>' : ''}`).join('');
+  return `
+  <div class="a-sechead pad">
+    <button class="icon-btn">${icon('arrow_back', 22)}</button>
+    <span class="f-tl">规则管理</span>
+    <div class="acts"><button class="text-btn sm">规则仓库</button><button class="text-btn sm">规则仓库设置</button></div>
+  </div>
+  <div class="pad a-tools">
+    <button class="btn sm">检查更新</button>
+    <button class="btn text sm">全部更新</button>
+    <button class="btn text sm">导入规则</button>
+  </div>
+  <div class="pad"><div class="f-bs muted" style="padding-bottom:8px">正在检查更新…</div></div>
+  <div class="a-rulegroup">${rows}</div>`;
+}
+
+function aAppearance() {
+  const seeds = SEEDS.map(([name, hex], i) => `<div class="a-seed${i === 0 ? ' sel' : ''}"><span class="a-dot" style="background:${hex}"></span><span class="ellipsis">${name}</span></div>`).join('');
+  const opt = (t, hint, on) => `<div class="a-row"><div class="grow"><div class="f-ts">${t}</div><div class="f-bs muted" style="margin-top:1px">${hint}</div></div>${sw(on)}</div>`;
+  return `
+  <div class="a-head pad">
+    <button class="icon-btn">${icon('arrow_back', 22)}</button>
+    <span class="f-tl">外观</span>
+  </div>
+  <div class="a-appear pad">
+    <div class="a-agroup">
+      <div class="f-ts" style="padding-left:2px">深浅模式</div>
+      <div class="a-card16"><div class="row" style="gap:6px;padding:10px 12px"><span class="chip sm sel">跟随系统</span><span class="chip sm">浅色</span><span class="chip sm">深色</span></div></div>
+    </div>
+    <div class="a-agroup">
+      <div class="f-ts" style="padding-left:2px">种子色</div>
+      <div class="a-card16"><div class="a-seedgrid">${seeds}</div></div>
+    </div>
+    <div class="a-agroup">
+      <div class="f-ts" style="padding-left:2px">选项</div>
+      <div class="a-card16">
+        ${opt('动态配色', '使用系统壁纸动态取色（优先于种子色）', false)}<div class="hr"></div>
+        ${opt('OLED 纯黑', '深色模式下纯黑背景与纯白前景', false)}<div class="hr"></div>
+        ${opt('使用系统字体', '关闭后使用内置 Mi Sans', false)}
+      </div>
+    </div>
+    <div class="a-agroup">
+      <div class="f-ts" style="padding-left:2px">实时预览</div>
+      <div class="a-preview"><div class="f-tl">标题预览</div><div class="f-bm" style="margin-top:4px">正文预览：清爽绿</div></div>
+    </div>
+  </div>`;
+}
+
+const AScreens = { search: aSearchHome, results: aResults, detail: aDetail, mine: aMine, favorites: aFavorites, rules: aRules, appearance: aAppearance };
+function renderA(screen, state) { return AScreens[screen](state); }
+
+/* == RENDER B == */
+function bMetaChips(list) {
+  return list.map(t => `<span class="b-hchip">${t}</span>`).join('');
+}
+function bEmptyCard(iconName, title, body, action = '') {
+  return `<div class="b-card b-emptycent"><span class="ico-lg">${icon(iconName, 24)}</span><div class="f-tm">${title}</div>${body ? `<div class="f-bm muted">${body}</div>` : ''}${action}</div>`;
+}
+function bSearchHome(state) {
+  const noRules = state === 'no-rules';
+  const cards = CONTINUE.map(c => `
+    <div class="b-cw">
+      ${poster(c.m)}
+      <div class="b-cw-body">
+        <div class="f-ts clamp2">${c.title}</div>
+        <div class="f-bs muted ellipsis">${c.line} · ${c.ep}</div>
+        <div class="progress"><i style="width:${c.pct}%"></i></div>
+        <div class="f-bs muted ellipsis">${c.text}</div>
+      </div>
+    </div>`).join('');
+  const chips = RECENT.map(k => `<span class="b-rchip">${k}${icon('close', 14)}</span>`).join('');
+  return `
+  <div class="pad b-head"><div class="f-hm">聚合搜索</div></div>
+  <div class="pad">
+    <div class="b-card b-searchcard">
+      <div class="row" style="gap:8px">
+        <div class="b-field">${icon('search', 20)}<span class="grow ellipsis">搜索关键词</span></div>
+        <button class="btn">搜索</button>
+      </div>
+      <div class="hr" style="margin:12px 0"></div>
+      <div class="row" style="gap:10px">
+        <div class="grow"><div class="f-ts">精确匹配</div><div class="f-bs muted" style="margin-top:1px">显示全部结果，按相关性排序</div></div>
+        ${sw(false)}
+      </div>
+    </div>
+    ${noRules ? `<div style="margin-top:16px">${bEmptyCard('search', '还没有可用的播放规则', '应用不内置任何规则，去规则仓库挑几个播放源，或粘贴单条规则 JSON 导入。', `<div class="row" style="gap:4px;margin-top:4px"><button class="btn sm">去添加规则</button><button class="btn text sm">粘贴 JSON</button></div>`)}</div>` : ''}
+    ${noRules ? '' : `
+    <div class="b-sectionhead"><span class="f-tm">继续观看</span><span class="f-bs muted">3 条</span></div>
+    <div class="hscroll b-continue" style="margin:0 -16px;padding:0 16px;gap:10px">${cards}</div>`}
+    <div class="b-sectionhead"><span class="f-tm">最近搜索</span><button class="text-btn sm">清空</button></div>
+    <div class="b-rchips">${chips}</div>
+  </div>`;
+}
+function bResults(state) {
+  const cards = RESULT_CARDS.map(c => `
+    <div class="b-mcard">
+      <div class="b-mcard-poster">${poster(c.m)}<span class="b-badge">${c.sources} 源</span></div>
+      <div class="b-mcard-body">
+        <div class="f-ts clamp2 t">${c.title}</div>
+        <div class="f-bs muted ellipsis">${c.year} · ${c.ep}</div>
+      </div>
+    </div>`).join('');
+  const filterCard = `
+    <div class="pad">
+      <div class="b-card b-filtercard">
+        <div class="b-chips">
+          <span class="chip sm sel">全部</span>
+          ${SOURCES.filter(s => !s.failed).map(s => `<span class="chip sm">${s.name}</span>`).join('')}
+        </div>
+        <div class="hr" style="margin:12px 0 8px"></div>
+        <div class="b-failbox">
+          <div class="b-failhead"><span class="f-lm" style="color:var(--error)">失败 2</span><span class="grow"></span><button class="text-btn sm">全部重试</button></div>
+          ${FAILED.map(f => `<div class="b-failrow"><span class="f-bm grow">${f.name}</span><span class="f-bs muted">${f.reason}</span><button class="text-btn sm">重试</button></div>`).join('')}
+        </div>
+        <div class="hr" style="margin:8px 0"></div>
+        <div class="b-statlines">${STATUS_LINES.map(l => `<div class="f-bs muted">${l}</div>`).join('')}</div>
+      </div>
+    </div>`;
+  const header = `
+  <div class="pad b-head"><div class="f-hm">聚合搜索</div></div>
+  <div class="pad">
+    <div class="b-card b-searchcard">
+      <div class="row" style="gap:8px">
+        <div class="b-field">${icon('search', 20)}<span class="val grow ellipsis">三体</span>${icon('close', 18)}</div>
+        <button class="btn">搜索</button>
+      </div>
+      <div class="hr" style="margin:12px 0"></div>
+      <div class="row" style="gap:10px">
+        <div class="grow"><div class="f-ts">精确匹配</div><div class="f-bs muted" style="margin-top:1px">显示全部结果，按相关性排序</div></div>
+        ${sw(false)}
+      </div>
+    </div>
+  </div>`;
+  if (state === 'loading') {
+    return header + `
+      <div class="b-card b-loadingcard"><div class="progress lg"><i style="width:50%"></i></div><div class="f-bs muted" style="text-align:center">已返回 3/6 源…</div></div>
+      <div class="b-grid">${Array.from({ length: 4 }).map(() => `<div class="b-skel"><div class="ph"></div><div class="ln"></div><div class="ln short"></div></div>`).join('')}</div>`;
+  }
+  if (state === 'failed') {
+    return header + filterCard + bEmptyCard('close', '全部播放源查询失败', '全部播放源查询失败，可展开“失败”列表查看原因并重试单个源');
+  }
+  if (state === 'empty') {
+    return header + filterCard + bEmptyCard('search', '未找到相关影片', '');
+  }
+  if (state === 'exact') {
+    return header + bEmptyCard('search', '未找到精确匹配的影片', '未找到精确匹配的影片，可关闭“精确匹配”查看全部结果', '<button class="btn tonal sm" style="margin-top:4px">关闭精确匹配</button>');
+  }
+  return header + filterCard + `<div class="b-grid">${cards}</div><div class="b-loadmore"><button class="btn ${state === 'more' ? 'disabled' : 'tonal'} full lg">${state === 'more' ? '正在加载…' : '加载更多'}</button></div>`;
+}
+function bDetail(state) {
+  const D = DETAIL;
+  const sources = SOURCES.map((s, i) => `<span class="chip sm${i === 0 ? ' sel' : ''}">${s.name}${s.failed ? '（加载失败）' : ' · ' + s.ep + ' 集'}</span>`).join('');
+  const lines = D.lines.map(l => `<div class="b-linerow${l.sel ? ' sel' : ''}${l.dim ? ' dim' : ''}"><span class="nm grow ellipsis">${l.name}</span><span class="spd">${l.badge}</span></div>`).join('');
+  const eps = D.episodes.map(n => `<div class="b-ep${n === D.selectedEp ? ' sel' : ''}">${epLabel(n)}</div>`).join('');
+  const kv = D.info.map(([k, v], i) => `${i ? '<div class="hr"></div>' : ''}<div class="b-kv"><span class="k f-bs muted">${k}</span><span class="f-bm grow">${v}</span></div>`).join('');
+  return `
+  <div class="b-hero">
+    ${posterBackdrop(D.m)}
+    <div class="shade"></div>
+    <div class="b-topbar">
+      <button class="icon-btn on-scrim">${icon('arrow_back', 22)}</button>
+      <span class="grow"></span>
+      <button class="icon-btn on-scrim" style="color:var(--fav)">${icon('favorite', 22)}</button>
+    </div>
+    <div class="b-hero-content">
+      <div class="b-hero-poster">${poster(D.m)}</div>
+      <div class="grow col" style="gap:8px;padding-bottom:4px">
+        <div class="f-tl" style="color:#fff">${D.title}</div>
+        <div class="row wrap" style="gap:6px">${bMetaChips([D.year, D.cat, D.remark])}</div>
+      </div>
+    </div>
+  </div>
+  <div class="b-actionwrap">
+    <div class="b-card b-actioncard">
+      <div class="row" style="gap:8px;margin-bottom:10px">
+        <div class="f-ts grow ellipsis">当前线路：${D.lines[0].name} · 第 ${D.selectedEp} 集</div>
+        <span class="f-bs muted">360 资源</span>
+      </div>
+      <button class="btn full lg">${icon('play', 20)}播放第 ${D.selectedEp} 集</button>
+    </div>
+  </div>
+  <div class="pad">
+    <div class="b-sh">播放源</div>
+    <div class="b-chips" style="margin:0 -16px;padding:0 16px">${sources}</div>
+    <div class="b-sh">简介</div>
+    <div class="b-card b-padcard">
+      <p class="f-bm muted clamp3">${D.synopsis.replace(/\n/g, '<br>')}</p>
+      <button class="text-btn sm" style="margin-left:-7px;margin-top:2px">展开</button>
+    </div>
+    <div class="b-sh">详细信息</div>
+    <div class="b-card" style="padding:4px 16px">${kv}<div class="hr"></div><div style="padding:2px 0 6px"><button class="text-btn sm" style="margin-left:-7px">收起</button></div></div>
+    <div class="b-sh">线路与测速</div>
+    <div class="b-card" style="padding:10px 0 4px">
+      <div class="row" style="padding:0 12px 8px"><span class="f-bs muted grow">${state === 'speed' ? '测速中 2/5' : '5 条可播放线路'}</span>${state === 'speed' ? '<button class="text-btn sm">取消测速</button>' : `<button class="text-btn sm">${icon('refresh', 15)}测速</button>`}</div>
+      <div class="b-lines">${lines}</div>
+      <div class="hr" style="margin:0 12px"></div>
+      <div class="b-fold">${icon('expand', 18)}无法播放的线路（1）</div>
+    </div>
+    <div class="b-sh">选集</div>
+    <div class="b-card b-epgrid">${eps}</div>
+    <div class="b-footspace"></div>
+  </div>`;
+}
+function bMine() {
+  const group = (title, inner) => `<div class="b-group"><div class="b-gtitle">${title}</div><div class="b-card b-gcard">${inner}</div></div>`;
+  const row = (title, sub, trailing = '') => `<div class="b-grow"><div class="grow"><div class="f-ts">${title}</div>${sub ? `<div class="f-bs muted" style="margin-top:2px">${sub}</div>` : ''}</div>${trailing}</div>`;
+  return `
+  <div class="pad b-head"><div class="f-hm">我的</div></div>
+  <div class="pad">
+    <div class="b-herotile">
+      <div class="row"><span class="f-lm" style="opacity:.82">观看足迹</span><span class="grow"></span><span class="arrow">${icon('chevron_right', 20)}</span></div>
+      <div class="f-bs" style="opacity:.82;margin-top:4px">已安装 12 条规则 · 收藏 9 部 · 播放记录 23 条</div>
+      <div class="f-tl" style="margin-top:14px">规则管理</div>
+      <div class="f-bm" style="margin-top:2px">已安装 12 条 · 已启用 9 条</div>
+      <div class="f-bs" style="opacity:.78;margin-top:3px">管理启用、排序、删除、导入与更新 →</div>
+    </div>
+    ${group('外观', row('外观设置', '跟随系统 · 清爽绿', icon('chevron_right', 20, 'color:var(--onSurfaceVariant)')))}
+    ${group('播放', `${row('播放设置', '倍速记忆、自动下一集、手势控制（在播放页内调整）')}<div class="hr"></div>${row('广告过滤', '过滤 HLS 播放列表中的广告分片（本机播放与中转投屏）', sw(true))}`)}
+    ${group('投屏', row('直投 / 中转投屏', '在播放器控制层选择投屏设备与方式'))}
+    ${group('缓存', `<div class="b-btncard"><button class="btn tonal full">清理图片缓存</button></div>`)}
+    ${group('危险操作', `<div class="b-btncard"><button class="btn errfill full">清除全部本地数据</button></div>`)}
+    ${group('关于', `
+      <div class="b-btncard">
+        <div class="f-ts">Takanashi</div>
+        <div class="f-bs muted b-abouthint">规则仓库驱动的 Android 影视聚合播放器：不内置任何规则与播放源，由用户从独立规则仓库安装规则后搜索与播放。</div>
+        <div class="f-bs muted" style="margin-top:6px">版本 1.2.1 (14)</div>
+      </div>
+      <div class="hr"></div>
+      ${row('检查更新', '检查是否有新版本', icon('chevron_right', 20, 'color:var(--onSurfaceVariant)'))}
+      <div class="hr"></div>
+      ${row('自动检查更新', '冷启动后自动检查新版本，失败时不打扰', sw(true))}`)}
+    <div class="b-footspace"></div>
+  </div>`;
+}
+function bFavorites(state) {
+  const fav = state !== 'history';
+  const head = `
+  <div class="pad b-head" style="padding-bottom:0"><div class="f-hm">收藏</div>
+    <div class="b-tabs"><div class="b-tab${fav ? ' on' : ''}">收藏</div><div class="b-tab${fav ? '' : ' on'}">历史</div></div>
+  </div>`;
+  if (fav) {
+    const cards = FAVS.map(c => `
+      <div class="b-mcard">
+        <div class="b-mcard-poster">${poster(c.key)}<span class="poster-heart">${icon('favorite', 17)}</span></div>
+        <div class="b-mcard-body"><div class="f-ts clamp2 t">${c.title}</div><div class="f-bs muted ellipsis">${c.meta}</div></div>
+      </div>`).join('');
+    return head + `<div class="b-grid" style="padding-top:14px">${cards}</div>`;
+  }
+  const rows = HISTORY.map(h => `
+    <div class="b-hrow">
+      ${poster(h.key)}
+      <div class="grow col" style="gap:3px">
+        <div class="f-ts clamp2">${h.title}</div>
+        <div class="f-bs muted ellipsis">${h.lineEp}</div>
+        ${h.pct > 0 ? `<div class="progress"><i style="width:${h.pct}%"></i></div>` : ''}
+        <div class="f-bs muted ellipsis">${h.text}</div>
+      </div>
+      <button class="icon-btn sm">${icon('delete', 20, 'color:var(--onSurfaceVariant)')}</button>
+    </div>`).join('');
+  return head + `
+  <div class="pad" style="display:flex;justify-content:flex-end;padding-top:4px"><button class="text-btn sm">清空历史</button></div>
+  <div class="b-hlist" style="padding-top:2px">${rows}</div>`;
+}
+function bRules() {
+  const rows = RULES.map((r, i) => `
+    <div class="b-rulecard">
+      <div class="row" style="gap:8px">
+        <div class="grow"><div class="f-tm">${r.name}</div><div class="f-bs muted" style="margin-top:1px">${r.host} · v${r.ver}</div></div>
+        ${sw(r.on)}
+      </div>
+      ${r.updatable ? `<div class="f-lm pri" style="margin-top:5px">可更新</div>` : ''}
+      ${r.deprecated ? `<div class="f-lm err" style="margin-top:5px">已下架 · ${r.deprecated}</div>` : ''}
+      <div class="b-ruleacts">
+        <button class="text-btn sm">上移</button><button class="text-btn sm">下移</button><button class="text-btn sm">检查更新</button><button class="text-btn sm" style="color:var(--error)">删除</button>
+      </div>
+    </div>`).join('');
+  return `
+  <div class="b-pagebar">
+    <button class="icon-btn">${icon('arrow_back', 22)}</button>
+    <span class="f-hs grow">规则管理</span>
+    <button class="text-btn sm">规则仓库</button><button class="text-btn sm">规则仓库设置</button>
+  </div>
+  <div class="b-card b-toolcard">
+    <div class="b-toolrow"><button class="btn sm">检查更新</button><button class="btn text sm">全部更新</button><button class="btn text sm">导入规则</button></div>
+    <div class="f-bs muted" style="margin-top:6px">正在检查更新…</div>
+  </div>
+  <div style="height:12px"></div>
+  ${rows}
+  <div class="b-footspace"></div>`;
+}
+function bAppearance() {
+  const seeds = SEEDS.map(([name, hex], i) => `<div class="b-seed${i === 0 ? ' sel' : ''}"><span class="b-dot" style="background:${hex}"></span><span class="ellipsis">${name}</span></div>`).join('');
+  const opt = (t, hint, on) => `<div class="b-grow"><div class="grow"><div class="f-ts">${t}</div><div class="f-bs muted" style="margin-top:2px">${hint}</div></div>${sw(on)}</div>`;
+  return `
+  <div class="b-pagebar">
+    <button class="icon-btn">${icon('arrow_back', 22)}</button>
+    <span class="f-hs grow">外观</span>
+  </div>
+  <div class="pad">
+    <div class="b-group" style="margin-top:6px"><div class="b-gtitle">深浅模式</div>
+      <div class="b-card" style="padding:10px 12px"><div class="row" style="gap:6px"><span class="chip sm sel">跟随系统</span><span class="chip sm">浅色</span><span class="chip sm">深色</span></div></div>
+    </div>
+    <div class="b-group"><div class="b-gtitle">种子色</div>
+      <div class="b-card"><div class="b-seedgrid">${seeds}</div></div>
+    </div>
+    <div class="b-group"><div class="b-gtitle">选项</div>
+      <div class="b-card b-gcard">${opt('动态配色', '使用系统壁纸动态取色（优先于种子色）', false)}<div class="hr"></div>${opt('OLED 纯黑', '深色模式下纯黑背景与纯白前景', false)}<div class="hr"></div>${opt('使用系统字体', '关闭后使用内置 Mi Sans', false)}</div>
+    </div>
+    <div class="b-group"><div class="b-gtitle">实时预览</div>
+      <div class="b-card b-cardpad"><div class="b-preview"><div class="f-tl">标题预览</div><div class="f-bm" style="margin-top:4px">正文预览：清爽绿</div></div></div>
+    </div>
+    <div class="b-footspace"></div>
+  </div>`;
+}
+
+const BScreens = { search: bSearchHome, results: bResults, detail: bDetail, mine: bMine, favorites: bFavorites, rules: bRules, appearance: bAppearance };
+function renderB(screen, state) { return BScreens[screen](state); }
+/* == RENDER C == */
+function posterArt(key) {
+  const m = MOVIES[key];
+  return `<div class="poster" style="background:linear-gradient(140deg,${m.pal[0]},${m.pal[1]})">${artSVG(m, false)}</div>`;
+}
+function cEmptyBig(iconName, title, body, action = '') {
+  return `<div class="c-emptybig"><span class="ico-lg">${icon(iconName, 30)}</span><div class="f-hs">${title}</div>${body ? `<div class="f-bm muted">${body}</div>` : ''}<div style="margin-top:4px">${action}</div></div>`;
+}
+function cSearchHome(state) {
+  const noRules = state === 'no-rules';
+  const cards = CONTINUE.map(c => `
+    <div class="c-cw">
+      ${posterArt(c.m)}
+      <div class="c-cw-info">
+        <div class="f-tl clamp2">${c.title}</div>
+        <div class="f-bs ellipsis" style="opacity:.82">${c.line} · ${c.ep}</div>
+        <div class="progress" style="margin:3px 0"><i style="width:${c.pct}%"></i></div>
+        <div class="f-bs ellipsis" style="opacity:.82">${c.text}</div>
+      </div>
+    </div>`).join('');
+  const rows = RECENT.map(k => `<div class="c-rrow">
+      ${icon('search', 18, 'color:var(--onSurfaceVariant)')}<span class="f-tm grow">${k}</span>${icon('close', 18, 'color:var(--onSurfaceVariant)')}
+    </div>`).join('');
+  return `
+  <div class="c-pad c-masthead"><div class="f-dl">聚合搜索</div></div>
+  <div class="c-searchpill">${icon('search', 20)}<span class="grow ellipsis">搜索关键词</span><span class="c-go">${icon('search', 20)}</span></div>
+  <div class="c-exact"><span class="f-bs muted">精确匹配</span>${sw(false)}</div>
+  ${noRules ? cEmptyBig('search', '还没有可用的播放规则', '应用不内置任何规则，去规则仓库挑几个播放源，或粘贴单条规则 JSON 导入。', `<div class="row" style="gap:6px"><button class="btn">去添加规则</button><button class="btn text">粘贴 JSON</button></div>`) : `
+  <div class="c-sechead"><span class="f-hs">继续观看</span><span class="f-bs muted">3 条</span></div>
+  <div class="c-continue">${cards}</div>`}
+  <div class="c-sechead"><span class="f-hs">最近搜索</span><button class="text-btn sm">清空</button></div>
+  <div class="c-recent">${rows}</div>
+  <div style="height:26px"></div>`;
+}
+function cResults(state) {
+  const cards = RESULT_CARDS.map(c => `
+    <div class="c-tile">
+      <div class="c-tile-poster">${poster(c.m)}<span class="c-badge">${c.sources} 源</span></div>
+      <div class="f-tm clamp2 c-tile-t">${c.title}</div>
+      <div class="f-bs muted ellipsis" style="margin-top:2px">${c.year} · ${c.ep}</div>
+    </div>`).join('');
+  const bar = `
+  <div class="c-resbar">
+    <button class="icon-btn">${icon('arrow_back', 22)}</button>
+    <div class="c-searchpill">${icon('search', 19)}<span class="val grow ellipsis">三体</span>${icon('close', 18)}</div>
+  </div>
+  <div class="c-reshead"><div class="f-bm muted">搜索结果</div><div class="f-hl" style="margin-top:2px">三体</div></div>
+  <div class="c-chips">
+    <span class="chip sm pill sel">全部</span>
+    ${SOURCES.filter(s => !s.failed).map(s => `<span class="chip sm pill">${s.name}</span>`).join('')}
+    <span class="chip sm pill">精确匹配：关</span>
+  </div>`;
+  const fail = `
+  <div class="c-fail">
+    <div class="hr" style="margin-top:8px"></div>
+    <div class="row" style="height:42px"><span class="f-lm" style="color:var(--error)">失败 2</span><span class="grow"></span><button class="text-btn sm">全部重试</button></div>
+    ${FAILED.map(f => `<div class="c-failrow"><span class="f-bm grow">${f.name}</span><span class="f-bs muted">${f.reason}</span><button class="text-btn sm">重试</button></div>`).join('')}
+    <div class="c-statlines">${STATUS_LINES.map(l => `<div class="f-bs muted">${l}</div>`).join('')}</div>
+  </div>`;
+  if (state === 'loading') {
+    return bar + `
+      <div class="c-prog"><div class="progress lg"><i style="width:50%"></i></div><div class="f-bs muted" style="text-align:center">已返回 3/6 源…</div></div>
+      <div class="c-grid">${Array.from({ length: 4 }).map(() => `<div class="c-skel"><div class="ph"></div><div class="ln"></div><div class="ln short"></div></div>`).join('')}</div>`;
+  }
+  if (state === 'failed') return bar + fail + cEmptyBig('close', '全部播放源查询失败', '全部播放源查询失败，可展开“失败”列表查看原因并重试单个源');
+  if (state === 'empty') return bar + fail + cEmptyBig('search', '未找到相关影片', '');
+  if (state === 'exact') return bar + cEmptyBig('search', '未找到精确匹配的影片', '未找到精确匹配的影片，可关闭“精确匹配”查看全部结果', '<button class="btn tonal">关闭精确匹配</button>');
+  return bar + fail + `<div class="c-grid">${cards}</div><div class="c-more"><button class="text-btn">${state === 'more' ? '正在加载…' : '加载更多' + icon('expand', 18)}</button></div>`;
+}
+function cDetail(state) {
+  const D = DETAIL;
+  const sources = SOURCES.map((s, i) => `<span class="chip sm pill${i === 0 ? ' sel' : ''}">${s.name}${s.failed ? '（加载失败）' : ' · ' + s.ep + ' 集'}</span>`).join('');
+  const lines = D.lines.map(l => `<div class="c-line${l.sel ? ' sel' : ''}${l.dim ? ' dim' : ''}"><span class="nm grow ellipsis">${l.name}</span><span class="spd">${l.badge}</span></div>`).join('');
+  const eps = D.episodes.map(n => `<div class="c-ep${n === D.selectedEp ? ' sel' : ''}">${epLabel(n)}</div>`).join('');
+  const kv = D.info.map(([k, v]) => `<div class="c-kv"><span class="k f-bs muted">${k}</span><span class="f-bm grow">${v}</span></div>`).join('');
+  return `
+  <div class="c-hero">
+    ${posterBackdrop(D.m)}
+    <div class="shade"></div>
+    <div class="c-herobar">
+      <button class="icon-btn on-scrim">${icon('arrow_back', 22)}</button>
+      <span class="grow"></span>
+      <button class="icon-btn on-scrim" style="color:var(--fav)">${icon('favorite', 22)}</button>
+    </div>
+    <div class="c-heroinfo">
+      <div class="f-hl">${D.title}</div>
+      <div class="f-bm" style="opacity:.82;margin-top:6px">${D.year} · ${D.cat} · ${D.remark}</div>
+    </div>
+  </div>
+  <div class="c-body">
+    <section class="c-sec">
+      <div class="c-sh">简介</div>
+      <p class="f-bm muted clamp3">${D.synopsis.replace(/\n/g, '<br>')}</p>
+      <button class="text-btn sm" style="margin-left:-7px;margin-top:2px">展开</button>
+    </section>
+    <section class="c-sec">
+      <div class="c-sh">播放源</div>
+      <div class="hscroll" style="gap:8px;margin:0 -24px;padding:0 24px">${sources}</div>
+    </section>
+    <section class="c-sec">
+      <div class="row"><span class="c-sh grow">线路</span>${state === 'speed' ? '<span class="f-lm muted" style="margin-right:4px">测速中 2/5</span><button class="text-btn sm">取消测速</button>' : `<button class="text-btn sm">${icon('refresh', 15)}测速</button>`}</div>
+      <div>${lines}<div class="c-fold">${icon('expand', 18)}无法播放的线路（1）</div></div>
+    </section>
+    <section class="c-sec">
+      <div class="row"><span class="c-sh grow">选集</span><span class="f-bs muted">共 30 集</span></div>
+      <div class="c-epgrid">${eps}</div>
+    </section>
+    <section class="c-sec">
+      <div class="row"><span class="c-sh grow">详细信息</span><button class="text-btn sm">展开</button></div>
+      <div>${kv}</div>
+    </section>
+    <div class="c-footspace"></div>
+  </div>`;
+}
+function cMine() {
+  const row = (title, sub, trailing = '') => `<div class="c-row"><div class="grow"><div class="f-ts">${title}</div>${sub ? `<div class="f-bs muted" style="margin-top:2px">${sub}</div>` : ''}</div>${trailing}</div>`;
+  return `
+  <div class="c-pad c-masthead" style="padding-bottom:6px"><div class="f-dl">我的</div></div>
+  <div class="c-pad">
+    <div class="c-stats">
+      <div class="c-stat"><div class="num">12</div><div class="f-bs muted">已安装规则</div></div>
+      <div class="c-stat"><div class="num">9</div><div class="f-bs muted">收藏</div></div>
+      <div class="c-stat"><div class="num">23</div><div class="f-bs muted">播放记录</div></div>
+    </div>
+  </div>
+  <div class="c-banner">
+    <div class="row"><div class="f-hs grow">规则管理</div><span style="opacity:.75">${icon('chevron_right', 22)}</span></div>
+    <div class="f-bm" style="margin-top:4px">已安装 12 条 · 已启用 9 条</div>
+    <div class="f-bs" style="opacity:.78;margin-top:3px">管理启用、排序、删除、导入与更新 →</div>
+  </div>
+  <div class="c-pad">
+    <div class="c-sec-head">外观</div>
+    <div class="c-rows">${row('外观设置', '跟随系统 · 清爽绿', icon('chevron_right', 20, 'color:var(--onSurfaceVariant)'))}</div>
+    <div class="c-sec-head">播放</div>
+    <div class="c-rows">${row('播放设置', '倍速记忆、自动下一集、手势控制（在播放页内调整）')}${row('广告过滤', '过滤 HLS 播放列表中的广告分片（本机播放与中转投屏）', sw(true))}</div>
+    <div class="c-sec-head">投屏</div>
+    <div class="c-rows">${row('直投 / 中转投屏', '在播放器控制层选择投屏设备与方式')}</div>
+    <div class="c-sec-head">缓存</div>
+    <div class="c-btnpad"><button class="btn tonal">清理图片缓存</button></div>
+    <div class="c-sec-head">危险操作</div>
+    <div class="c-btnpad"><button class="btn errfill">清除全部本地数据</button></div>
+    <div class="c-sec-head">关于</div>
+    <div class="c-rows">
+      <div style="padding:13px 0;border-bottom:1px solid var(--outlineVariant)">
+        <div class="f-ts">Takanashi</div>
+        <div class="f-bs muted" style="margin-top:3px">规则仓库驱动的 Android 影视聚合播放器：不内置任何规则与播放源，由用户从独立规则仓库安装规则后搜索与播放。</div>
+        <div class="f-bs muted" style="margin-top:6px">版本 1.2.1 (14)</div>
+      </div>
+      ${row('检查更新', '检查是否有新版本', icon('chevron_right', 20, 'color:var(--onSurfaceVariant)'))}
+      ${row('自动检查更新', '冷启动后自动检查新版本，失败时不打扰', sw(true))}
+    </div>
+    <div style="height:28px"></div>
+  </div>`;
+}
+function cFavorites(state) {
+  const fav = state !== 'history';
+  const head = `
+  <div class="c-pad c-masthead" style="padding-bottom:10px"><div class="f-dl">收藏</div></div>
+  <div class="c-tabs"><div class="c-tab${fav ? ' on' : ''}">收藏</div><div class="c-tab${fav ? '' : ' on'}">历史</div></div>`;
+  if (fav) {
+    const cards = FAVS.map(c => `
+      <div class="c-tile">
+        <div class="c-tile-poster">${poster(c.key)}<span class="poster-heart">${icon('favorite', 17)}</span></div>
+        <div class="f-tm clamp2 c-tile-t">${c.title}</div>
+        <div class="f-bs muted ellipsis" style="margin-top:2px">${c.meta}</div>
+      </div>`).join('');
+    return head + `<div class="c-grid" style="padding-top:16px">${cards}</div>`;
+  }
+  const rows = HISTORY.map(h => `
+    <div class="c-hrow">
+      ${poster(h.key)}
+      <div class="grow col" style="gap:4px">
+        <div class="f-tm clamp2">${h.title}</div>
+        <div class="f-bs muted ellipsis">${h.lineEp}</div>
+        ${h.pct > 0 ? `<div class="progress" style="margin:2px 0"><i style="width:${h.pct}%"></i></div>` : ''}
+        <div class="f-bs muted ellipsis">${h.text}</div>
+      </div>
+      <button class="icon-btn sm">${icon('delete', 20, 'color:var(--onSurfaceVariant)')}</button>
+    </div>`).join('');
+  return head + `
+  <div class="c-pad" style="display:flex;justify-content:flex-end;padding-top:6px"><button class="text-btn sm">清空历史</button></div>
+  <div class="c-hlist">${rows}</div>`;
+}
+function cRules() {
+  const rows = RULES.map(r => `
+    <div class="c-rule">
+      <div class="row" style="gap:8px">
+        <div class="grow"><div class="f-tm">${r.name}</div><div class="f-bs muted" style="margin-top:1px">${r.host} · v${r.ver}</div></div>
+        ${sw(r.on)}
+      </div>
+      ${r.updatable ? `<div class="f-lm pri" style="margin-top:5px">可更新</div>` : ''}
+      ${r.deprecated ? `<div class="f-lm err" style="margin-top:5px">已下架 · ${r.deprecated}</div>` : ''}
+      <div class="c-ruleacts"><button class="text-btn sm">上移</button><button class="text-btn sm">下移</button><button class="text-btn sm">检查更新</button><button class="text-btn sm" style="color:var(--error)">删除</button></div>
+    </div>`).join('');
+  return `
+  <div class="c-pagehead">
+    <div class="c-pagehead-row"><button class="icon-btn">${icon('arrow_back', 22)}</button><span class="grow"></span><button class="text-btn sm">规则仓库</button><button class="text-btn sm">规则仓库设置</button></div>
+    <div class="title f-hm">规则管理</div>
+  </div>
+  <div class="c-toolrow"><button class="btn sm">检查更新</button><button class="btn text sm">全部更新</button><button class="btn text sm">导入规则</button></div>
+  <div class="c-pad"><div class="f-bs muted" style="padding-top:4px">正在检查更新…</div></div>
+  <div class="c-pad" style="padding-top:14px"><div class="f-bs muted">已安装 12 条 · 已启用 9 条</div></div>
+  <div class="c-rules">${rows}</div>`;
+}
+function cAppearance() {
+  const seeds = SEEDS.map(([name, hex], i) => `<div class="c-seed${i === 0 ? ' sel' : ''}"><span class="c-seedsw" style="background:${hex}"></span><span class="nm">${name}</span></div>`).join('');
+  const opt = (t, hint, on) => `<div class="c-opt"><div class="grow"><div class="f-ts">${t}</div><div class="f-bs muted" style="margin-top:2px">${hint}</div></div>${sw(on)}</div>`;
+  return `
+  <div class="c-pagehead">
+    <div class="c-pagehead-row"><button class="icon-btn">${icon('arrow_back', 22)}</button></div>
+    <div class="title f-hm">外观</div>
+  </div>
+  <div class="c-pad c-appear">
+    <div class="c-agroup">
+      <div class="c-agtitle">深浅模式</div>
+      <div class="row" style="gap:8px"><span class="chip sel">跟随系统</span><span class="chip">浅色</span><span class="chip">深色</span></div>
+    </div>
+    <div class="c-agroup">
+      <div class="c-agtitle">种子色</div>
+      <div class="c-seedgrid">${seeds}</div>
+    </div>
+    <div class="c-agroup">
+      <div class="c-agtitle">选项</div>
+      <div class="c-optrows">${opt('动态配色', '使用系统壁纸动态取色（优先于种子色）', false)}${opt('OLED 纯黑', '深色模式下纯黑背景与纯白前景', false)}${opt('使用系统字体', '关闭后使用内置 Mi Sans', false)}</div>
+    </div>
+    <div class="c-agroup">
+      <div class="c-agtitle">实时预览</div>
+      <div class="c-preview"><div class="f-tl">标题预览</div><div class="f-bm" style="margin-top:4px">正文预览：清爽绿</div></div>
+    </div>
+  </div>`;
+}
+
+const CScreens = { search: cSearchHome, results: cResults, detail: cDetail, mine: cMine, favorites: cFavorites, rules: cRules, appearance: cAppearance };
+function renderC(screen, state) { return CScreens[screen](state); }
+
+/* =====================================================================
+   CHROME + BOOTSTRAP
+   ===================================================================== */
+const VARIANT_NAMES = {
+  A: ['A · 内容优先 / 紧凑流', '吸顶搜索 · 更高密度网格 · 详情首屏见选集与播放入口 · 紧凑分组列表'],
+  B: ['B · 分区卡片', '强分区标题 · 28dp 卡片分区 · 我的页主操作卡 · 详情主操作卡'],
+  C: ['C · 编辑式 / 沉浸式', '大图 Hero · 留白与大字 · 杂志感 · 详情常驻 FAB'],
+};
+function screenLabel(s) { return { search: '搜索首屏', results: '搜索结果', detail: '详情页', mine: '我的', favorites: '收藏 / 历史', rules: '规则管理', appearance: '外观' }[s]; }
+
+function syncUrl() {
+  if (SHOT) return;
+  const p = new URLSearchParams();
+  p.set('variant', S.variant);
+  p.set('screen', S.screen);
+  if (S.state !== defaultState(S.screen)) p.set('state', S.state);
+  if (S.theme !== 'light') p.set('theme', S.theme);
+  if (S.compare) p.set('compare', '1');
+  history.replaceState(null, '', '?' + p.toString());
+}
+
+function renderChrome() {
+  if (SHOT) return;
+  document.querySelectorAll('#seg-variant button').forEach(b => {
+    b.classList.toggle('on', b.dataset.v === S.variant);
+    b.disabled = S.compare;
+    b.style.opacity = S.compare ? '.55' : '';
+  });
+  document.querySelectorAll('#seg-screen button').forEach(b => b.classList.toggle('on', b.dataset.s === S.screen));
+  document.querySelectorAll('#seg-theme button').forEach(b => b.classList.toggle('on', b.dataset.theme === S.theme));
+  const sc = document.getElementById('seg-state');
+  sc.innerHTML = STATES[S.screen].map(([k, label]) => `<button data-st="${k}" class="${k === S.state ? 'on' : ''}">${label}</button>`).join('');
+  sc.querySelectorAll('button').forEach(b => b.addEventListener('click', () => { S.state = b.dataset.st; render(); }));
+  document.getElementById('cmp').checked = S.compare;
+  const fl = document.getElementById('f-label');
+  fl.innerHTML = `${VARIANT_NAMES[S.variant][0]}<small>${VARIANT_NAMES[S.variant][1]}</small>`;
+  document.getElementById('fswitcher').style.display = S.compare ? 'none' : '';
+}
+
+function deviceHtml(variant) {
+  const name = VARIANT_NAMES[variant][0];
+  const cap = S.compare ? `<div class="device-cap"><b>${name}</b></div>` : '';
+  return `<div class="device-wrap">${cap}<div class="device">${phone(variant, S.screen, S.state, S.theme)}</div></div>`;
+}
+
+function render() {
+  syncUrl();
+  const stage = document.getElementById('stage');
+  if (SHOT) {
+    stage.innerHTML = `<div class="device-wrap"><div class="device">${phone(S.variant, S.screen, S.state, S.theme)}</div></div>`;
+    document.body.className = SHOT === 'full' ? 'shot-full' : 'shot';
+    return;
+  }
+  document.body.className = 'desk';
+  renderChrome();
+  stage.innerHTML = S.compare ? ['A', 'B', 'C'].map(deviceHtml).join('') : deviceHtml(S.variant);
+}
+
+function cycleVariant(dir) {
+  if (S.compare) return;
+  const order = ['A', 'B', 'C'];
+  S.variant = order[(order.indexOf(S.variant) + dir + order.length) % order.length];
+  render();
+}
+
+if (!SHOT) {
+  document.querySelectorAll('#seg-variant button').forEach(b => b.addEventListener('click', () => { S.variant = b.dataset.v; render(); }));
+  document.querySelectorAll('#seg-screen button').forEach(b => b.addEventListener('click', () => {
+    S.screen = b.dataset.s; S.state = defaultState(S.screen); render();
+  }));
+  document.querySelectorAll('#seg-theme button').forEach(b => b.addEventListener('click', () => { S.theme = b.dataset.theme; render(); }));
+  document.getElementById('cmp').addEventListener('change', e => { S.compare = e.target.checked; render(); });
+  document.getElementById('f-prev').addEventListener('click', () => cycleVariant(-1));
+  document.getElementById('f-next').addEventListener('click', () => cycleVariant(1));
+  document.addEventListener('keydown', e => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    const t = e.target;
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+    cycleVariant(e.key === 'ArrowLeft' ? -1 : 1);
+  });
+}
+if (SHOT && SHOT !== 'full') document.body.classList.add('shot');
+render();
+</script>
+</body>
+</html>
